@@ -93,18 +93,19 @@ export function recostWithUserPrices(stats: UsageStats): UsageStats {
           if (soleSource && cell.calls > 0) sourceEstimates.add(key)
           cost = applyPrice(defaultPrice ?? soleSource, cell)
         } else {
-          // 仅替换已归属格的费用；剩余用量（包括老账本行）保留宿主计价。
+          // Subtract cells whose actual or ambiguous outcome is known. A source-bound
+          // price never leaks to another origin, while account charges are already real.
           let remainingCalls = cell.calls
           for (const [siteKey, siteCell] of Object.entries(sites)) {
             remainingCalls -= siteCell.calls
+            if (siteKey === 'direct:deepseek-account') {
+              subtractFromEstimate(key, siteCell)
+              continue
+            }
             if (siteCell.plan) continue
             if ((siteCell.planCalls ?? 0) > 0) {
               subtractFromEstimate(key, siteCell)
               stillUnpriced.add(key)
-              continue
-            }
-            if (siteKey === 'direct:deepseek-account') {
-              subtractFromEstimate(key, siteCell)
               continue
             }
             const origin = siteKey.startsWith('site:') ? siteKey.slice('site:'.length) : undefined
@@ -118,7 +119,7 @@ export function recostWithUserPrices(stats: UsageStats): UsageStats {
             }
             cost += applyPrice(price, siteCell) - siteCell.cost
           }
-          if (remainingCalls > 0 && (defaultPrice !== undefined || sourcePrices.length > 0)) stillUnpriced.add(key)
+          if (remainingCalls > 0) stillUnpriced.add(key)
         }
       }
       dayCost += cost
