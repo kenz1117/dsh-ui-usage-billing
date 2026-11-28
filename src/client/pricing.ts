@@ -874,7 +874,7 @@ export function pickerPrice(key: string): ModelEntry['price'] | undefined {
 }
 
 /** Lookup a model by its stats key; falls back to the generic `other` entry. */
-export function modelOf(key: string): ModelEntry {
+export function modelOf(key: string, { includeUserPrice = true } = {}): ModelEntry {
   // 先按别名/归一化归并为目录键（catalog key 本身不在别名表里，原样通过）。
   const resolved = resolveCatalogKey(key)
   const found = modelCatalog().find(entry => entry.key === resolved)
@@ -882,7 +882,7 @@ export function modelOf(key: string): ModelEntry {
   const extra = extraModelByKey().get(resolved)
   const base = found ?? (extra !== undefined ? extraEntryOf(extra) : modelCatalog().find(entry => entry.key === 'other') ?? UNSEEDED_OTHER)
   // 用户自定义价优先级最高：整表替换；带 offPeak 时保留峰谷分档，否则平档。
-  const user = userPriceOf(resolved)
+  const user = includeUserPrice ? userPriceOf(resolved) : undefined
   if (user !== undefined) {
     return {
       ...base,

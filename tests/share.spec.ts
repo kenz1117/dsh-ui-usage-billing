@@ -8,7 +8,10 @@ import { describe, expect, it } from 'vitest'
 import { recostWithUserPrices } from '../src/client/domain/recost.ts'
 import { lastSevenDays, sinceMondayOf } from '../src/client/domain/week.ts'
 import type { UsageStats } from '../src/client/domain/types.ts'
-import { applyUserPrices, getUserPrices, normalizeOriginInput, originsMatch } from '../src/client/pricing.ts'
+import { applyBuiltinCatalog, applyUserPrices, getUserPrices, normalizeOriginInput, originsMatch } from '../src/client/pricing.ts'
+import { BUILTIN_MODEL_CATALOG, BUILTIN_MODEL_KEY_ALIASES } from '../src/builtin-catalog.ts'
+
+applyBuiltinCatalog(BUILTIN_MODEL_CATALOG, BUILTIN_MODEL_KEY_ALIASES)
 
 /** 最小可用统计文档：day×model 一格 + 同日聚合 + 未计价模型提示列表。 */
 function statsFixture(): UsageStats {
@@ -48,6 +51,30 @@ describe('recostWithUserPrices', () => {
       expect(recosted.total.cost).toBeCloseTo(0.0006 + 410 / 1_000_000, 12)
       // 已配价的 mystery 不再计入「未计价」提示（issue #43），其余保留。
       expect(recosted.unpricedModels).toEqual(['other-unknown'])
+    } finally {
+      applyUserPrices([])
+    }
+  })
+
+  it('preserves an explicit zero model while retaining estimates for an uncovered plan model', () => {
+    const free = { calls: 1, input: 1_000_000, output: 500_000, cacheHit: 0, cacheMiss: 1_000_000, cost: 2, reasoning: 0 }
+    const plan = { calls: 1, input: 1_000_000, output: 500_000, cacheHit: 0, cacheMiss: 1_000_000, cost: 0, plan: true, reasoning: 0 }
+    const stats: UsageStats = {
+      total: { calls: 2, input: 2_000_000, output: 1_000_000, cacheHit: 0, cacheMiss: 2_000_000, cost: 2, reasoning: 0 },
+      byModel: { flash: free, pro: plan },
+      byDay: { '2026-08-21': { calls: 2, input: 2_000_000, output: 1_000_000, cacheHit: 0, cacheMiss: 2_000_000, cost: 2, reasoning: 0 } },
+      byDayModels: { '2026-08-21': { flash: free, pro: plan } },
+      unpricedModels: [],
+    }
+    applyUserPrices([{ key: 'flash', input: 0, cacheHit: 0, output: 0 }])
+    try {
+      const recosted = recostWithUserPrices(stats)
+      expect(recosted.total.cost).toBe(0)
+      expect(recosted.byModel.flash?.cost).toBe(0)
+      // The plan row remains zero in actual stats, but its catalog estimate is
+      // carried separately so the dashboard can show it beside the free row.
+      expect(recosted.estimatedUnpricedTotal).toBeCloseTo(16.875, 12)
+      expect(recosted.byModel.pro?.cost).toBe(0)
     } finally {
       applyUserPrices([])
     }

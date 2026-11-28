@@ -184,6 +184,25 @@ describe('issue #125 未收录模型的可发现性', () => {
     expect(hero()).toBe(0)
   })
 
+  it.each([{}, { origin: 'https://relay.test' }])('displays uncovered plan usage alongside a free rate %j on the same model', async (scope) => {
+    const day = '2026-11-01'
+    const cell = { calls: 1, input: 1_000_000, cacheHit: 0, cacheMiss: 1_000_000, output: 0, cost: 0, reasoning: 0 }
+    const flash = { ...cell, calls: 2, input: 2_000_000, cacheMiss: 2_000_000, cost: 3 }
+    const total = { ...flash, calls: 3, input: 3_000_000, cacheMiss: 3_000_000 }
+    const models = { flash, pro: { ...cell, plan: true } }
+    localStorage.setItem('dsh.ui-usage-billing.prices', JSON.stringify([
+      { key: 'flash', ...scope, input: 0, cacheHit: 0, output: 0 },
+    ]))
+    stubUsageStats(undefined, {
+      total, byDay: { [day]: total }, byModel: models, byDayModels: { [day]: models },
+      byDayModelsSite: { [day]: { flash: { 'site:https://relay.test': { ...cell, cost: 3 }, 'direct:plan': { ...cell, plan: true } } } },
+    })
+    render(<UsageBilling {...makeProps()} />)
+    fireEvent.click(screen.getByTestId('billing-trigger'))
+    // One uncovered million-token Flash call (¥1.50) and one Pro call (¥6.75).
+    await waitFor(() => expect(screen.getByTestId('billing-hero-range-value').textContent).toBe('8.25'))
+  })
+
   it('shows partial discovery, ignores malformed rows, and unlocks identity only on Edit', async () => {
     stubUsageStats(() => [42, 'valid:relay'])
     render(<UsageBilling {...makeProps()} />)

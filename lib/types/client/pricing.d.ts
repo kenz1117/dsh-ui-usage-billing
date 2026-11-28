@@ -393,7 +393,9 @@ export declare function resolveCatalogKey(id: string): string;
 /** Price to seed a new override; never promote the generic fallback to a real zero price. */
 export declare function pickerPrice(key: string): ModelEntry['price'] | undefined;
 /** Lookup a model by its stats key; falls back to the generic `other` entry. */
-export declare function modelOf(key: string): ModelEntry;
+export declare function modelOf(key: string, { includeUserPrice }?: {
+    includeUserPrice?: boolean | undefined;
+}): ModelEntry;
 /**
  * 模型是否可计价：内置目录、models.dev 补充、或 dsh-spend 官方价兜底命中。
  * 聚合层的计价闸门（目录外模型不产生费用，避免兜底档误估）。

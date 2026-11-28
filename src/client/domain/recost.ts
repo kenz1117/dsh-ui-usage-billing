@@ -12,6 +12,9 @@ import {
   getUserPrices,
   userOriginPriceEntriesOf,
   userPriceEntryOf,
+  computeCost,
+  modelOf,
+  type TokenUsageBuckets,
 } from '../pricing.ts'
 import type { UsageStats } from './types.ts'
 
@@ -29,6 +32,8 @@ export function recostWithUserPrices(stats: UsageStats): UsageStats {
   const sourceEstimates = new Set<string>()
   const modelPrices = new Map<string, { defaultPrice: ReturnType<typeof userPriceEntryOf>; sourcePrices: ReturnType<typeof userOriginPriceEntriesOf> }>()
   let totalCost = 0
+  // Keep the original model totals for fallback, subtracting only usage actually repriced.
+  const uncovered = new Map<string, TokenUsageBuckets>()
   const costFromPrice = (price: { currency?: 'CNY' | 'USD'; input: number; cacheHit: number; output: number; offPeak?: { input: number; cacheHit: number; output: number } } | undefined,
     cell: { cacheHit: number; cacheMiss: number; output: number }, fallback: number): number => {
     if (price === undefined) return fallback
@@ -55,7 +60,17 @@ export function recostWithUserPrices(stats: UsageStats): UsageStats {
       const applyPrice = (price: typeof defaultPrice, usage: typeof cell): number => {
         if (usage.calls > 0) {
           if (price === undefined) stillUnpriced.add(key)
-          else repriced.add(key)
+          else {
+            repriced.add(key)
+            const remaining = uncovered.get(key) ?? stats.byModel[key]
+            if (remaining) uncovered.set(key, {
+              input: Math.max(0, remaining.input - usage.input),
+              output: Math.max(0, remaining.output - usage.output),
+              cacheHit: Math.max(0, remaining.cacheHit - usage.cacheHit),
+              cacheMiss: Math.max(0, remaining.cacheMiss - usage.cacheMiss),
+              cacheWrite: Math.max(0, (remaining.cacheWrite ?? 0) - (usage.cacheWrite ?? 0)),
+            })
+          }
         }
         return costFromPrice(price, usage, usage.cost)
       }
@@ -94,9 +109,11 @@ export function recostWithUserPrices(stats: UsageStats): UsageStats {
     byDayModels[date] = dayModels
     totalCost += dayCost
   }
+  const estimatedUnpricedTotal = Object.entries(stats.byModel).reduce((sum, [key, model]) =>
+    model.calls > 0 ? sum + computeCost(modelOf(key, { includeUserPrice: false }), uncovered.get(key) ?? model) : sum, 0)
   return {
     ...stats,
-    userPriceApplied: repriced.size > 0,
+    estimatedUnpricedTotal,
     total: { ...stats.total, cost: totalCost },
     byDay,
     byDayModels,
