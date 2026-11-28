@@ -92,7 +92,7 @@ export function recostWithUserPrices(stats: UsageStats): UsageStats {
           const soleSource = defaultPrice === undefined && sourcePrices.length === 1 ? sourcePrices[0] : undefined
           if (soleSource && cell.calls > 0) sourceEstimates.add(key)
           cost = applyPrice(defaultPrice ?? soleSource, cell)
-        } else if (defaultPrice !== undefined || sourcePrices.length > 0) {
+        } else {
           // 仅替换已归属格的费用；剩余用量（包括老账本行）保留宿主计价。
           let remainingCalls = cell.calls
           for (const [siteKey, siteCell] of Object.entries(sites)) {
@@ -108,15 +108,17 @@ export function recostWithUserPrices(stats: UsageStats): UsageStats {
               continue
             }
             const origin = siteKey.startsWith('site:') ? siteKey.slice('site:'.length) : undefined
-            const price = origin === undefined ? defaultPrice : userPriceEntryOf(key, origin)
+            const price = (origin === undefined ? undefined : userPriceEntryOf(key, origin)) ?? defaultPrice
             if (price === undefined) {
-              subtractFromEstimate(key, siteCell)
-              stillUnpriced.add(key)
+              if (sourcePrices.length > 0) {
+                subtractFromEstimate(key, siteCell)
+                stillUnpriced.add(key)
+              }
               continue
             }
             cost += applyPrice(price, siteCell) - siteCell.cost
           }
-          if (remainingCalls > 0) stillUnpriced.add(key)
+          if (remainingCalls > 0 && (defaultPrice !== undefined || sourcePrices.length > 0)) stillUnpriced.add(key)
         }
       }
       dayCost += cost

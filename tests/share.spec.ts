@@ -174,6 +174,11 @@ describe('recostWithUserPrices with origin-bound prices (issue #18)', () => {
       expect(legacy.unpricedModels).toContain('mystery')
       applyUserPrices([...multiple, { key: 'mystery', input: 2, cacheHit: 0.2, output: 6 }])
       expect(recostWithUserPrices(statsFixture()).byModel.mystery?.cost).toBeCloseTo(410 / 1_000_000, 12)
+      const sourceCell = { ...mystery, cost: 0.0001 }
+      const sourceGrid = withSites({ 'site:https://unconfigured.test': sourceCell })
+      sourceGrid.byDayModels![date]!.mystery = sourceCell
+      sourceGrid.byModel.mystery = sourceCell
+      expect(recostWithUserPrices(sourceGrid).byModel.mystery?.cost).toBeCloseTo(410 / 1_000_000, 12)
     } finally {
       applyUserPrices([])
     }
