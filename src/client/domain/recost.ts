@@ -61,7 +61,10 @@ export function recostWithUserPrices(stats: UsageStats): UsageStats {
         for (const [siteKey, siteCell] of Object.entries(stats.byDayModelsSite[date][key])) {
           const parts = siteKeyParts(siteKey)
           const sitePrice = parts.kind === 'site' ? userPriceOf(key, parts.origin) : undefined
-          siteCost += costFromPrice(sitePrice ?? originFallback, siteCell, siteCell.cost)
+          // A source-bound price applies only to its matching site origin. An
+          // unmatched site (or direct/account bucket) keeps the host cost unless
+          // the model has an explicit default price.
+          siteCost += costFromPrice(sitePrice ?? priceDefault, siteCell, siteCell.cost)
         }
         cost = siteCost
       } else {
