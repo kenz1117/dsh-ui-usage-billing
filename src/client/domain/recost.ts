@@ -34,6 +34,17 @@ export function recostWithUserPrices(stats: UsageStats): UsageStats {
   let totalCost = 0
   // Keep the original model totals for fallback, subtracting only usage actually repriced.
   const uncovered = new Map<string, TokenUsageBuckets>()
+  const subtractFromEstimate = (key: string, usage: TokenUsageBuckets): void => {
+    const remaining = uncovered.get(key) ?? stats.byModel[key]
+    if (remaining === undefined) return
+    uncovered.set(key, {
+      input: Math.max(0, remaining.input - usage.input),
+      output: Math.max(0, remaining.output - usage.output),
+      cacheHit: Math.max(0, remaining.cacheHit - usage.cacheHit),
+      cacheMiss: Math.max(0, remaining.cacheMiss - usage.cacheMiss),
+      cacheWrite: Math.max(0, (remaining.cacheWrite ?? 0) - (usage.cacheWrite ?? 0)),
+    })
+  }
   const costFromPrice = (price: { currency?: 'CNY' | 'USD'; input: number; cacheHit: number; output: number; offPeak?: { input: number; cacheHit: number; output: number } } | undefined,
     cell: { cacheHit: number; cacheMiss: number; output: number }, fallback: number): number => {
     if (price === undefined) return fallback
@@ -86,14 +97,23 @@ export function recostWithUserPrices(stats: UsageStats): UsageStats {
           let remainingCalls = cell.calls
           for (const [siteKey, siteCell] of Object.entries(sites)) {
             remainingCalls -= siteCell.calls
-            if (siteCell.plan || siteKey === 'direct:deepseek-account') continue
-            // 混合格没有独立的订阅 token 数，不能对整格重估。
+            if (siteCell.plan) continue
             if ((siteCell.planCalls ?? 0) > 0) {
+              subtractFromEstimate(key, siteCell)
               stillUnpriced.add(key)
+              continue
+            }
+            if (siteKey === 'direct:deepseek-account') {
+              subtractFromEstimate(key, siteCell)
               continue
             }
             const origin = siteKey.startsWith('site:') ? siteKey.slice('site:'.length) : undefined
             const price = origin === undefined ? defaultPrice : userPriceEntryOf(key, origin)
+            if (price === undefined) {
+              subtractFromEstimate(key, siteCell)
+              stillUnpriced.add(key)
+              continue
+            }
             cost += applyPrice(price, siteCell) - siteCell.cost
           }
           if (remainingCalls > 0) stillUnpriced.add(key)
