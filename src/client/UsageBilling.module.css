@@ -4641,6 +4641,7 @@ span.bandDot { cursor: default; }
 .settingsPane {
   display: flex; flex-direction: column; gap: 12px; min-width: 0;
 }
+.settingsPane > * { flex-shrink: 0; }
 
 /* v1.5 密度/动效开关行：复用 setCardHead 视觉语言 */
 .densityRow {
