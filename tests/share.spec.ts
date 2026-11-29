@@ -8,7 +8,10 @@ import { describe, expect, it } from 'vitest'
 import { recostWithUserPrices } from '../src/client/domain/recost.ts'
 import { lastSevenDays, sinceMondayOf } from '../src/client/domain/week.ts'
 import type { UsageStats } from '../src/client/domain/types.ts'
-import { applyUserPrices, getUserPrices, normalizeOriginInput, originsMatch } from '../src/client/pricing.ts'
+import { applyBuiltinCatalog, applyUserPrices, getUserPrices, normalizeOriginInput, originsMatch } from '../src/client/pricing.ts'
+import { BUILTIN_MODEL_CATALOG, BUILTIN_MODEL_KEY_ALIASES } from '../src/builtin-catalog.ts'
+
+applyBuiltinCatalog(BUILTIN_MODEL_CATALOG, BUILTIN_MODEL_KEY_ALIASES)
 
 /** 最小可用统计文档：day×model 一格 + 同日聚合 + 未计价模型提示列表。 */
 function statsFixture(): UsageStats {
@@ -48,6 +51,30 @@ describe('recostWithUserPrices', () => {
       expect(recosted.total.cost).toBeCloseTo(0.0006 + 410 / 1_000_000, 12)
       // 已配价的 mystery 不再计入「未计价」提示（issue #43），其余保留。
       expect(recosted.unpricedModels).toEqual(['other-unknown'])
+    } finally {
+      applyUserPrices([])
+    }
+  })
+
+  it('preserves an explicit zero model while retaining estimates for an uncovered plan model', () => {
+    const free = { calls: 1, input: 1_000_000, output: 500_000, cacheHit: 0, cacheMiss: 1_000_000, cost: 2, reasoning: 0 }
+    const plan = { calls: 1, input: 1_000_000, output: 500_000, cacheHit: 0, cacheMiss: 1_000_000, cost: 0, plan: true, reasoning: 0 }
+    const stats: UsageStats = {
+      total: { calls: 2, input: 2_000_000, output: 1_000_000, cacheHit: 0, cacheMiss: 2_000_000, cost: 2, reasoning: 0 },
+      byModel: { flash: free, pro: plan },
+      byDay: { '2026-08-21': { calls: 2, input: 2_000_000, output: 1_000_000, cacheHit: 0, cacheMiss: 2_000_000, cost: 2, reasoning: 0 } },
+      byDayModels: { '2026-08-21': { flash: free, pro: plan } },
+      unpricedModels: [],
+    }
+    applyUserPrices([{ key: 'flash', input: 0, cacheHit: 0, output: 0 }])
+    try {
+      const recosted = recostWithUserPrices(stats)
+      expect(recosted.total.cost).toBe(0)
+      expect(recosted.byModel.flash?.cost).toBe(0)
+      // The plan row remains zero in actual stats, but its catalog estimate is
+      // carried separately so the dashboard can show it beside the free row.
+      expect(recosted.estimatedUnpricedTotal).toBeCloseTo(16.875, 12)
+      expect(recosted.byModel.pro?.cost).toBe(0)
     } finally {
       applyUserPrices([])
     }
@@ -110,13 +137,188 @@ describe('recostWithUserPrices with origin-bound prices (issue #18)', () => {
     }
   })
 
-  it('falls back to the origin-bound price when the site grid is absent instead of keeping host cost', () => {
-    // 老账本回退文档没有 byDayModelsSite：带来源价仍要生效（此前静默失效）。
-    // statsFixture 本身无 byDayModelsSite，即该形状。
+  const date = '2026-08-21'
+  const bound = { key: 'mystery', origin: 'https://api.relay.com', input: 1, cacheHit: 0.1, output: 3 }
+  const mystery = statsFixture().byDayModels![date]!.mystery!
+  type SiteCell = NonNullable<UsageStats['byDayModelsSite']>[string][string][string]
+  const withSites = (sites: Record<string, SiteCell>): UsageStats => ({
+    ...statsFixture(), byDayModelsSite: { [date]: { mystery: sites } },
+  })
+
+  it('prices legacy usage identically to an exact modern match when there is one source price', () => {
+    applyUserPrices([bound, { ...bound, key: 'unrelated' }])
+    try {
+      const modern = recostWithUserPrices(withSites({ 'site:https://api.relay.com': mystery }))
+      const legacy = recostWithUserPrices(statsFixture())
+      expect(modern.byModel.mystery?.cost).toBeCloseTo(205 / 1_000_000, 12)
+      expect(legacy.byModel.mystery?.cost).toBe(modern.byModel.mystery?.cost)
+      expect(legacy.unpricedModels).toEqual(['other-unknown'])
+      expect(modern.unpricedModels).toEqual(legacy.unpricedModels)
+      const mixed = recostWithUserPrices(statsFixtureWithSite())
+      expect(mixed.byModel.mystery?.cost).toBe(modern.byModel.mystery?.cost)
+      expect(mixed.unpricedModels).toEqual(modern.unpricedModels)
+      expect(mixed.sourceEstimatedModels).toEqual(['mystery'])
+      expect(legacy.sourceEstimatedModels).toEqual(['mystery'])
+      expect(modern.sourceEstimatedModels).toEqual([])
+    } finally {
+      applyUserPrices([])
+    }
+  })
+
+  it('keeps the host cost and notice for ambiguous legacy prices and lets a model default win', () => {
+    const multiple = [bound, { ...bound, origin: 'https://other.test' }]
+    applyUserPrices(multiple)
+    try {
+      const legacy = recostWithUserPrices(statsFixture())
+      expect(legacy.byModel.mystery?.cost).toBe(mystery.cost)
+      expect(legacy.unpricedModels).toContain('mystery')
+      applyUserPrices([...multiple, { key: 'mystery', input: 2, cacheHit: 0.2, output: 6 }])
+      expect(recostWithUserPrices(statsFixture()).byModel.mystery?.cost).toBeCloseTo(410 / 1_000_000, 12)
+      const sourceCell = { ...mystery, cost: 0.0001 }
+      const sourceGrid = withSites({ 'site:https://unconfigured.test': sourceCell })
+      sourceGrid.byDayModels![date]!.mystery = sourceCell
+      sourceGrid.byModel.mystery = sourceCell
+      expect(recostWithUserPrices(sourceGrid).byModel.mystery?.cost).toBeCloseTo(410 / 1_000_000, 12)
+    } finally {
+      applyUserPrices([])
+    }
+  })
+
+  it('never falls back to a source-bound price with an empty or mismatched site grid', () => {
+    applyUserPrices([bound])
+    try {
+      for (const stats of [withSites({}), withSites({ 'site:https://other.test': mystery })]) {
+        const recosted = recostWithUserPrices(stats)
+        expect(recosted.byModel.mystery?.cost).toBe(mystery.cost)
+        expect(recosted.unpricedModels).toContain('mystery')
+      }
+    } finally {
+      applyUserPrices([])
+    }
+  })
+
+  it('retains unmatched host cost and the notice for incomplete or mixed-origin coverage', () => {
+    const covered = { ...mystery }
+    const uncovered = { ...mystery, cost: 0.0001 }
+    for (const otherSite of [undefined, 'site:https://other.test']) {
+      const stats = withSites({ 'site:https://api.relay.com': covered, ...(otherSite ? { [otherSite]: uncovered } : {}) })
+      stats.byDayModels![date]!.mystery = { ...mystery, calls: 2, input: 200, cacheHit: 100, cacheMiss: 100, output: 100, cost: uncovered.cost }
+      applyUserPrices([bound])
+      try {
+        const recosted = recostWithUserPrices(stats)
+        expect(recosted.byModel.mystery?.cost).toBeCloseTo(205 / 1_000_000 + uncovered.cost, 12)
+        expect(recosted.unpricedModels).toContain('mystery')
+      } finally {
+        applyUserPrices([])
+      }
+    }
+  })
+
+  it('keeps unattributed host cost even when a model default is configured', () => {
+    applyUserPrices([{ key: 'mystery', input: 2, cacheHit: 0.2, output: 6 }])
+    try {
+      for (const sites of [{}, { 'site:https://api.relay.com': mystery }]) {
+        const stats = withSites(sites)
+        const hostCost = 0.00013
+        stats.byDayModels![date]!.mystery = { ...mystery, calls: 2, input: 200, cacheHit: 100, cacheMiss: 100, output: 100, cost: hostCost }
+        const recosted = recostWithUserPrices(stats)
+        const expected = hostCost + (Object.keys(sites).length === 0 ? 0 : 410 / 1_000_000)
+        expect(recosted.byModel.mystery?.cost).toBeCloseTo(expected, 12)
+        expect(recosted.unpricedModels).toContain('mystery')
+      }
+    } finally {
+      applyUserPrices([])
+    }
+  })
+
+  it('keeps mixed paid/plan cost and notice while repricing a separate paid cell', () => {
+    const mixed = { ...mystery, calls: 2, cacheHit: 100, cacheMiss: 100, input: 200, output: 100, cost: 0.0003, planCalls: 1 }
+    const stats = withSites({ 'site:https://api.relay.com': mixed, 'site:https://paid.test': mystery })
+    stats.byDayModels![date]!.mystery = { ...mystery, calls: 3, cacheHit: 150, cacheMiss: 150, input: 300, output: 150, cost: mixed.cost }
+    applyUserPrices([bound, { ...bound, origin: 'https://paid.test' }])
+    try {
+      const recosted = recostWithUserPrices(stats)
+      expect(recosted.byModel.mystery?.cost).toBeCloseTo(mixed.cost + 205 / 1_000_000, 12)
+      expect(recosted.unpricedModels).toContain('mystery')
+    } finally {
+      applyUserPrices([])
+    }
+  })
+
+  it('excludes ambiguous mixed plan tokens but estimates a separate plan cell', () => {
+    const key = 'flash'
+    const paid = { calls: 1, input: 1_000_000, output: 0, cacheHit: 0, cacheMiss: 1_000_000, cost: 0 }
+    const mixed = { ...paid, calls: 2, input: 2_000_000, cacheMiss: 2_000_000, cost: 3, planCalls: 1 }
+    const plan = { ...paid, plan: true, cost: 0 }
+    const stats: UsageStats = {
+      total: { calls: 3, input: 3_000_000, output: 0, cacheHit: 0, cacheMiss: 3_000_000, cost: 3, reasoning: 0 },
+      byModel: { [key]: { ...paid, calls: 3, input: 3_000_000, cacheMiss: 3_000_000, cost: 3 } },
+      byDay: { [date]: { calls: 3, input: 3_000_000, output: 0, cacheHit: 0, cacheMiss: 3_000_000, cost: 3, reasoning: 0 } },
+      byDayModels: { [date]: { [key]: { ...paid, calls: 3, input: 3_000_000, cacheMiss: 3_000_000, cost: 3 } } },
+      byDayModelsSite: { [date]: { [key]: { 'site:https://mixed.test': mixed, 'direct:coding-plan': plan } } },
+    }
+    applyUserPrices([{ key, origin: 'https://mixed.test', input: 0, cacheHit: 0, output: 0 }])
+    try {
+      const recosted = recostWithUserPrices(stats)
+      expect(recosted.byModel[key]?.cost).toBe(3)
+      expect(recosted.estimatedUnpricedTotal).toBeCloseTo(1.5, 12)
+    } finally {
+      applyUserPrices([])
+    }
+  })
+
+  it('keeps account and fully subscribed cells at host cost without blocking notice removal for paid usage', () => {
+    const account = { ...mystery, cost: 0.0001 }
+    const stats = withSites({
+      'direct:deepseek-account': account,
+      'direct:coding-plan': { ...mystery, plan: true },
+      'site:https://api.relay.com': mystery,
+    })
+    stats.byDayModels![date]!.mystery = { ...mystery, calls: 3, cacheHit: 150, cacheMiss: 150, input: 300, output: 150, cost: account.cost }
+    applyUserPrices([{ key: 'mystery', input: 2, cacheHit: 0.2, output: 6 }])
+    try {
+      const recosted = recostWithUserPrices(stats)
+      expect(recosted.byModel.mystery?.cost).toBeCloseTo(account.cost + 410 / 1_000_000, 12)
+      expect(recosted.unpricedModels).not.toContain('mystery')
+    } finally {
+      applyUserPrices([])
+    }
+  })
+
+  it('does not reuse a source-bound price for other sources of the same model', () => {
+    const cell = { calls: 1, input: 100, output: 50, cacheHit: 50, cacheMiss: 50, cost: 0.0006 }
+    const stats: UsageStats = {
+      total: { calls: 3, input: 300, output: 150, cacheHit: 150, cacheMiss: 150, cost: 0.0018, reasoning: 0 },
+      byModel: { flash: { ...cell, calls: 3, input: 300, cost: 0.0018, reasoning: 0 } },
+      byDay: { '2026-08-21': { ...cell, calls: 3, input: 300, cost: 0.0018, reasoning: 0 } },
+      byDayModels: { '2026-08-21': { flash: { ...cell, calls: 3, input: 300, cost: 0.0018 } } },
+      byDayModelsSite: {
+        '2026-08-21': {
+          flash: {
+            'site:https://api.relay.com': cell,
+            'site:https://other.example': cell,
+            'direct:deepseek-account': cell,
+          },
+        },
+      },
+    }
     applyUserPrices([{ key: 'flash', origin: 'https://api.relay.com', input: 1, cacheHit: 0.1, output: 3 }])
     try {
-      const recosted = recostWithUserPrices(statsFixture())
-      expect(recosted.byDayModels?.['2026-08-21']?.flash?.cost).toBeCloseTo(205 / 1_000_000, 12)
+      const recosted = recostWithUserPrices(stats)
+      // Only the matching relay uses its bound price (¥205 / 1M); the
+      // unmatched relay and protected direct/account buckets retain host cost.
+      const expected = 205 / 1_000_000 + 2 * cell.cost
+      expect(recosted.byDayModels?.['2026-08-21']?.flash?.cost).toBeCloseTo(expected, 12)
+      expect(recosted.byModel.flash?.cost).toBeCloseTo(expected, 12)
+      expect(recosted.total.cost).toBeCloseTo(expected, 12)
+
+      applyUserPrices([
+        { key: 'flash', origin: 'https://api.relay.com', input: 1, cacheHit: 0.1, output: 3 },
+        { key: 'flash', origin: 'https://other.example', input: 2, cacheHit: 0.2, output: 6 },
+      ])
+      const independentlyPriced = recostWithUserPrices(stats)
+      // Independent source prices remain isolated: ¥205 + ¥410 + host ¥600 / 1M.
+      expect(independentlyPriced.total.cost).toBeCloseTo((205 + 410 + 600) / 1_000_000, 12)
     } finally {
       applyUserPrices([])
     }
