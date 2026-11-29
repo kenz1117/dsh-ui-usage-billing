@@ -70,18 +70,39 @@ export declare const BALANCE_CLIENT_HEADERS: {
     readonly locale: "x-dsh-billing-client-locale";
     readonly timezone: "x-dsh-billing-client-timezone-offset";
 };
+/** Wire format shared by the aggregation buckets and their consumers. */
+export type SiteKind = 'site' | 'direct' | 'unknown';
+export interface SiteRef {
+    kind: SiteKind;
+    origin?: string;
+    provider: string;
+}
+export declare function siteBucketKey(ref: SiteRef): string;
+type SiteKeyParts = {
+    kind: 'site';
+    origin: string;
+} | {
+    kind: 'direct';
+    route: string;
+} | {
+    kind: 'unknown';
+};
+export declare function siteKeyParts(siteKey: string): SiteKeyParts;
+/** New servers declare coverage explicitly, including for errors. Legacy rows need an exact route or alias. */
+export declare function balanceCoversSite(row: ProviderBalance, siteKey: string): boolean;
 /** 一个提供方的账户余额（`/api/billing/balance` 的一行）。 */
 export interface ProviderBalance {
-    /** Exact direct route of the wallet queried (without `direct:`), also on failures. */
+    /** Actual direct route ID (without `direct:`), including on failures. */
     sourceRoute?: string;
+    /** Wallet type, independent of the queried route. */
     walletKind?: 'api-key' | 'account' | 'relay';
+    /** Routes whose usage this wallet can cover. An explicit empty list means none. */
     attributedRoutes?: readonly string[];
+    /** Explicitly verified same-wallet route IDs, separate from the actual queried route. */
     sourceRouteAliases?: readonly string[];
+    /** Exact site origin where this is the uniquely identified wallet. */
     sourceOrigin?: string;
-    otherBalances?: readonly {
-        currency: string;
-        totalBalance: number;
-    }[];
+    /** 登录钱包缺席的具体原因（宿主没提供登录服务 / 缺元数据 / 未登录）。 */
     accountState?: 'no-service' | 'no-metadata' | 'signed-out';
     /** 提供方 id（小写，如 `deepseek`），与模型表 provider 匹配用。 */
     provider: string;
@@ -91,6 +112,11 @@ export interface ProviderBalance {
     currency?: string;
     /** 总可用余额（含赠金与充值）。 */
     totalBalance?: number;
+    /** 独立币种的钱包余额，不与主余额相加。 */
+    otherBalances?: readonly {
+        currency: string;
+        totalBalance: number;
+    }[];
     /** 未过期赠金余额。 */
     grantedBalance?: number;
     /** 充值余额。 */
@@ -148,8 +174,10 @@ export interface SubscriptionWindow {
 }
 /** One provider's subscription plan quota row. */
 export interface SubscriptionQuota {
-    /** Adapter id: `kimi` / `zai` / `opencode-go`. */
+    /** Exact provider route ID. */
     provider: string;
+    /** Exact normalized origin when this is the only configured route at the site. */
+    origin?: string;
     /** Human display name (e.g. Kimi For Coding). */
     displayName: string;
     /** Plan label; absent when the provider did not name one. */
@@ -180,6 +208,8 @@ export interface RelayQuota {
     route: string;
     /** 站点 origin（baseURL 归一化）。 */
     origin: string;
+    /** More than one configured route shares this origin, even if only one was queried. */
+    sourceAmbiguous?: true;
     /** 站点显示名。 */
     displayName: string;
     kind: RelayKind;
@@ -307,4 +337,5 @@ export interface DeclaredEndpointConfig {
     /** 滚动额度窗口列表。 */
     windows?: readonly DeclaredWindowConfig[];
 }
+export {};
 //# sourceMappingURL=pricing-shared.d.ts.map
