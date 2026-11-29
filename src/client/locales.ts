@@ -354,6 +354,12 @@ export type UsageBillingKey =
   | 'popTodayModel'
   | 'popNoConsumption'
   | 'popTitle'
+  | 'popBalanceUnavailable'
+  | 'popQuotaUnavailable'
+  | 'popSourceUnknown'
+  | 'popPartialSource'
+  | 'popMultipleSources'
+  | 'popUnknownUnit'
   | 'popDirectLead'
   | 'popSubLead'
   | 'unpricedHint'
@@ -585,7 +591,7 @@ export const zh: Record<UsageBillingKey, string> = {
   'floatModeSubscription': '订阅卡',
   'floatMode': '展示模式',
   'floatTargets': '订阅目标',
-  'floatWindowHint': '悬浮在左下角计费卡上的用量速览；综合=当前样式，订阅卡=每次展示一张订阅额度卡（可切换）。',
+  'floatWindowHint': '综合速览按所选范围展示费用最高的按量模型和调用最多的订阅模型。订阅卡模式可逐张查看所选套餐的额度。',
   'floatPrimaryToday': '今日',
   'floatPrimaryWeek': '本周',
   'floatPrimaryMonth': '本月',
@@ -813,7 +819,13 @@ export const zh: Record<UsageBillingKey, string> = {
   'popTodayModel': '主力消耗模型余额',
   'popTitle': '用量速览',
   'popNoConsumption': '暂无消耗',
-  'popDirectLead': '直联',
+  'popBalanceUnavailable': '余额不可确认',
+  'popQuotaUnavailable': '额度不可确认',
+  'popMultipleSources': '多个通道',
+  'popSourceUnknown': '来源不可确认',
+  'popPartialSource': '部分用量来源不明',
+  'popUnknownUnit': '单位未提供',
+  'popDirectLead': '按量',
   'popSubLead': '订阅',
   'unpricedHint': '{count} 个模型未收录计价，费用已按 0 计：{models}',
   'channelVisibility': '通道可见性',
@@ -1043,7 +1055,7 @@ export const en: Record<UsageBillingKey, string> = {
   'floatModeSubscription': 'Subscription card',
   'floatMode': 'Display mode',
   'floatTargets': 'Targets',
-  'floatWindowHint': 'Usage summary floating on the footer card; Combined=current style, Subscription cards=one quota card at a time (switchable).',
+  'floatWindowHint': 'Combined shows the highest-cost metered model and the most-used subscription model for the selected period. Subscription cards show one selected plan’s quota at a time.',
   'floatPrimaryToday': 'Today',
   'floatPrimaryWeek': 'Week',
   'floatPrimaryMonth': 'Month',
@@ -1271,7 +1283,13 @@ export const en: Record<UsageBillingKey, string> = {
   'popTodayModel': 'Main model balance',
   'popTitle': 'Usage overview',
   'popNoConsumption': 'No usage yet',
-  'popDirectLead': 'Direct',
+  'popBalanceUnavailable': 'Balance unavailable',
+  'popQuotaUnavailable': 'Quota unavailable',
+  'popMultipleSources': 'Multiple channels',
+  'popSourceUnknown': 'Source unconfirmed',
+  'popPartialSource': 'Some usage has no known source',
+  'popUnknownUnit': 'unit unspecified',
+  'popDirectLead': 'Metered',
   'popSubLead': 'Subscription',
   'unpricedHint': '{count} models not priced; their cost counts as 0: {models}',
   'channelVisibility': 'Channel visibility',

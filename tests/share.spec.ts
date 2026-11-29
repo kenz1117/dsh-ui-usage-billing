@@ -122,6 +122,45 @@ describe('recostWithUserPrices with origin-bound prices (issue #18)', () => {
     }
   })
 
+  it('does not reuse a source-bound price for other sources of the same model', () => {
+    const cell = { calls: 1, input: 100, output: 50, cacheHit: 50, cacheMiss: 50, cost: 0.0006 }
+    const stats: UsageStats = {
+      total: { calls: 3, input: 300, output: 150, cacheHit: 150, cacheMiss: 150, cost: 0.0018, reasoning: 0 },
+      byModel: { flash: { ...cell, calls: 3, input: 300, cost: 0.0018, reasoning: 0 } },
+      byDay: { '2026-08-21': { ...cell, calls: 3, input: 300, cost: 0.0018, reasoning: 0 } },
+      byDayModels: { '2026-08-21': { flash: { ...cell, calls: 3, input: 300, cost: 0.0018 } } },
+      byDayModelsSite: {
+        '2026-08-21': {
+          flash: {
+            'site:https://api.relay.com': cell,
+            'site:https://other.example': cell,
+            'direct:deepseek-account': cell,
+          },
+        },
+      },
+    }
+    applyUserPrices([{ key: 'flash', origin: 'https://api.relay.com', input: 1, cacheHit: 0.1, output: 3 }])
+    try {
+      const recosted = recostWithUserPrices(stats)
+      // Only the matching relay uses its bound price (¥205 / 1M); the
+      // unmatched relay and protected direct/account buckets retain host cost.
+      const expected = 205 / 1_000_000 + 2 * cell.cost
+      expect(recosted.byDayModels?.['2026-08-21']?.flash?.cost).toBeCloseTo(expected, 12)
+      expect(recosted.byModel.flash?.cost).toBeCloseTo(expected, 12)
+      expect(recosted.total.cost).toBeCloseTo(expected, 12)
+
+      applyUserPrices([
+        { key: 'flash', origin: 'https://api.relay.com', input: 1, cacheHit: 0.1, output: 3 },
+        { key: 'flash', origin: 'https://other.example', input: 2, cacheHit: 0.2, output: 6 },
+      ])
+      const independentlyPriced = recostWithUserPrices(stats)
+      // Independent source prices remain isolated: ¥205 + ¥410 + host ¥600 / 1M.
+      expect(independentlyPriced.total.cost).toBeCloseTo((205 + 410 + 600) / 1_000_000, 12)
+    } finally {
+      applyUserPrices([])
+    }
+  })
+
   it('blends peak and off-peak user bands at the default peak share', () => {
     // 峰档 410/1M（miss 2 / hit 0.2 / out 6），谷档 205/1M（半价）：50/50 混合。
     applyUserPrices([{ key: 'mystery', input: 2, cacheHit: 0.2, output: 6, offPeak: { input: 1, cacheHit: 0.1, output: 3 } }])
