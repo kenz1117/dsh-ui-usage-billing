@@ -87,10 +87,12 @@ import { flagAnomalies, type AnomalyFlag } from './anomaly.ts'
 import { dayRowsCsv, downloadText, exportFileName, sessionRowsCsv, siteRowsCsv } from './export.ts'
 import type { createBillingBudgetStore } from './budget-store.ts'
 import { EMPTY_MODEL_BUDGETS, EMPTY_MODEL_TIER_ALERT_DAYS } from './budget-store.ts'
-import { convertFromCny,
+import { newPriceDraft, planPriceSave, samePrice, validPriceText, type PriceDraft } from './price-drafts.ts'
+import { priceIdentity, priceOptions, useConfiguredPrices } from './price-picker.ts'
+import { pickerPrice, convertFromCny,
   applyLiveCatalogModels, applyUserPrices, catalogEntries, computeCost, convertUnitPrice,
-  formatMoney, formatPercent, formatTokens, formatUnitPrice, getRateInfo, isPromoActive,
-  channelCountdown, localDayStamp, modelOf, normalizeOriginInput, rateChannelOf, tierAt, type CostCurrency, type TokenUsageBuckets,
+  formatMoney, formatPercent, formatSwitchCountdown, formatTokens, formatUnitPrice, getRateInfo, isPromoActive,
+  localDayStamp, modelOf, rateChannelOf, tierAt, type CostCurrency, type TokenUsageBuckets,
 } from './pricing.ts'
 import type { ProviderBalance, ReconcileNotice, RelayQuota } from '../pricing-shared.ts'
 import type { SubscriptionQuota } from '../pricing-shared.ts'
@@ -146,6 +148,7 @@ import { notifyAcrossInstances, notifyAllowed } from './domain/notify.ts'
 import { buildSessionDisplay } from './domain/provider-merge.ts'
 import { agentTreeStats, buildAgentTree } from './domain/agent-tree.ts'
 import { filterSessionsForViewer } from './domain/session-viewer.ts'
+import { floatingLeads, floatingStatus } from './domain/floating-model.ts'
 import { settingsSectionHidden } from './settings-search.ts'
 import { formatClock, providerCostOf, providerDot, relayKindText, RELAY_KIND_CLASS, subFamilyOf, subscriptionStatusText, subscriptionWindowLabel } from './domain/kpi.ts'
 import { loadUsageStats } from './api/usage-stats.ts'
@@ -153,6 +156,8 @@ import { fetchBalanceDoc } from './api/balance.ts'
 import { fetchSubscriptions } from './api/subscriptions.ts'
 import { fetchRelayQuotas } from './api/relay.ts'
 import { loadUsageTool, saveUsageTool } from './api/usage-tool.ts'
+import { modelBand, ruleForTurn, scheduledCountdown } from './scheduled-band.ts'
+import { PeakScheduleEditor } from './PeakScheduleEditor.tsx'
 import { lastPricingSyncedAt, loadLivePricing, syncPricingNow } from './api/pricing.ts'
 import { TaskQueuePanel } from './TaskQueuePanel.tsx'
 import { loadTaskQueueSummary } from './api/task-queue.ts'
@@ -626,7 +631,9 @@ function UsageBillingTrigger(
               </span>
             </span>
             <span className={css.popModel}>
-              <span className={css.popModelLabel}>{t('popTodayModel')}</span>
+              <span className={css.popModelLabel}>
+                {t('popTodayModel')} · {t(cardPrefs.span === 'day' ? 'cardSpanDay' : cardPrefs.span === 'week' ? 'cardSpanWeek' : 'cardSpanMonth')}
+              </span>
               {(vendorStatus.direct !== undefined || vendorStatus.sub !== undefined)
                 ? (
                   <>
@@ -674,6 +681,7 @@ type DashboardRenderSlots = PropsRenderSlots<'billing.dashboard.decor'>
 /** Props of the billing dashboard modal. */
 interface BillingDashboardProps {
   stats: UsageStats
+  onScheduleSaved: () => void
   /**
    * 取数失败原因（issue #119）：非空时面板顶部显示「读取失败」提示——此前失败
    * 被吞成空统计，用户只看到一片 0，分不清「没花钱」和「没读到」。
@@ -794,7 +802,7 @@ function BalanceDetailPopover({
       onClick={event => { event.stopPropagation() }}
     >
       <span className={css.balanceDetailHead}>
-        <span className={css.balanceDetailTitle}>{balance.displayName}</span>
+        <span className={css.balanceDetailTitle}>{balance.displayName} {walletLabel(balance, t)}</span>
         <button type="button" className={css.balanceDetailClose} aria-label={t('close')} onClick={onClose}>×</button>
       </span>
       <span className={css.balanceDetailGrid}>
@@ -823,7 +831,7 @@ function BalanceDetailRow({ label, value }: { label: string; value: string }): R
  * （三价非负有限数；currency 仅认 USD），写回 localStorage 并触发显示重估；
  * 覆盖优先级高于内置目录 / models.dev / dsh-spend。
  */
-function UserPriceCard({ userPrices, onUserPrices, t, unpricedIds }: {
+function UserPriceCard({ userPrices, onUserPrices, t, stats }: {
   userPrices: UserPriceMap
   onUserPrices: (next: UserPriceMap) => void
   t: (key: UsageBillingKey, params?: Record<string, unknown>) => string
@@ -831,126 +839,88 @@ function UserPriceCard({ userPrices, onUserPrices, t, unpricedIds }: {
    * 本期实际出现但未收录的模型 id（issue #125）：一并进候选列表，用户直接选，
    * 不必回会话日志手抄——中转站的 id 常带路由前缀与全角冒号，抄错就是「无效果」。
    */
-  unpricedIds?: readonly string[]
+  stats: UsageStats
 }): React.ReactNode {
-  // 本地编辑副本：增删改都在列表内完成，点「保存」才提交；行内价格输入框不会改坏结构。
-  const [drafts, setDrafts] = useState<UserPriceMap>(() => [...userPrices])
-  // 勾选集合（行下标）：删除收敛到底部操作条「删除所选」，与新增/保存并列（issue #32）。
+  const nextId = useRef(userPrices.length)
+  const [drafts, setDrafts] = useState<PriceDraft[]>(() => userPrices.map((saved, id) => ({
+    ...newPriceDraft(id, saved.key, saved.origin, saved), saved,
+  })))
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set())
-  const toggleSelect = (i: number): void =>
-    setSelected(s => {
-      const next = new Set(s)
-      if (next.has(i)) next.delete(i); else next.add(i)
-      return next
-    })
+  const toggleSelect = (id: number): void => setSelected(s => {
+    const next = new Set(s)
+    if (next.has(id)) next.delete(id); else next.add(id)
+    return next
+  })
   const removeSelected = (): void => {
-    setDrafts(list => list.filter((_, idx) => !selected.has(idx)))
+    setDrafts(list => list.filter(row => !selected.has(row.id)))
     setSelected(new Set())
   }
-  const update = (i: number, patch: Partial<UserPriceMap[number]>): void =>
-    setDrafts(list => list.map((row, idx) => (idx === i ? { ...row, ...patch } : row)))
-  const add = (): void => setDrafts(list => [...list, { key: '', input: 0, cacheHit: 0, output: 0 as number }])
-  // 低谷档草稿态（字符串，留空 = 平档）：与主档独立编辑，三值有效才成档。
-  const offPeakOf = (i: number): { input: string; cacheHit: string; output: string } => {
-    const off = drafts[i]?.offPeak
-    return {
-      input: off === undefined ? '' : String(off.input),
-      cacheHit: off === undefined ? '' : String(off.cacheHit),
-      output: off === undefined ? '' : String(off.output),
-    }
+  const update = (i: number, patch: Partial<PriceDraft>): void =>
+    setDrafts(list => list.map((row, idx) => idx === i ? { ...row, ...patch } : row))
+  const add = (): void => {
+    const row = newPriceDraft(nextId.current++)
+    setDrafts(list => [...list, row])
   }
-  const setOffPeak = (i: number, field: 'input' | 'cacheHit' | 'output', raw: string): void =>
-    setDrafts(list => list.map((row, idx) => {
-      if (idx !== i) return row
-      // 从 updater 的当前行派生（而非渲染作用域的 drafts）：批量/连续输入时
-      // 读到的是最新草稿，不丢同拍编辑的兄弟字段。
-      const off = row.offPeak
-      const next = {
-        input: off === undefined ? '' : String(off.input),
-        cacheHit: off === undefined ? '' : String(off.cacheHit),
-        output: off === undefined ? '' : String(off.output),
-        [field]: raw,
-      }
-      const touched = [next.input, next.cacheHit, next.output].some(v => v.trim() !== '')
-      const values = [next.input, next.cacheHit, next.output].map(v => Number(v))
-      const valid = touched && values.every(v => Number.isFinite(v) && v >= 0) && values.some(v => v > 0)
-      const { offPeak, ...rest } = row
-      void offPeak
-      return valid
-        ? { ...rest, offPeak: { input: values[0] ?? 0, cacheHit: values[1] ?? 0, output: values[2] ?? 0 } }
-        : rest
-    }))
-  // 保存：丢弃空模型行；来源规范化（补协议/取 origin——手填差异是自定义价失效主因之一）。
-  const save = (): void => onUserPrices(drafts
-    .filter(row => row.key.trim() !== '')
-    .map(row => ({
-      ...row,
-      key: row.key.trim(),
-      ...(row.origin === undefined || row.origin.trim() === ''
-        ? {}
-        : { origin: normalizeOriginInput(row.origin.trim()) }),
-    })))
-  // 模型输入指引：目录键 + 探活命中的模型 id + 本期未收录的实际 id（datalist——
-  // key 填错是「无效果」的另一主因，issue #125：未收录 id 直接进候选，省掉手抄）。
-  const modelKeys = useMemo(() => {
-    const out: string[] = []
-    for (const entry of catalogEntries()) out.push(entry.key)
-    for (const id of unpricedIds ?? []) if (!out.includes(id)) out.push(id)
-    return out
-  }, [unpricedIds])
-  // 币种切换：CNY = 移除 currency 字段（缺省即 CNY），USD = 显式标记（exactOptionalPropertyTypes）。
-  const setCurrency = (i: number, cur: 'CNY' | 'USD'): void =>
-    setDrafts(list => list.map((row, idx) => {
-      if (idx !== i) return row
-      const { currency, ...rest } = row
-      return cur === 'USD' ? { ...rest, currency: 'USD' } : rest
-    }))
-  // 数字输入草稿（键 `${行}:main|off:${字段}`）：parse→String 每键回填会吞掉
-  // 输入中的尾零/未完成小数（"1.50" 的 0 键入即被归一回 "1.5"，与用户输入打架）。
-  // 草稿保留原始串，有效值照常即时提交（预览与保存不受影响），失焦丢弃草稿、
-  // 显示回落到已提交值的规范形。
-  const [numDrafts, setNumDrafts] = useState<Record<string, string>>({})
-  const draftKey = (i: number, scope: 'main' | 'off', field: string): string => `${i}:${scope}:${field}`
-  const clearNumDraft = (i: number, scope: 'main' | 'off', field: string): void =>
-    setNumDrafts(d => {
-      const key = draftKey(i, scope, field)
-      if (d[key] === undefined) return d
-      const next = { ...d }
-      delete next[key]
-      return next
-    })
-  const num = (v: number): string => (Number.isFinite(v) && v !== 0 ? String(v) : '')
-  const setNum = (i: number, field: 'input' | 'cacheHit' | 'output', raw: string): void => {
-    setNumDrafts(d => ({ ...d, [draftKey(i, 'main', field)]: raw }))
-    if (raw === '') {
-      // 清空 = 归零（原语义：主档三桶必填，0 显示为空占位）。
-      update(i, { [field]: 0 })
-      return
+  const entries = planPriceSave(drafts)
+  const removedSavedRow = drafts.filter(row => row.saved).length < userPrices.length
+  const canSave = entries.some((entry, i) => entry && !samePrice(entry, drafts[i]?.saved)) || removedSavedRow
+  const save = (): void => {
+    onUserPrices(drafts.flatMap((row, i) => entries[i] ?? row.saved ?? []))
+    setDrafts(list => list.map((row, i) => entries[i] ? { ...row, saved: entries[i] } : row))
+  }
+  const configured = useConfiguredPrices(true)
+  const options = useMemo(() => {
+    const used = priceOptions(configured.models, stats)
+    const seen = new Set(used.map(row => row.id))
+    for (const entry of catalogEntries()) {
+      const id = JSON.stringify([entry.key, ''])
+      if (!seen.has(id)) used.push({ id, key: entry.key, channel: entry.provider, origin: '', name: entry.name })
     }
-    const value = Number(raw)
-    if (Number.isFinite(value) && value >= 0) update(i, { [field]: value })
-    // 非法串（如负数）只留草稿：行内保留上一有效值，失焦回落显示。
+    return used.sort((a, b) => a.channel.localeCompare(b.channel) || a.key.localeCompare(b.key))
+  }, [configured.models, stats])
+  const modelKeys = [...new Set(options.map(row => row.key))]
+  const priceList = useRef<HTMLDivElement>(null)
+  const identity = (row: { key: string; origin?: string }) => priceIdentity(row.key, row.origin)
+  function choose(id: string): void {
+    const option = options.find(item => item.id === id)
+    if (!option) return
+    let index = drafts.findIndex(row => identity(row) === identity(option))
+    if (index < 0) {
+      index = drafts.length
+      const row = newPriceDraft(nextId.current++, option.key, option.origin, pickerPrice(option.key))
+      setDrafts(list => [...list, { ...row, locked: true }])
+    } else setDrafts(list => list.map((row, i) => i === index ? { ...row, locked: true } : row))
+    requestAnimationFrame(() => priceList.current?.querySelectorAll('[data-testid="billing-user-price-row"]')[index]
+      ?.querySelector<HTMLInputElement>('input[inputmode="decimal"]')?.focus())
   }
   return (
-    <section className={css.setCard} data-testid="billing-user-prices">
+    <section className={css.setCard} data-settings-target="user-prices" data-testid="billing-user-prices">
       <div className={css.setCardHead}>
         <div className={css.setCardMeta}>
           <h3 className={css.setCardTitle}>{t('userPrices')}<HelpTip label={t('userPricesHint')} t={t} /></h3>
         </div>
       </div>
-      <div className={css.ctlCol}>
+      <div className={css.ctlCol} ref={priceList}>
+        <select className={css.userPriceInput} value="" disabled={!options.length}
+          aria-label={t('pricePicker')} data-testid="billing-price-picker" onChange={e => choose(e.target.value)}>
+          <option value="" disabled>{t(configured.pending ? 'priceModelsPending' : 'pricePicker')}</option>
+          {options.map(o => <option key={o.id} value={o.id}>{[o.channel, o.origin || t('priceModelDefault'), o.name !== o.key && o.name, o.key,
+            !pickerPrice(o.key) && t('priceUnpriced')].filter((v, i, list) => v && list.indexOf(v) === i).join(' · ')}</option>)}
+        </select>
+        {configured.partial && <span role="status">{t('priceModelsPartial')}</span>}
+
         <datalist id="billing-price-model-keys">
           {modelKeys.map(key => <option key={key} value={key} />)}
         </datalist>
         {drafts.map((row, i) => (
-          <div key={i} className={css.userPriceRow} data-testid="billing-user-price-row">
+          <div key={row.id} className={css.userPriceRow} data-testid="billing-user-price-row">
             <input
               type="checkbox"
               className={css.userPriceCheck}
               data-testid="billing-user-price-select"
-              checked={selected.has(i)}
+              checked={selected.has(row.id)}
               aria-label={t('userPriceSelect')}
-              onChange={() => toggleSelect(i)}
+              onChange={() => toggleSelect(row.id)}
             />
             <div className={css.userPriceBody}>
             <div className={css.userPriceLineMeta}>
@@ -961,6 +931,7 @@ function UserPriceCard({ userPrices, onUserPrices, t, unpricedIds }: {
                 data-testid="billing-user-price-model"
                 type="text"
                 list="billing-price-model-keys"
+                readOnly={row.locked === true}
                 value={row.key}
                 placeholder="flash"
                 aria-label={t('userPriceModel')}
@@ -973,6 +944,7 @@ function UserPriceCard({ userPrices, onUserPrices, t, unpricedIds }: {
                 className={css.userPriceInput}
                 data-testid="billing-user-price-origin"
                 type="text"
+                readOnly={row.locked === true}
                 value={row.origin ?? ''}
                 placeholder={t('userPriceSourceHint')}
                 aria-label={t('userPriceSource')}
@@ -985,39 +957,38 @@ function UserPriceCard({ userPrices, onUserPrices, t, unpricedIds }: {
                 <button
                   type="button"
                   className={clsx(css.floatModeBtn, row.currency !== 'USD' && css.floatModeBtnOn)}
-                  onClick={() => setCurrency(i, 'CNY')}
+                  onClick={() => update(i, { currency: 'CNY' })}
                 >
                   CNY
                 </button>
                 <button
                   type="button"
                   className={clsx(css.floatModeBtn, row.currency === 'USD' && css.floatModeBtnOn)}
-                  onClick={() => setCurrency(i, 'USD')}
+                  onClick={() => update(i, { currency: 'USD' })}
                 >
                   USD
                 </button>
               </div>
             </div>
             </div>
+            {row.locked && <div className={css.ctlRow}>
+              <button type="button" className={css.exportButton} onClick={() => {
+                update(i, { locked: false })
+                priceList.current?.querySelectorAll<HTMLInputElement>('[data-testid="billing-user-price-model"]')[i]?.focus()
+              }}>{t('userPriceEditIdentity')}</button>
+            </div>}
             {/* 主档/低谷档共用同一三桶输入行（标签、取值、回填不同，结构一致）。 */}
             {([
               {
                 scope: 'main' as const,
                 label: t('userPriceNormal'),
                 testid: 'billing-user-price-normal',
-                valueOf: (kind: 'input' | 'cacheHit' | 'output') => numDrafts[draftKey(i, 'main', kind)] ?? num(row[kind]),
-                onChange: (kind: 'input' | 'cacheHit' | 'output', raw: string) => setNum(i, kind, raw),
               },
               // 低谷价子行：三桶留空 = 平档；三值有效即按峰/谷混合估算（issue #18）。
               {
                 scope: 'off' as const,
                 label: t('userPriceOffPeak'),
                 testid: 'billing-user-price-offpeak',
-                valueOf: (kind: 'input' | 'cacheHit' | 'output') => numDrafts[draftKey(i, 'off', kind)] ?? offPeakOf(i)[kind],
-                onChange: (kind: 'input' | 'cacheHit' | 'output', raw: string) => {
-                  setNumDrafts(d => ({ ...d, [draftKey(i, 'off', kind)]: raw }))
-                  setOffPeak(i, kind, raw)
-                },
               },
             ]).map(line => (
               <div key={line.testid} className={css.userPricePriceLine} data-testid={line.testid}>
@@ -1028,19 +999,23 @@ function UserPriceCard({ userPrices, onUserPrices, t, unpricedIds }: {
                     <input
                       key={kind}
                       className={css.userPriceInputNum}
-                      type="number"
-                      min={0}
-                      step={0.01}
+                      type="text"
+                      inputMode="decimal"
                       placeholder={kindLabel}
                       aria-label={`${line.label} ${kindLabel}`}
-                      value={line.valueOf(kind)}
-                      onChange={e => line.onChange(kind, e.target.value)}
-                      onBlur={() => clearNumDraft(i, line.scope, kind)}
+                      value={row[line.scope][kind]}
+                      onChange={e => update(i, { [line.scope]: { ...row[line.scope], [kind]: e.target.value } })}
+                      onBlur={e => {
+                         const raw = e.target.value
+                         if (validPriceText(raw)) update(i, { [line.scope]: { ...row[line.scope], [kind]: String(Number(raw)) } })
+                       }}
                     />
                   )
                 })}
               </div>
             ))}
+            {!entries[i] ? <span role="status">{t('priceIncomplete')}</span>
+              : samePrice(entries[i], row.saved) && <span role="status">{t('priceSaved')}</span>}
             </div>
           </div>
         ))}
@@ -1057,7 +1032,7 @@ function UserPriceCard({ userPrices, onUserPrices, t, unpricedIds }: {
           >
             {t('userPriceRemoveSelected')}{selected.size > 0 ? ` (${selected.size})` : ''}
           </button>
-          <button type="button" className={css.exportButton} data-testid="billing-user-price-save" onClick={save}>
+          <button type="button" className={css.exportButton} data-testid="billing-user-price-save" disabled={!canSave} onClick={save}>
             {t('userPriceSave')}
           </button>
         </div>
@@ -1168,13 +1143,15 @@ function ChannelVisibilityCell({ prefs, onPrefs, groups, t, money }: {
 }
 
 function BillingDashboard({
-  stats, statsError, t, onClose, embeddedSettings = false, userPrices, onUserPrices, health, balances, reconcile, quotas, relayQuotas, currency, onCurrency, language, onLanguage, turns,
+  stats, statsError, onScheduleSaved, t, onClose, embeddedSettings = false, userPrices, onUserPrices, health, balances, reconcile, quotas, relayQuotas, currency, onCurrency, language, onLanguage, turns,
   renderSlot, budgetEnabled, budgetAmount, onToggleBudget, onBudgetAmount,
   modelBudgets, monthModelCost, onModelBudget,
   peakConfig, onPeakConfig, onPreviewPeak, floatPrefs, onFloatPrefs, cardPrefs, onCardPrefs, recoveryEntryAvailable, sitePrefs, onSitePrefs, channelPrefs, onChannelPrefs, channelGroups,
   liveCostPrefs, onLiveCostPrefs, quickQueuePrefs, onQuickQueuePrefs, quotasStale, balanceStale, navigateToSession, sessionTitleOf,
 }: BillingDashboardProps): React.ReactNode {
   const dashboardRoot = useRef<HTMLDivElement>(null)
+  const dashboardBody = useRef<HTMLDivElement>(null)
+  const settingsNav = useRef<HTMLElement>(null)
   // 智能体网络：从会话行的 parentId 还原委派链，逐级算链合计（哪次委派最贵）。
   const agentRoots = useMemo(() => buildAgentTree(stats.bySession ?? []), [stats.bySession])
   const agentSummary = useMemo(() => agentTreeStats(agentRoots), [agentRoots])
@@ -1239,53 +1216,113 @@ function BillingDashboard({
      变量（属性名命名空间化，issue #124）。 */
   const [density, setDensityState] = useState<DensityPref>(loadDensity)
   const [motion, setMotionState] = useState<MotionPref>(loadMotion)
-  /* v1.5 设置页当前活动组（左侧锚点高亮跟随）。alpha.1 用 click-set
-     + 滚动；v1.5.1 加 IntersectionObserver 跟随滚动反向高亮。 */
-  const [activeSettingsGroup, setActiveSettingsGroup] = useState<string>('budget')
-  // 设置页全文搜索（U-4）：查询非空时，关键词未命中的分区隐藏（hidden 属性，
-  // 保留 DOM 与锚点 id——清空搜索即恢复，锚点导航不受影响）。
+  const [activeSettingsGroup, setActiveSettingsGroup] = useState<string>('display-pref')
   const [settingsQuery, setSettingsQuery] = useState('')
-  const settingsSectionHiddenBy = (keywords: readonly string[]): boolean => settingsSectionHidden(settingsQuery, keywords)
-  // v1.5.1 变更日志声称的 IntersectionObserver 此前并未落地（导航仅点击置
-  // 高亮，滚动不跟随——用户感知为「没有导航」）。这里真正接上：观察全部
-  // settings-* 分区，滚动到哪个分区高亮哪个锚点（取视口内最靠上的可见分区）。
+  const settingsSectionHiddenBy = (id: SettingsSectionId): boolean => settingsSectionHidden(settingsQuery, SETTINGS_KEYWORDS[id])
   useEffect(() => {
     const root = dashboardRoot.current
-    if (tab !== 'settings' || root === null || typeof IntersectionObserver === 'undefined') return
-    // 原生设置与弹窗可能同时挂载：只观察本面板，避免重复锚点互相抢高亮。
+    const nav = settingsNav.current
+    if (tab !== 'settings' || root === null || nav === null || typeof IntersectionObserver === 'undefined') return
+    // 原生设置与弹窗可能同时挂载：只观察本面板当前可见的分区。
     const sections = Array.from(root.querySelectorAll<HTMLElement>('[id^="settings-"]'))
       .filter(el => !el.closest('[hidden]'))
     if (sections.length === 0) return
-    const observer = new IntersectionObserver((entries) => {
-      let best: string | undefined
-      let bestTop = Number.POSITIVE_INFINITY
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue
-        const top = entry.boundingClientRect.top
-        if (top < bestTop) {
-          bestTop = top
-          best = entry.target.id
-        }
-      }
-      if (best !== undefined) setActiveSettingsGroup(best.slice('settings-'.length))
-    }, { rootMargin: '-80px 0px -55% 0px' })
-    for (const section of sections) observer.observe(section)
-    return () => { observer.disconnect() }
-  }, [tab])
-  const scrollToSettingsGroup = useCallback((id: string) => {
-    setActiveSettingsGroup(id)
-    const target = dashboardRoot.current?.querySelector<HTMLElement>(`[id="settings-${id}"]`)
-    if (target == null) return
-    // 原生设置由宿主页面滚动；弹窗仍只滚自己的 dashboardBody，避免标题错位（issue #94）。
+    let scrollRoot: HTMLElement | null = dashboardBody.current
     if (embeddedSettings) {
-      target.scrollIntoView({ block: 'start', behavior: 'smooth' })
+      // settings.section owns its content, and the host owns the surrounding scrollport.
+      scrollRoot = root.parentElement
+      while (scrollRoot && !/^(auto|scroll|overlay)$/.test(getComputedStyle(scrollRoot).overflowY)) {
+        scrollRoot = scrollRoot.parentElement
+      }
+    }
+    let observer: IntersectionObserver | undefined
+    let observedNavHeight = -1
+    let atEnd = false
+    const visible = new Set<Element>()
+    const updateCurrent = (): void => {
+      // Observer callbacks only report changes. At the end the final section may
+      // be too short to reach the top, so prefer it over earlier visible groups.
+      const current = atEnd ? sections.at(-1) : sections.find(section => visible.has(section))
+      if (current) setActiveSettingsGroup(current.id === 'settings-display-extra' ? 'display' : current.id.slice('settings-'.length))
+    }
+    const updateScrollEnd = (): void => {
+      const scroller = scrollRoot ?? document.scrollingElement
+      if (!scroller) return
+      const maxTop = scroller.scrollHeight - scroller.clientHeight
+      const next = maxTop > 1 && maxTop - scroller.scrollTop <= 1
+      if (next === atEnd) return
+      atEnd = next
+      updateCurrent()
+    }
+    const observeSections = (): void => {
+      const navHeight = nav.offsetHeight
+      if (navHeight === observedNavHeight) return
+      observedNavHeight = navHeight
+      observer?.disconnect()
+      visible.clear()
+      observer = new IntersectionObserver(entries => {
+        for (const { target, isIntersecting } of entries) {
+          if (isIntersecting) visible.add(target)
+          else visible.delete(target)
+        }
+        updateScrollEnd()
+        updateCurrent()
+      }, {
+        root: scrollRoot,
+        rootMargin: `-${navHeight}px 0px 0px`,
+      })
+      for (const section of sections) observer.observe(section)
+    }
+    observeSections()
+    const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(observeSections)
+    resize?.observe(nav)
+    const scrollTarget = scrollRoot ?? window
+    scrollTarget.addEventListener('scroll', updateScrollEnd, { passive: true })
+    return () => {
+      observer?.disconnect()
+      resize?.disconnect()
+      scrollTarget.removeEventListener('scroll', updateScrollEnd)
+    }
+  }, [embeddedSettings, settingsQuery, tab])
+  const [pendingGroup, setPendingGroup] = useState<{ id: SettingsSectionId; target: 'user-prices' | undefined }>()
+  const scrollToSettingsGroup = (id: SettingsSectionId, target?: 'user-prices'): void => {
+    const destination = id === 'display' && settingsSectionHiddenBy(id) && !settingsSectionHiddenBy('display-extra')
+      ? 'display-extra' : id
+    setTab('settings')
+    if (settingsSectionHiddenBy(destination)) setSettingsQuery('')
+    setActiveSettingsGroup(id)
+    setPendingGroup({ id: destination, target })
+  }
+  const scrollSettingsTarget = useCallback((target: HTMLElement, behavior: ScrollBehavior): void => {
+    const offset = (settingsNav.current?.getBoundingClientRect().height ?? 0) + 8
+    // 原生设置由宿主内容区滚动；弹窗只滚自己的 dashboardBody（issue #94）。
+    if (embeddedSettings) {
+      const previousMargin = target.style.scrollMarginTop
+      target.style.scrollMarginTop = `${offset}px`
+      target.scrollIntoView?.({ block: 'start', behavior })
+      target.style.scrollMarginTop = previousMargin
       return
     }
-    const scroller = target.closest(`.${css.dashboardBody}`)
+    const scroller = dashboardBody.current
     if (scroller === null) return
-    const delta = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top
-    scroller.scrollTo({ top: scroller.scrollTop + delta, behavior: 'smooth' })
+    const delta = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - scroller.clientTop
+    scroller.scrollTo?.({ top: Math.max(0, scroller.scrollTop + delta - offset), behavior })
   }, [embeddedSettings])
+  // Wait for React to mount the settings tab and reveal the destination before measuring.
+  useEffect(() => {
+    if (!pendingGroup || tab !== 'settings') return
+    setPendingGroup(undefined)
+    const group = dashboardRoot.current?.querySelector<HTMLElement>(`[id="settings-${pendingGroup.id}"]`)
+    const target = pendingGroup.target ? group?.querySelector<HTMLElement>(`[data-settings-target="${pendingGroup.target}"]`) : group
+    if (target == null) return
+    const heading = target.querySelector<HTMLElement>('h3')
+    if (heading) {
+      heading.tabIndex = -1
+      heading.focus({ preventScroll: true })
+    }
+    const behavior = motion !== 'rich' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+    scrollSettingsTarget(target, behavior)
+  }, [motion, pendingGroup, scrollSettingsTarget, tab])
   const setDensity = useCallback((d: DensityPref) => {
     setDensityState(d)
     saveDensity(d)
@@ -1493,6 +1530,9 @@ function BillingDashboard({
   }, [])
   const hasBandPlan = quotas.some(q => q.displayName === 'Z.ai Coding Plan' && q.status === 'ok')
   const bandLeadMs = peakConfig.leadMin * 60_000
+  const rateTurn = stats.byTurn?.[0]
+  const rateRule = ruleForTurn(rateTurn, stats.peakSchedule)
+  const rateBand = rateRule ? scheduledCountdown(bandNow, rateChannelOf(rateTurn?.model, hasBandPlan), rateRule) : null
 
   // 费率表单价：按用户所选币种换算后再格式化（原生币种 × 汇率）；0 价显示"免费"。
   // 切 USD 时把 ¥ 计价模型换算成 $，费率表不再固定显示人民币。
@@ -1516,50 +1556,44 @@ function BillingDashboard({
   const dailyBurn = dailyBurnRate(byDay, localDayStamp())
 
   // 按提供方归一化匹配余额（deepseek ↔ DeepSeek）。
-  const balanceFor = (provider: string): ProviderBalance | undefined =>
-    balances.find(balance => normalizeProvider(balance.provider) === normalizeProvider(provider))
-
-  // 订阅型厂商隐藏「余额」栏：该组模型全部走订阅且未配置按量余额时，只保留订阅额度，
-  // 避免「1 套餐 + 余额未配置」的困惑（按量余额与订阅是两套独立计费）。
-  const hideBalanceForGroup = (group: ProviderBillingGroup): boolean =>
-    group.balance?.error === 'unconfigured'
-    && group.models.length > 0
-    && group.models.every(model => model.plan)
+  const balancesFor = (provider: string): readonly ProviderBalance[] =>
+    balances.filter(balance => normalizeProvider(balance.provider) === normalizeProvider(provider))
 
   // 余额列单元格：按查询状态渲染金额或占位文案；余额有效且日均消耗可估时
   // 附「约可撑 N 天」圆形徽标（A1），点击弹出余额详情；剩余不足 3 天时红色强调。
   const renderBalance = (balance: ProviderBalance | undefined): React.ReactNode => {
     if (balance === undefined) return <span className={css.na}>—</span>
-    if (balance.error === 'unconfigured') return t('balanceUnconfigured')
-    if (balance.error === 'unauthorized') return t('balanceUnauthorized')
-    if (balance.error === 'unreachable') return t('balanceUnreachable')
+    const status = walletStatus(balance, t)
+    if (status) return status
+    const id = walletId(balance)
     if (balance.totalBalance === undefined) return <span className={css.na}>—</span>
     const amount = balance.currency === 'USD'
       ? `$${balance.totalBalance.toFixed(2)}`
       : money(balance.totalBalance)
     // USD 余额按当前汇率折成人民币，与日均消耗（元）同口径。
     const balanceCny = balance.currency === 'USD' ? balance.totalBalance * rateInfo.rate : balance.totalBalance
-    const days = dailyBurn > 0 ? Math.floor(balanceCny / dailyBurn) : undefined
+    // Separate currency pockets have no documented spending order or transfer rule.
+    const days = dailyBurn > 0 && !balance.otherBalances?.length ? Math.floor(balanceCny / dailyBurn) : undefined
     return (
       <span className={css.balanceCell}>
-        <span>{amount}</span>
+        <span>{amount}{balance.otherBalances?.map(other => ` + ${other.currency} ${other.totalBalance.toFixed(2)}`)}</span>
         {days !== undefined && days >= 0 && (
           <button
             type="button"
             className={clsx(css.balanceDaysBadge, days <= 3 && css.balanceDaysBadgeLow)}
             data-testid="billing-balance-days-badge"
             title={t('balanceDays').replace('{days}', String(days))}
-            aria-label={`${balance.displayName} ${t('balanceDays').replace('{days}', String(days))}`}
+            aria-label={`${balance.displayName} ${walletLabel(balance, t)} ${t('balanceDays').replace('{days}', String(days))}`}
             /* 圆圈点击切换余额详情，不冒泡到厂商组头的折叠切换（issue #77）。 */
             onClick={event => {
               event.stopPropagation()
-              setBalanceDetailFor(balanceDetailFor === balance.provider ? undefined : balance.provider)
+              setBalanceDetailFor(balanceDetailFor === id ? undefined : id)
             }}
           >
             ?
           </button>
         )}
-        {balanceDetailFor === balance.provider && (
+        {balanceDetailFor === id && (
           <BalanceDetailPopover
             balance={balance}
             days={days ?? 0}
@@ -1847,10 +1881,9 @@ function BillingDashboard({
       else list.push(quota)
     }
     // 余额挂接：通道显示名直接匹配（腾讯云 TokenHub）；DeepSeek 官方通道别名到 deepseek 余额。
-    const balanceForChannel = (name: string): ProviderBalance | undefined =>
+    const balancesForChannel = (name: string): readonly ProviderBalance[] =>
       name === channelNameOf('direct:deepseek') || name === channelNameOf('site:https://api.deepseek.com')
-        ? balanceFor('deepseek') ?? balanceFor(name)
-        : balanceFor(name)
+        ? balancesFor('deepseek') : balancesFor(name)
     const groups: ProviderBillingGroup[] = []
     for (const [name, rows] of mergedByChannel) {
       groups.push({
@@ -1858,7 +1891,7 @@ function BillingDashboard({
         name,
         models: rows,
         subscriptions: subscriptionsByChannel.get(name) ?? [],
-        balance: balanceForChannel(name),
+        balances: balancesForChannel(name),
         // 健康点取该通道费用最高模型的品牌健康（通道本身不做探活）。
         dot: providerDot(health, rows[0]?.provider ?? ''),
         channelKind: kindByChannel.get(name) ?? 'unknown',
@@ -1871,26 +1904,23 @@ function BillingDashboard({
         name,
         models: [],
         subscriptions: subscriptionsByChannel.get(groupKey) ?? [],
-        balance: balanceFor(name),
+        balances: balancesFor(name),
         dot: providerDot(health, name),
         channelKind: 'vendor',
       })
     }
     // 纯余额组：自定义 Provider（custom: 前缀）或无对应模型/订阅的余额行，
     // 以独立组呈现（内置厂商的「未配置」行不补组，避免噪音）。
-    const claimed = new Set(groups.flatMap(group => [
-      normalizeProvider(group.name),
-      ...(group.balance !== undefined ? [normalizeProvider(group.balance.provider)] : []),
-    ]))
+    const claimed = new Set(groups.flatMap(group => group.balances))
     for (const balance of balances) {
-      if (claimed.has(normalizeProvider(balance.provider))) continue
-      if (balance.error === undefined || balance.provider.startsWith('custom:')) {
+      if (claimed.has(balance)) continue
+      if (balance.error !== 'unconfigured' || balance.provider.startsWith('custom:') || balance.sourceRoute === 'deepseek') {
         groups.push({
-          id: `bal:${balance.provider}`,
+          id: `bal:${walletId(balance)}`,
           name: balance.displayName,
           models: [],
           subscriptions: [],
-          balance,
+          balances: [balance],
           dot: providerDot(health, balance.displayName),
           channelKind: 'vendor',
         })
@@ -1977,7 +2007,8 @@ function BillingDashboard({
   // 未知通道有调用时不回退按量等价（issue #82）：estimatedTotal 含未知通道 token
   // 现算值，而未知通道费用记 0，回退会让金额换个名目重新出现。
   const unknownChannelCalls = stats.bySite?.unknown?.calls ?? 0
-  const estimatedTotal = modelRows.reduce((sum, row) => sum + row.estimated, 0)
+  // Only estimate usage left uncovered after recost, including subscription rows.
+  const estimatedTotal = stats.estimatedUnpricedTotal ?? modelRows.reduce((sum, row) => sum + row.estimated, 0)
   const displayTotal = total.cost > 0 || unknownChannelCalls > 0 ? total.cost : estimatedTotal
 
   // KPI 七卡按所选范围聚合（issue #47 反馈）：累计沿用「实际优先」口径（含搜索
@@ -2161,7 +2192,7 @@ function BillingDashboard({
         )}
 
         {/* Scrollable body: 按 Tab 条件渲染分区；原生设置页复用同一容器。 */}
-        <div className={clsx(css.dashboardBody, embeddedSettings && css.nativeSettingsBody)}>
+        <div ref={dashboardBody} className={clsx(css.dashboardBody, embeddedSettings && css.nativeSettingsBody)}>
           {tab === 'queue' && (
             <TaskQueuePanel
               t={t}
@@ -2311,6 +2342,11 @@ function BillingDashboard({
                 </div>
               </section>
 
+              {!!stats.sourceEstimatedModels?.length && (
+                <div className={css.unpricedHint} data-testid="billing-source-estimate">
+                  <span className={css.unpricedHintBody}>{t('sourceEstimate')} · {stats.sourceEstimatedModels.join(language === 'zh' ? '、' : ', ')}</span>
+                </div>
+              )}
               {/* 未计价模型提示：目录外/无价模型费用按 0 计，提醒用户自查并反馈。
                   v1.5：加 × 关闭（按天持久化，次日恢复）。
                   issue #125：直接列出未收录的模型 id + 「去补价」入口——用户此前
@@ -2326,13 +2362,7 @@ function BillingDashboard({
                     type="button"
                     className={css.noticeAction}
                     data-testid="billing-unpriced-fix"
-                    onClick={() => {
-                      setTab('settings')
-                      // 设置页按关键词过滤分区：查询串须是分区关键词的子串（见
-                      // settings-search.ts）——用「单价 / price」命中高级分区
-                      // （自定义单价卡），其余分区收起。
-                      setSettingsQuery(language === 'zh' ? '单价' : 'price')
-                    }}
+                    onClick={() => { scrollToSettingsGroup('advanced', 'user-prices') }}
                   >
                     {t('unpricedFix')}
                   </button>
@@ -2684,15 +2714,11 @@ function BillingDashboard({
             )}
           {tab === 'settings' && (
             <div className={css.tabPanel} data-testid="billing-tab-panel-settings">
-              {/* v1.5 设置页布局：左侧 180px 锚点 + 右侧分组 pane。5 组分类——预算 / 提醒 /
-                  显示 / 高级 / 关于。每组对应原 section（id 兼容）。锚点导航点击
-                  滚动；alpha.1 无 scroll-spy——v1.5.1 加 IntersectionObserver。 */}
-              <div className={clsx(css.settingsLayout, embeddedSettings && css.nativeSettingsLayout)}>
-                {!embeddedSettings && (
-                <aside className={css.settingsNav} data-testid="billing-settings-nav" role="navigation" aria-label="settings">
+              <div className={css.settingsLayout}>
+                <nav ref={settingsNav} className={css.settingsNav} data-testid="billing-settings-nav" aria-label={t('tabSettings')}>
                   {/* v1.5 alpha.1.5：锚点图标从 emoji/字符（🔔◐✱ⓘ 渲染不一致）换成
                       与 TAB_ICONS 同风格的内联 stroke SVG。 */}
-                  {[
+                  {([
                     {
                       id: 'display-pref',
                       icon: <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M5 3v10M11 3v10" /><circle cx="5" cy="6.5" r="1.8" /><circle cx="11" cy="9.5" r="1.8" /></svg>,
@@ -2717,22 +2743,22 @@ function BillingDashboard({
                       id: 'advanced',
                       icon: <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M8 2v12M2.8 5l10.4 6M13.2 5L2.8 11" /></svg>,
                       label: t('settingsNavAdvanced'),
-                      advanced: true,
                     },
                     {
                       id: 'about',
                       icon: <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><circle cx="8" cy="8" r="6" /><path d="M8 7.5V11" /><circle cx="8" cy="5.2" r="0.9" fill="currentColor" stroke="none" /></svg>,
                       label: t('settingsNavAbout'),
                     },
-                  ].map(item => (
+                  ] as const).map(item => (
                     <button
                       key={item.id}
                       type="button"
                       className={clsx(
                         css.settingsNavItem,
                         activeSettingsGroup === item.id && css.settingsNavItemActive,
-                        item.advanced && css.settingsNavItemAdvanced,
+                        item.id === 'advanced' && css.settingsNavItemAdvanced,
                       )}
+                      aria-current={activeSettingsGroup === item.id ? 'location' : undefined}
                       data-testid={`billing-settings-nav-${item.id}`}
                       onClick={() => { scrollToSettingsGroup(item.id) }}
                     >
@@ -2740,9 +2766,18 @@ function BillingDashboard({
                       {item.label}
                     </button>
                   ))}
-                </aside>
-                )}
-                <div className={css.settingsPane}>
+                </nav>
+                <div className={css.settingsPane} onFocus={event => {
+                  if (pendingGroup || !(event.target instanceof HTMLElement)) return
+                  const target = event.target
+                  // Wait for the browser's focus scroll, then reveal any control behind the bar.
+                  requestAnimationFrame(() => {
+                    const nav = settingsNav.current
+                    if (nav && document.activeElement === target && target.getBoundingClientRect().top < nav.getBoundingClientRect().bottom) {
+                      scrollSettingsTarget(target, 'auto')
+                    }
+                  })
+                }}>
                   {/* U-4 设置页全文搜索：按关键词过滤分区（hidden 属性，锚点 id 保留）。 */}
                   <input
                     className={clsx(css.ubSearch, css.settingsSearch)}
@@ -2759,7 +2794,7 @@ function BillingDashboard({
                     </p>
                   )}
                   {/* v1.5 新增：密度模式与动效强度开关（设置 - 显示分组最前） */}
-                  <div hidden={settingsSectionHiddenBy(SETTINGS_KEYWORDS.display)} className={css.setCard} id="settings-display-pref" data-testid="billing-density-motion-card">
+                  <div hidden={settingsSectionHiddenBy('display-pref')} className={css.setCard} id="settings-display-pref" data-testid="billing-density-motion-card">
                     <div className={css.setCardHead}>
                       <div className={css.setCardMeta}>
                         <h3 className={css.setCardTitle}>{t('settingsSectionDisplay')}</h3>
@@ -2809,7 +2844,7 @@ function BillingDashboard({
                     </div>
                   </div>
               {/* 1. 月度预算：set-card——头部(标题+说明+开关) + 控制列(金额/进度/说明)。 */}
-              <section hidden={settingsSectionHiddenBy(SETTINGS_KEYWORDS.budget)} className={css.setCard} data-testid="billing-budget" id="settings-budget">
+              <section hidden={settingsSectionHiddenBy('budget')} className={css.setCard} data-testid="billing-budget" id="settings-budget">
                 <div className={css.setCardHead}>
                   <div className={css.setCardMeta}>
                     <h3 className={css.setCardTitle}>{t('budget')}<HelpTip label={t('budgetHint')} t={t} /></h3>
@@ -2915,7 +2950,7 @@ function BillingDashboard({
               </section>
 
               {/* 2. 峰谷切换提醒：set-card——头部 + 控制列(提前量/位置/模式/系统通知/预览)。 */}
-              <section hidden={settingsSectionHiddenBy(SETTINGS_KEYWORDS.alert)} className={css.setCard} data-testid="billing-peak-alert-settings" id="settings-alert">
+              <section hidden={settingsSectionHiddenBy('alert')} className={css.setCard} data-testid="billing-peak-alert-settings" id="settings-alert">
                 <div className={css.setCardHead}>
                   <div className={css.setCardMeta}>
                     <h3 className={css.setCardTitle}>{t('peakAlert')}<HelpTip label={t('peakAlertHint')} t={t} /></h3>
@@ -3009,7 +3044,7 @@ function BillingDashboard({
 
               {/* 3. 功能开关：三个纯显隐/工具开关聚合为一行三列（usage_stats 工具 /
                   平价消耗胶囊 / 中转站列表），缩短设置页纵向长度。 */}
-              <section hidden={settingsSectionHiddenBy(SETTINGS_KEYWORDS.toggles)} className={css.setCard} data-testid="billing-toggle-setting" id="settings-display">
+              <section hidden={settingsSectionHiddenBy('display')} className={css.setCard} data-testid="billing-toggle-setting" id="settings-display">
                 <div className={css.setGrid3}>
                   <div className={css.setCell} data-testid="billing-usage-stats-tool-setting">
                     <div className={css.setCardHead}>
@@ -3125,7 +3160,7 @@ function BillingDashboard({
 
               {/* 4. 展示内容：模型用量悬浮窗（模式 / 订阅目标）与计费卡主指标聚合为
                   一行两列；订阅目标多选随模式展开在本 cell 内，不跨列。 */}
-              <section hidden={settingsSectionHiddenBy(SETTINGS_KEYWORDS.displayExtra)} className={css.setCard} data-testid="billing-display-setting" id="settings-display-extra">
+              <section hidden={settingsSectionHiddenBy('display-extra')} className={css.setCard} data-testid="billing-display-setting" id="settings-display-extra">
                 <div className={css.setGrid2}>
                   <div className={css.setCell} data-testid="billing-float-setting">
                     <div className={css.setCardHead}>
@@ -3295,13 +3330,13 @@ function BillingDashboard({
               </section>
 
               {/* 5. 自定义单价：set-card——已存价列表 + 新增行；显示层重估，口径差异见说明。 */}
-              <div hidden={settingsSectionHiddenBy(SETTINGS_KEYWORDS.advanced)} id="settings-advanced"><UserPriceCard userPrices={userPrices} onUserPrices={onUserPrices} t={t} unpricedIds={stats.unpricedModels ?? []} /></div>
+              <div hidden={settingsSectionHiddenBy('advanced')} id="settings-advanced"><PeakScheduleEditor t={t} onSaved={onScheduleSaved} /><UserPriceCard userPrices={userPrices} onUserPrices={onUserPrices} t={t} stats={stats} /></div>
 
               {/* 6. 插件信息卡：作者 / 仓库 / 版本 / 许可证（设置 Tab 常驻）。 */}
-              <div hidden={settingsSectionHiddenBy(SETTINGS_KEYWORDS.about)} id="settings-about"><PluginInfoCard t={t} version={stats.pluginVersion} /></div>
+              <div hidden={settingsSectionHiddenBy('about')} id="settings-about"><PluginInfoCard t={t} version={stats.pluginVersion} /></div>
 
               {/* 更多作品：同作者的两个配套插件（设置-关于分组）。 */}
-              <section hidden={settingsSectionHiddenBy(SETTINGS_KEYWORDS.about)} className={css.setCard} data-testid="billing-more-works">
+              <section hidden={settingsSectionHiddenBy('about')} className={css.setCard} data-testid="billing-more-works">
                 <div className={css.setCardHead}>
                   <div className={css.setCardMeta}>
                     <h3 className={css.setCardTitle}>{t('moreWorksTitle')}</h3>
@@ -3629,15 +3664,14 @@ function BillingDashboard({
                                 : <span className={css.providerGroupCostValue}>{money(providerCostOf(group))}</span>}
                             </span>
                             {/* 套餐徽章已移至组名后：原 64px 保列位空槽一并移除，费用/余额随之右移让位标题行。 */}
-                            {!hideBalanceForGroup(group) && group.balance !== undefined ? (
-                              <span className={css.providerGroupBalance} data-testid="billing-provider-balance">
-                                <span className={css.providerGroupBalanceLabel}>{t('balance')}</span>
-                                {renderBalance(group.balance)}
-                              </span>
-                            ) : (
-                              /* 空占位：同上，无余额的组保持余额列位。 */
-                              <span className={css.providerGroupBalance} aria-hidden="true" />
-                            )}
+                            <span className={css.walletRows}>
+                              {group.balances.filter(row => row.sourceRoute === 'deepseek' || row.error !== 'unconfigured' || !group.models.length || !group.models.every(model => model.plan)).map(row => (
+                                <span key={walletId(row)} className={css.providerGroupBalance} data-testid="billing-provider-balance">
+                                  <span className={css.providerGroupBalanceLabel}>{walletLabel(row, t)}</span>
+                                  {renderBalance(row)}
+                                </span>
+                              ))}
+                            </span>
                             {/* 官方充值入口（issue #47 反馈）：与余额状态解耦——只要厂商收录了
                                 充值页就显示，余额未配置/查询失败/订阅型组（余额槽隐藏）同样可用；
                                 「未知路由」等无法判定厂商的分组不显示。 */}
@@ -4107,7 +4141,10 @@ function BillingDashboard({
                     {pricingSyncing ? t('pricingSyncing') : t('pricingSyncNow')}
                   </button>
                 </div>
-                <p className={css.ubAlertNote}>{t('pricingTip')}</p>
+                <p className={css.ubAlertNote}>{rateBand && rateTurn ? <>
+                   {rateTurn.scheduleSource} / {modelOf(rateTurn.model).name} · {t('psConfigured')} · {t(rateBand.tier === 'peak' ? 'tierPeak' : 'tierOff')}
+                   {Number.isFinite(rateBand.nextSwitchInMs) && ` · ${formatSwitchCountdown(rateBand.nextSwitchInMs)} ${t(rateBand.tier === 'peak' ? 'tierToOff' : 'tierToPeak')}`}
+                 </> : t('pricingTip')}</p>
               </div>
 
               {/* 2. 模型单价表：ub-card —— 头部(标题+单位) + 表格（模型点+名 / 峰谷 chips / 未收录行）。 */}
@@ -4148,7 +4185,7 @@ function BillingDashboard({
                             <td>
                               <span className={css.ubModel}>
                                 {(() => {
-                                  const state = bandStateOf(channelCountdown(bandNow, rateChannelOf(entry.key, hasBandPlan)), bandLeadMs)
+                                  const state = bandStateOf(modelBand(bandNow, entry.key, hasBandPlan, stats.byTurn?.[0], stats.peakSchedule), bandLeadMs)
                                   if (state === null) return null
                                   const isPinned = pinnedModels.includes(entry.key)
                                   const label = `${entry.name} · ${t(state === 'peak' ? 'peak' : 'offPeak')} · ${t('bandPinHint')}`
@@ -4308,17 +4345,40 @@ function workspaceTailOf(cwd: string): string {
   return parts.at(-1) ?? '—'
 }
 
+function walletId(row: ProviderBalance): string {
+  return [row.provider, row.sourceRoute, row.walletKind].join('/')
+}
+
+function walletLabel(row: ProviderBalance, t: (key: UsageBillingKey) => string): string {
+  if (row.walletKind === 'account') return t('walletLogin')
+  if (row.walletKind === 'api-key' && row.sourceRoute === 'deepseek') return t('walletPlatform')
+  return t('balance')
+}
+
+function walletStatus(row: ProviderBalance, t: (key: UsageBillingKey) => string): string | undefined {
+  if (row.accountState === 'no-service') return t('walletNoService')
+  if (row.accountState === 'no-metadata') return t('walletNoMetadata')
+  if (row.accountState === 'signed-out') return t('walletSignedOut')
+  if (row.error === 'invalid') return t('walletInvalid')
+  if (row.error === 'unconfigured') return t('balanceUnconfigured')
+  if (row.error === 'unreachable') return t('balanceUnreachable')
+  if (row.error === 'unauthorized') return t('balanceUnauthorized')
+  return undefined
+}
+
 /** U-4 设置页分区关键词：搜索查询对每组分词做大小写不敏感子串匹配，
  *  覆盖分区标题、说明与常见同义词（中英双份，避免依赖当前界面语言）。 */
 const SETTINGS_KEYWORDS = {
-  display: ['显示', '密度', '动效', '紧凑', '舒适', '克制', '丰富', 'display', 'density', 'motion', 'compact', 'comfortable'],
+  'display-pref': ['显示', '密度', '动效', '紧凑', '舒适', '克制', '丰富', 'display', 'density', 'motion', 'compact', 'comfortable'],
   budget: ['预算', '金额', '本月', '花费', '进度', 'budget', 'amount', 'spend', 'progress'],
   alert: ['峰谷', '峰', '谷', '提醒', '通知', '预览', '切换', 'peak', 'off-peak', 'alert', 'notify', 'preview'],
-  toggles: ['usage_stats', '工具', '即时代费', '胶囊', '中转站', '站点', '隐藏', '低谷', '队列', 'relay', 'site', 'live', 'cost', 'hide', 'queue', 'off-peak'],
-  displayExtra: ['悬浮', '订阅', '计费卡', '指标', '环比', '主数字', '侧栏', '入口', '隐藏', '通道', '可见', 'float', 'subscription', 'card', 'metric', 'delta', 'sidebar', 'trigger', 'hidden', 'channel', 'visibility'],
+  display: ['usage_stats', '工具', '即时代费', '胶囊', '中转站', '站点', '隐藏', '低谷', '队列', 'relay', 'site', 'live', 'cost', 'hide', 'queue', 'off-peak'],
+  'display-extra': ['悬浮', '订阅', '计费卡', '指标', '环比', '主数字', '侧栏', '入口', '隐藏', '通道', '可见', 'float', 'subscription', 'card', 'metric', 'delta', 'sidebar', 'trigger', 'hidden', 'channel', 'visibility'],
   advanced: ['自定义', '单价', '价格', '低谷', 'custom', 'price'],
   about: ['关于', '版本', '作者', '许可', '仓库', 'about', 'version', 'author', 'license', 'repo'],
 } as const
+
+type SettingsSectionId = keyof typeof SETTINGS_KEYWORDS
 
 /** 全部分区是否都被搜索过滤隐藏（用于显示「没有匹配」空态提示）。 */
 function allSettingsSectionsHidden(query: string): boolean {
@@ -4734,16 +4794,18 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
   // 当前对话的峰谷窗口：跟随最近一轮调用的模型（byTurn 服务端按起始时间倒序）
   // 与订阅状态推导——DeepSeek 按量分时 / 智谱 Coding Plan 积分分时 / 其余不涉及。
   const hasZhipuPlan = quotas.some(q => q.displayName === 'Z.ai Coding Plan' && q.status === 'ok')
-  const currentChannel = rateChannelOf(stats.byTurn?.[0]?.model, hasZhipuPlan)
+  const currentTurn = stats.byTurn?.[0]
+  const currentChannel = rateChannelOf(currentTurn?.model, hasZhipuPlan)
+  const currentRule = useMemo(() => ruleForTurn(currentTurn, stats.peakSchedule), [currentTurn, stats.peakSchedule])
   const previewPeak = useCallback(() => {
     // 预览：3 分钟后进入与当前相反的档位（不触真实去重，关闭即消失）；
     // 文案按当前通道口径渲染。
     setPeakPreview({
-      entering: tierAt(Date.now()) === 'peak' ? 'offPeak' : 'peak',
+      entering: (scheduledCountdown(Date.now(), currentChannel, currentRule)?.tier ?? tierAt(Date.now())) === 'peak' ? 'offPeak' : 'peak',
       atMs: Date.now() + 3 * 60_000,
       channel: currentChannel,
     })
-  }, [currentChannel])
+  }, [currentChannel, currentRule])
   const effectiveBudget = budgetAmount > 0 ? budgetAmount : (stats.budget ?? 0)
   // 预算临界态：与设置页进度条同阈值分档（≥80% 警示 / ≥100% 超支），驱动触发卡
   // 指针变红与卡片边缘红色脉冲。未启用预算或无金额时恒为 none。
@@ -4785,7 +4847,7 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
   // 队列文案只说明等待/启动语义，绝不取消或重放已开始的 Agent 轮次。
   useEffect(() => {
     if (peakConfig.enabled && !queueSummaryReady) return
-    const currentUpcoming = computePeakAlert(nowMs, peakConfig, lastTierSwitchAt, currentChannel)
+    const currentUpcoming = computePeakAlert(nowMs, peakConfig, lastTierSwitchAt, currentChannel, currentRule)
     const queueUpcoming = queuedForAlert > 0
       ? computePeakAlert(nowMs, peakConfig, lastTierSwitchAt, 'deepseek-metered')
       : null
@@ -4807,7 +4869,7 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
     // 认领失败 = 另一实例刚发过同一切换点提醒，本实例跳过（issue #44）。
     notifyAcrossInstances(`peak:${upcoming.atMs}`, () => { new Notification(title, { body: `${baseBody}${queueBody}` }) })
     // quotas/stats.byTurn 已经由 currentChannel 捕获，不重复列入依赖。
-  }, [nowMs, lastTierSwitchAt, peakConfig, currentChannel, queuedForAlert, queueSummaryReady, actions, t])
+  }, [nowMs, lastTierSwitchAt, peakConfig, currentChannel, currentRule, queuedForAlert, queueSummaryReady, actions, t])
 
   // 余额不足告警：任一提供方余额低于阈值（折算人民币）时每天提醒一次；
   // 与预算开关无关——余额是硬性约束，无论是否开启预算都要提醒。
@@ -4828,13 +4890,13 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
     const burn = dailyBurnRate(displayStats.byDay, today)
     const rate = getRateInfo().rate
     for (const balance of balances) {
-      if (balance.totalBalance === undefined || balance.error !== undefined) continue
+      if (balance.totalBalance === undefined || balance.error !== undefined || balance.otherBalances?.length) continue
       // USD 余额按当前汇率折成人民币，与阈值同口径。
       const cny = balance.currency === 'USD' ? balance.totalBalance * rate : balance.totalBalance
       if (cny >= lowThreshold) continue
       // 天数仅在有消耗记录时提供；刚用或未用（无历史）时以金额告警为主。
       const days = burn > 0 ? Math.floor(cny / burn) : undefined
-      return { name: balance.displayName, cny, days }
+      return { name: balance.sourceRoute === 'deepseek' ? `${balance.displayName} ${walletLabel(balance, t)}` : balance.displayName, cny, days }
     }
     return undefined
   }, [balances, displayStats.lowBalanceThreshold, displayStats.byDay, today])
@@ -4879,83 +4941,10 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
     notifyAcrossInstances(`model-budget:${top.model}:${top.tier}:${today}`, () => { new Notification(t('modelBudgetTitle'), { body }) })
   }, [modelBudgets, monthModelCost, modelTierAlertDays, today, actions, t])
 
-  // hover 速览「主力直联/订阅消耗」：本月按厂商聚合消耗，区分按量（直联）与订阅，
-  // 并附余额/配额状态——余额仅按量厂商有意义，配额仅订阅厂商有意义。
-  const vendorStatus = useMemo(() => {
-    const prefix = today.slice(0, 7)
-    const vendor = new Map<string, { cost: number; plan: boolean }>()
-    for (const [date, models] of Object.entries(displayStats.byDayModels ?? {})) {
-      if (!date.startsWith(prefix)) continue
-      for (const [modelKey, usage] of Object.entries(models)) {
-        if (usage.cost <= 0) continue
-        const provider = modelOf(modelKey).provider
-        const isPlan = displayStats.byModel?.[modelKey]?.plan === true
-        const cur = vendor.get(provider) ?? { cost: 0, plan: isPlan }
-        cur.cost += usage.cost
-        // 混合计费（部分订阅）视为存在按量 → 归直联桶。
-        if (!isPlan) cur.plan = false
-        vendor.set(provider, cur)
-      }
-    }
-    // 直联/订阅各取费用最高的渠道：单次遍历同时找两个最大值（稳定并列语义同 sort[0]）。
-    let directEntry: [string, { cost: number; plan: boolean }] | undefined
-    let subEntry: [string, { cost: number; plan: boolean }] | undefined
-    for (const entry of vendor) {
-      const top = entry[1].plan ? subEntry : directEntry
-      if (top === undefined || entry[1].cost > top[1].cost) {
-        if (entry[1].plan) subEntry = entry
-        else directEntry = entry
-      }
-    }
-    // 目录兜底条目（Custom/其他）不是真实渠道：用户给未收录模型配价后它可能成为
-    // 主力（issue #40 反馈），按名查余额必然「未配置」。单渠道用户把唯一配置成功
-    // 的渠道余额借过来显示（所有流量实际都走它）；多渠道时归属不明，隐藏该行
-    // 而不是显示误导性的「未配置」。
-    const balanceStatus = (name: string): { text: string; low: boolean } | undefined => {
-      const bal = balances.find(b => normalizeProvider(b.provider) === normalizeProvider(name))
-      if (bal === undefined || bal.totalBalance === undefined) {
-        // 目录兜底条目（Custom）不是真实渠道：单渠道用户把唯一配置成功的渠道余额
-        // 借过来显示（所有流量实际都走它）；多渠道时归属不明，隐藏该行而不是显示
-        // 误导性的「未配置」（issue #40 反馈）。
-        if (name === 'Custom') {
-          const configured = balances.filter(b => b.totalBalance !== undefined && b.error === undefined)
-          const only = configured[0]
-          if (only !== undefined && configured.length === 1) return balanceStatus(only.provider)
-          return undefined
-        }
-        // 无余额/异常时给出状态文案（未配置 / 密钥无效 / 查询失败），而非空。
-        const text = bal?.error === 'unauthorized'
-          ? t('balanceUnauthorized')
-          : bal?.error === 'unreachable' || bal?.error === 'invalid'
-            ? t('balanceUnreachable')
-            : t('balanceUnconfigured')
-        return { text, low: false }
-      }
-      const amount = bal.currency === 'USD' ? `$${bal.totalBalance.toFixed(2)}` : formatMoney(bal.totalBalance)
-      const rate = getRateInfo().rate
-      const cny = bal.currency === 'USD' ? bal.totalBalance * rate : bal.totalBalance
-      return { text: amount, low: cny < lowThreshold }
-    }
-    const quotaStatus = (name: string): { text: string; low: boolean } => {
-      const q = quotas.find(qq => qq.displayName === name || subscriptionVendorOf(qq.provider) === name)
-      if (q === undefined || q.windows.length === 0) {
-        return { text: t('subscriptionNoApi'), low: false }
-      }
-      const lowest = q.windows.reduce((min, window) => Math.min(min, window.remainingPercent), 100)
-      return {
-        text: lowest <= 0 ? t('subscriptionExhausted') : t('subscriptionRemaining').replace('{pct}', String(lowest)),
-        low: lowest < 20,
-      }
-    }
-    const directStatus = directEntry === undefined ? undefined : balanceStatus(directEntry[0])
-    return {
-      direct: directEntry === undefined || directStatus === undefined
-        ? undefined
-        : { name: directEntry[0], ...directStatus },
-      sub: subEntry === undefined ? undefined : { name: subEntry[0], ...quotaStatus(subEntry[0]) },
-    }
-  }, [displayStats.byDayModels, displayStats.byModel, displayStats.lowBalanceThreshold, balances, quotas, today, t])
-
+  const leads = useMemo(() => floatingLeads(displayStats, cardPrefs.span, today),
+    [displayStats, cardPrefs.span, today])
+  const vendorStatus = useMemo(() => floatingStatus(leads, balances, relayQuotas, quotas, lowThreshold, t),
+    [leads, balances, relayQuotas, quotas, lowThreshold, t])
   // hover 速览「数据卡」数值：全量累计用量（参考图风格）。
   const dash = useMemo(() => {
     const total = displayStats.total
@@ -5019,6 +5008,7 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
           sessionTitleOf={sessionTitleOf}
           userPrices={userPrices}
           onUserPrices={updateUserPrices}
+          onScheduleSaved={() => reloadStats(true)}
           health={health}
           balances={balances}
           {...(reconcile === undefined ? {} : { reconcile })}

@@ -161,7 +161,7 @@ export interface ProviderBillingGroup {
   /** 归并到该厂商的订阅额度卡片。 */
   subscriptions: readonly SubscriptionQuota[]
   /** 该厂商余额（同厂商只显示一次）。 */
-  balance: ProviderBalance | undefined
+  balances: readonly ProviderBalance[]
   /** 健康点状态：按厂商名与 health 的在线/失效列表匹配。 */
   dot: string | undefined
   /** 入口种类；纯订阅/余额组无入口为 vendor。 */
@@ -189,6 +189,7 @@ export interface UsageBillingInjected {
 
 /** Usage stats structure from `.dsh-usage-stats.json`. */
 export interface UsageStats {
+  peakSchedule?: import('../../peak-schedule.ts').PeakSchedule
   /** 服务端聚合时间戳（毫秒）；旧快照可能缺失。 */
   updatedAt?: number
   /**
@@ -282,6 +283,8 @@ export interface UsageStats {
     cost: number
     /** 该格全部调用都走订阅通道（聚合侧按三维格置位）；旧快照缺失，回退全局口径。 */
     plan?: boolean
+    /** 混合格中可确认的订阅调用次数（费用仅来自非订阅调用）。 */
+    planCalls?: number
   }>>>
   /**
    * 峰谷分桶（全量逐调用真实判档）：1.0.8 起服务端按调用时刻精确归桶，
@@ -295,6 +298,8 @@ export interface UsageStats {
     sessionId: string
     turn: number
     model: string
+    scheduleSource?: string
+    scheduleTier?: 'peak' | 'offPeak'
     input: number
     output: number
     cacheHit: number
@@ -324,6 +329,10 @@ export interface UsageStats {
   }>
   /** 不可计价模型 id（未收录/无价，费用按 0 计）；旧快照可能缺失。 */
   unpricedModels?: readonly string[]
+  /** Client-only catalog estimate for usage not covered by a user price. */
+  estimatedUnpricedTotal?: number
+  /** Display-only: models with usage estimated from a sole, unverified source price. */
+  sourceEstimatedModels?: readonly string[]
   /** 联网搜索请求的单次费用估算（人民币元，配置回显）；0 或缺省 = 未启用估算。 */
   searchCallEstimateCny?: number
   /** 按角色费用归因（估算口径：输出实测，输入按消息长度摊分）；旧快照可能缺失。 */

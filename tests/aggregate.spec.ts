@@ -153,6 +153,21 @@ describe('web search estimate (#15)', () => {
 })
 
 describe('byDayModelsSite (issue #16)', () => {
+  it('reports known plan counts inside a mixed model × day × site cell', async () => {
+    const origin = 'https://relay.example'
+    const persistence = fakePersistence({
+      paid: [header(1, 'deepseek-v4.1-flash', 'paid'), message(2, 2_000, USAGE)],
+      plan: [header(1, 'deepseek-v4.1-flash', 'plan'), message(2, 2_000, USAGE)],
+    })
+    const stats = await aggregateUsage(persistence, {
+      subscriptionProviders: ['plan'],
+      resolveRoutes: () => ({ paid: { baseURL: `${origin}/v1` }, plan: { baseURL: `${origin}/plan` } }),
+    })
+    const mixed = stats.byDayModelsSite?.[dayStamp(2_000)]?.flash?.[`site:${origin}`]
+    expect(mixed).toMatchObject({ calls: 2, planCalls: 1 })
+    expect(mixed?.plan).toBeUndefined()
+    expect(mixed?.cost).toBeGreaterThan(0)
+  })
   it('folds per-day × model × site cells for a normal call', () => {
     const events: SessionEvent[] = [header(1, 'deepseek-v4-flash', 'deepseek-official'), message(2, 2_000, USAGE)]
     const fold = foldSession(events, new Set())
@@ -1874,6 +1889,17 @@ describe('ledger foldVersion / stale confidence', () => {
     expect(saved.length).toBeGreaterThan(0)
     expect(current().appliedMigrations).toContain('fold-version-backfill')
     expect(current().sessions[0]?.foldVersion).toBe(1)
+  })
+
+  it('retains priced ledger totals and confidence after a later schedule save', async () => {
+    const fold = legacyFold()
+    const { store } = fakeLedgerStore([{ id: 'missing-log', foldVersion: FOLD_VERSION,
+      fingerprint: configFingerprint(new Set(DEFAULT_SUBSCRIPTION_PROVIDERS), undefined, {}, DEFAULT_SEARCH_CALL_ESTIMATE_CNY), fold }])
+    const stats = await aggregateUsage(fakePersistence({}), { ledger: store, resolvePeakHistory: () => ({ version: 3,
+      revisions: [{ effectiveFromMs: fold.lastActive + 1, changes: { '["direct:key","flash"]': { windows: [] } } }] }) })
+    expect(stats.total.cost).toBe(fold.total.cost)
+    expect(stats.bySession[0]?.stale).toBeUndefined()
+    expect(stats.staleLedgerSessions).toBeUndefined()
   })
 
   it('treats current-version rows as trusted (no stale marker, no notice count)', async () => {

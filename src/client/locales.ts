@@ -1,6 +1,9 @@
 /** Locale dictionaries for the usage billing surface. */
 
+import { peakZh, peakEn } from './peak-schedule-locales.ts'
+
 export type UsageBillingKey =
+  | keyof typeof peakZh
   | 'title'
   | 'cost'
   | 'todayCost'
@@ -96,6 +99,12 @@ export type UsageBillingKey =
   | 'rechargeHint'
   | 'balanceUnconfigured'
   | 'balanceUnauthorized'
+  | 'walletLogin'
+  | 'walletPlatform'
+  | 'walletInvalid'
+  | 'walletNoService'
+  | 'walletNoMetadata'
+  | 'walletSignedOut'
   | 'balanceUnreachable'
   | 'uncatalogued'
   | 'estimatedPricing'
@@ -165,7 +174,9 @@ export type UsageBillingKey =
   | 'toolName'
   | 'userPrices'
   | 'userPricesHint'
-  | 'userPriceSave'
+  | 'userPriceSave' | 'priceSaved'
+  | 'userPriceEditIdentity'
+  | 'pricePicker' | 'priceModelsPartial' | 'priceModelsPending' | 'priceModelDefault' | 'priceIncomplete' | 'priceUnpriced'
   | 'userPriceModel'
   | 'userPriceSource'
   | 'userPriceSourceHint'
@@ -348,8 +359,15 @@ export type UsageBillingKey =
   | 'popTodayModel'
   | 'popNoConsumption'
   | 'popTitle'
+  | 'popBalanceUnavailable'
+  | 'popQuotaUnavailable'
+  | 'popSourceUnknown'
+  | 'popPartialSource'
+  | 'popMultipleSources'
+  | 'popUnknownUnit'
   | 'popDirectLead'
   | 'popSubLead'
+  | 'sourceEstimate'
   | 'unpricedHint'
   | 'channelVisibility'
   | 'channelVisibilityHint'
@@ -453,6 +471,7 @@ export type UsageBillingKey =
 export const NS = 'usageBilling'
 
 export const zh: Record<UsageBillingKey, string> = {
+  ...peakZh,
   'title': '使用统计',
   'cost': '费用',
   'todayCost': '今日费用',
@@ -548,6 +567,12 @@ export const zh: Record<UsageBillingKey, string> = {
   'rechargeHint': '打开该厂商官方平台的充值页',
   'balanceUnconfigured': '未配置',
   'balanceUnauthorized': '密钥无效',
+  'walletLogin': '登录钱包',
+  'walletPlatform': 'API Key 钱包',
+  'walletInvalid': '余额响应格式异常',
+  'walletNoService': '宿主未提供登录服务',
+  'walletNoMetadata': '缺少界面版本或区域信息',
+  'walletSignedOut': '未登录',
   'balanceUnreachable': '查询失败',
   'uncatalogued': '未收录',
   'estimatedPricing': '估算价',
@@ -573,7 +598,7 @@ export const zh: Record<UsageBillingKey, string> = {
   'floatModeSubscription': '订阅卡',
   'floatMode': '展示模式',
   'floatTargets': '订阅目标',
-  'floatWindowHint': '悬浮在左下角计费卡上的用量速览；综合=当前样式，订阅卡=每次展示一张订阅额度卡（可切换）。',
+  'floatWindowHint': '综合速览按所选范围展示费用最高的按量模型和调用最多的订阅模型。订阅卡模式可逐张查看所选套餐的额度。',
   'floatPrimaryToday': '今日',
   'floatPrimaryWeek': '本周',
   'floatPrimaryMonth': '本月',
@@ -615,7 +640,10 @@ export const zh: Record<UsageBillingKey, string> = {
   'toolName': '工具',
   'userPrices': '自定义单价',
   'userPricesHint': '为未收录或变价模型填入实付单价，总览与日趋势按此重估；模型可用下拉候选（目录键或模型 id）；来源留空=该模型默认价，填入中转站域名=仅该来源的同名模型用此价（协议可省）；低谷价三栏填后按峰/谷混合估算，留空=平档',
-  'userPriceSave': '保存',
+  'userPriceSave': '保存', 'priceSaved': '已保存',
+  'userPriceEditIdentity': '编辑模型和来源',
+  'pricePicker': '选择已配置、已用或目录模型', 'priceModelsPartial': '部分模型配置读取失败，将自动重试。', 'priceModelsPending': '正在读取模型配置…',
+  'priceModelDefault': '模型默认价', 'priceIncomplete': '此行未保存。请填写模型和非负单价（免费填 0，低谷价可整组留空），并检查模型与来源是否重复。', 'priceUnpriced': '未定价',
   'userPriceModel': '模型',
   'userPriceSource': '来源（中转站域名）',
   'userPriceSourceHint': '留空=默认价，或 https://api.中转站.com',
@@ -801,9 +829,16 @@ export const zh: Record<UsageBillingKey, string> = {
   'popTodayModel': '主力消耗模型余额',
   'popTitle': '用量速览',
   'popNoConsumption': '暂无消耗',
-  'popDirectLead': '直联',
+  'popBalanceUnavailable': '余额不可确认',
+  'popQuotaUnavailable': '额度不可确认',
+  'popMultipleSources': '多个通道',
+  'popSourceUnknown': '来源不可确认',
+  'popPartialSource': '部分用量来源不明',
+  'popUnknownUnit': '单位未提供',
+  'popDirectLead': '按量',
   'popSubLead': '订阅',
-  'unpricedHint': '{count} 个模型未收录计价，费用已按 0 计：{models}',
+  'sourceEstimate': '部分用量按唯一来源价估算（实际来源未知）',
+  'unpricedHint': '{count} 个模型仍有未定价用量，未覆盖部分沿用原账单费用：{models}',
   'channelVisibility': '通道可见性',
   'channelVisibilityHint': '隐藏的通道不参与统计口径：账单分组、概览数字、趋势与用量随之联动。会话 / 工具 / 角色等没有通道维度的指标仍为全量。',
   'channelVisibilityShowAll': '全部显示',
@@ -905,6 +940,7 @@ export const zh: Record<UsageBillingKey, string> = {
 }
 
 export const en: Record<UsageBillingKey, string> = {
+  ...peakEn,
   'title': 'Usage',
   'cost': 'Cost',
   'todayCost': 'Today',
@@ -1000,6 +1036,12 @@ export const en: Record<UsageBillingKey, string> = {
   'rechargeHint': 'Open the vendor\'s official top-up page',
   'balanceUnconfigured': 'Not set',
   'balanceUnauthorized': 'Bad key',
+  'walletLogin': 'Sign-in wallet',
+  'walletPlatform': 'API key wallet',
+  'walletInvalid': 'Invalid balance response',
+  'walletNoService': 'Account service unavailable',
+  'walletNoMetadata': 'Client metadata unavailable',
+  'walletSignedOut': 'Signed out',
   'balanceUnreachable': 'Unavailable',
   'uncatalogued': 'Not catalogued',
   'estimatedPricing': 'Estimated',
@@ -1025,7 +1067,7 @@ export const en: Record<UsageBillingKey, string> = {
   'floatModeSubscription': 'Subscription card',
   'floatMode': 'Display mode',
   'floatTargets': 'Targets',
-  'floatWindowHint': 'Usage summary floating on the footer card; Combined=current style, Subscription cards=one quota card at a time (switchable).',
+  'floatWindowHint': 'Combined shows the highest-cost metered model and the most-used subscription model for the selected period. Subscription cards show one selected plan’s quota at a time.',
   'floatPrimaryToday': 'Today',
   'floatPrimaryWeek': 'Week',
   'floatPrimaryMonth': 'Month',
@@ -1067,7 +1109,10 @@ export const en: Record<UsageBillingKey, string> = {
   'toolName': 'Tool',
   'userPrices': 'Custom prices',
   'userPricesHint': 'Enter actual per-1M-token prices; main views are re-costed. Pick a model key from the dropdown candidates. Leave source empty for the model default, or enter a relay origin (protocol optional) to price only that source. Fill all three off-peak fields for peak/off-peak estimation; leave them empty for flat pricing.',
-  'userPriceSave': 'Save',
+  'userPriceSave': 'Save', 'priceSaved': 'Saved',
+  'userPriceEditIdentity': 'Edit model and source',
+  'pricePicker': 'Choose a configured, used or catalog model', 'priceModelsPartial': 'Some configured models could not be loaded. Retrying automatically.', 'priceModelsPending': 'Loading configured models…',
+  'priceModelDefault': 'Model default', 'priceIncomplete': 'Row not saved. Enter a model and nonnegative rates (0 for free), complete or clear the off-peak band, and check for a duplicate model and source.', 'priceUnpriced': 'Unpriced',
   'userPriceModel': 'Model',
   'userPriceSource': 'Source (relay origin)',
   'userPriceSourceHint': 'Empty = default; e.g. https://api.relay.com',
@@ -1253,9 +1298,16 @@ export const en: Record<UsageBillingKey, string> = {
   'popTodayModel': 'Main model balance',
   'popTitle': 'Usage overview',
   'popNoConsumption': 'No usage yet',
-  'popDirectLead': 'Direct',
+  'popBalanceUnavailable': 'Balance unavailable',
+  'popQuotaUnavailable': 'Quota unavailable',
+  'popMultipleSources': 'Multiple channels',
+  'popSourceUnknown': 'Source unconfirmed',
+  'popPartialSource': 'Some usage has no known source',
+  'popUnknownUnit': 'unit unspecified',
+  'popDirectLead': 'Metered',
   'popSubLead': 'Subscription',
-  'unpricedHint': '{count} models not priced; their cost counts as 0: {models}',
+  'sourceEstimate': 'Some usage is estimated at the sole source price (actual source unknown)',
+  'unpricedHint': '{count} models have unpriced usage. Uncovered usage retains its recorded cost: {models}',
   'channelVisibility': 'Channel visibility',
   'channelVisibilityHint': 'Hidden channels are excluded from the statistics scope: billing groups, overview numbers, trends and usage follow along. Session / tool / role metrics have no channel dimension and stay global.',
   'channelVisibilityShowAll': 'Show all',
