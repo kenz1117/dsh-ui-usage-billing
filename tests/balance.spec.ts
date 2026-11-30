@@ -232,7 +232,8 @@ describe('queryBalances（新版宿主形态）', () => {
     const rows = await queryBalances(ctx, { deepseek: { apiKeyEnv: 'DEEPSEEK_API_KEY' } }, client)
     expect(rows.find(row => row.walletKind === 'account')).toMatchObject({
       provider: 'deepseek',
-      sourceRoute: 'deepseek', attributedRoutes: ['deepseek'], otherBalances: [{ currency: 'USD', totalBalance: 99 }],
+      // 登录钱包供的是宿主内置的登录通道（`deepseek-account`），不是 API key 路由。
+      sourceRoute: 'deepseek', attributedRoutes: ['deepseek-account'], otherBalances: [{ currency: 'USD', totalBalance: 99 }],
       currency: 'CNY',
       totalBalance: 18,
       toppedUpBalance: 15,
@@ -302,5 +303,58 @@ describe('queryBalances（新版宿主形态）', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ status: 401 })))
     const rows = await queryBalances(ctxWith({ DEEPSEEK_API_KEY: 'api-key' }), {}, client)
     expect(rows.find(row => row.provider === 'deepseek')).toMatchObject({ sourceRoute: 'deepseek', error: 'unauthorized' })
+  })
+})
+
+describe('宿主内置 DeepSeek 通道的归属（issue #141）', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('同一把 key 时平台钱包认下宿主内置通道（deepseek-official）', async () => {
+    // 宿主内置平台通道（llm-deepseek-api-key）不在 llm-pi-ai 路由表里，路由 id 是
+    // `deepseek-official`；它的 key 与插件查到的那把同源 → 同一个钱包认两条路由。
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ balance_infos: [{ currency: 'CNY', total_balance: '12.5' }] })))
+    const rows = await queryBalances(ctxWith({ DEEPSEEK_API_KEY: 'api-key' }), {}, client)
+    const rows_ = rows.filter(row => row.provider === 'deepseek' && row.walletKind === 'api-key')
+    expect(rows_).toHaveLength(1)
+    expect(rows_[0]).toMatchObject({
+      sourceRoute: 'deepseek',
+      sourceRouteAliases: ['deepseek-official'],
+      attributedRoutes: ['deepseek', 'deepseek-official'],
+      totalBalance: 12.5,
+    })
+  })
+
+  it('两把 key 不同时是两只钱包，各认各的路由', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ balance_infos: [{ currency: 'CNY', total_balance: '1' }] })))
+    const rows = await queryBalances(ctxWith({ MY_KEY: 'wallet-a', DEEPSEEK_API_KEY: 'wallet-b' }), { deepseek: { apiKeyEnv: 'MY_KEY' } }, client)
+    const rows_ = rows.filter(row => row.provider === 'deepseek' && row.walletKind === 'api-key')
+    expect(rows_.map(row => row.attributedRoutes)).toEqual([['deepseek'], ['deepseek-official']])
+    expect(rows_.every(row => row.sourceRouteAliases === undefined)).toBe(true)
+  })
+
+  it('没有凭据时不为主机内置通道摆「未配置」占位行', async () => {
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+    const rows = await queryBalances(ctxWith({}), {}, client)
+    expect(rows.some(row => row.sourceRoute === 'deepseek-official')).toBe(false)
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('插件配置的 balanceApiKeyEnv 作为宿主内置通道的后备凭据', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ balance_infos: [{ currency: 'CNY', total_balance: '3' }] })))
+    const rows = await queryBalances(ctxWith({ CUSTOM_KEY: 'custom-key' }), {}, client, { extraKeyRefs: { 'deepseek-official': ['CUSTOM_KEY'] } })
+    const row = rows.find(row => row.sourceRoute === 'deepseek-official')
+    expect(row).toMatchObject({ walletKind: 'api-key', attributedRoutes: ['deepseek-official'], totalBalance: 3 })
+  })
+
+  it('登录钱包认宿主登录通道（deepseek-account），不认 API key 路由', async () => {
+    const ctx = {
+      get: () => ({ getBalance: async () => ({ status: 'ready', value: [{ currency: 'CNY', balance: '8' }] }) }),
+      credentials: { resolve: async () => undefined },
+    } as never
+    const rows = await queryBalances(ctx, {}, client)
+    const account = rows.find(row => row.walletKind === 'account')
+    expect(account).toMatchObject({ sourceRoute: 'deepseek', attributedRoutes: ['deepseek-account'], totalBalance: 8 })
+    expect(account?.attributedRoutes).not.toContain('deepseek')
   })
 })

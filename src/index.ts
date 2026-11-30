@@ -38,11 +38,12 @@ import z from '@deepseek-ai/schemastery'
 import { createUsageAggregator, dayStamp, DEFAULT_SUBSCRIPTION_PROVIDERS, mergeUsageLedgerDocuments, sessionLogOffsetOf, siteOriginOf, sumSiteBuckets, type UsageLedgerDocument, type UsageLedgerStore, type UsagePersistence } from './aggregate.ts'
 import { applyBuiltinCatalog, applyLivePricing, applyUserModelAliases, formatMoney, formatTokens } from './client/pricing.ts'
 import { BUILTIN_MODEL_CATALOG, BUILTIN_MODEL_KEY_ALIASES } from './builtin-catalog.ts'
-import { apiBalanceSource, queryBalances, queryCustomBalances } from './balance.ts'
+import { apiBalanceSource, DEEPSEEK_PLATFORM_KEY_REF, queryBalances, queryCustomBalances } from './balance.ts'
 import { queryDeclaredEndpoints } from './declarative.ts'
 import { platformSpend, reconcileBalanceDelta, type BalanceRef, type ReconcileEvent } from './reconcile.ts'
 import { fetchLivePricing } from './pricing-fetch.ts'
 import type { BalanceClientMetadata, LivePricing, RelayQuota, SubscriptionQuota } from './pricing-shared.ts'
+import { DEEPSEEK_PLATFORM_ROUTE } from './pricing-shared.ts'
 import type { UsageBillingConfig } from './config.ts'
 import { classifyMiniMaxPlanRoutes, collectSubscriptions, identifySubscriptionPlans, parseOpenCodeAuthDocument, resolveSubscriptionAccess, type IdentifiedSubscriptionPlan, type SubscriptionKeys } from './subscriptions.ts'
 import { isOfficialBaseUrl, queryRelayQuotas, type RelayRoute } from './relay.ts'
@@ -163,8 +164,8 @@ const QUOTA_RESPONSE_BUDGET_MS = 8_000
  */
 const RECONCILE_BASIS_MAX_AGE_MS = 5 * 60 * 1000
 
-/** DeepSeek 余额查询的默认凭据引用（与 llm-deepseek 的默认引用一致）。 */
-const DEFAULT_BALANCE_API_KEY_ENV = 'DEEPSEEK_API_KEY'
+/** DeepSeek 余额查询的默认凭据引用（与宿主内置平台通道的默认引用一致）。 */
+const DEFAULT_BALANCE_API_KEY_ENV = DEEPSEEK_PLATFORM_KEY_REF
 
 /**
  * 本插件版本号：从包自身的 package.json 读取（单一来源），随 usage-stats
@@ -1209,7 +1210,12 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
     if (deepseekKey === undefined || deepseekKey === '') {
       providers['deepseek'] = { ...providers['deepseek'], apiKeyEnv: config.balanceApiKeyEnv ?? DEFAULT_BALANCE_API_KEY_ENV }
     }
-    const balances = await queryBalances(ctx, providers, client)
+    // 宿主内置的平台通道（路由 id `deepseek-official`）不在 llm-pi-ai 路由表里，
+    // 它的 key 由宿主自己存（默认 ref `DEEPSEEK_API_KEY`）；插件配置的
+    // `balanceApiKeyEnv` 作为后备候选（用户把 key 存到自定义 ref 时）。
+    const balances = await queryBalances(ctx, providers, client, config.balanceApiKeyEnv === undefined
+      ? undefined
+      : { extraKeyRefs: { [DEEPSEEK_PLATFORM_ROUTE]: [config.balanceApiKeyEnv] } })
     // 自定义 Provider 余额（任意 HTTP 端点）：独立于内置三家，逐个成败。
     const custom = await queryCustomBalances(ctx, config.customBalances ?? [])
     // 声明端点（declarative）：为内置表没有的供应商自声明余额/额度接口。

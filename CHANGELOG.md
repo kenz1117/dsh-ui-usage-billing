@@ -2,11 +2,21 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。条目按版本倒序，只记录用户可感知的变更；完整提交历史见 [GitHub commits](https://github.com/kenz1117/dsh-ui-usage-billing/commits/main)。
 
-当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.2.3-alpha.3。当前 `latest` 指向 `1.8.12` 正式版（= `1.8.11` 全部条目 + 下列五条外部贡献：独立峰谷时段 / 补价候选与来源价 / 悬浮卡可归属余额 / 登录钱包独立行 / 设置页吸顶导航）；`alpha` 仍指向 `1.8.3-alpha.16`（内容仍是本正式版的子集），下一轮预览从 `1.8.3-alpha.17` 起。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.2.3-alpha.3。当前 `latest` 指向 `1.8.12` 正式版（= `1.8.11` 全部条目 + 下列五条外部贡献：独立峰谷时段 / 补价候选与来源价 / 悬浮卡可归属余额 / 登录钱包独立行 / 设置页吸顶导航）；`alpha` 仍指向 `1.8.3-alpha.16`（内容仍是本正式版的子集），本轮预览 `1.8.3-alpha.17` 已就绪（issue #141：宿主内置 DeepSeek 通道的钱包归属），下一轮预览从 `1.8.3-alpha.18` 起。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
 ## 当前版本（1.8.x，适配 DSH 0.1.2-alpha.1 ~ 0.2.3-alpha.3）
 
 > 安装建议钉具体版本号，避免包管理器的发布冷静期解析到其他版本。
+
+### v1.8.3-alpha.17（2026-11-30）
+
+**预览版**：修 issue #141——悬浮卡对宿主内置 DeepSeek 通道显示「余额不可确认」。
+
+- **修复：宿主内置 DeepSeek 通道的钱包归属（issue #141）**。`1.8.12` 起悬浮卡改为**按路由级归属**取钱包（用量桶认到哪条路由，就认那只钱包），但插件的余额行只认自己造的路由 id `deepseek`，而宿主内置的两条 DeepSeek 通道根本不在 llm-pi-ai 路由表里——**平台 API key 通道的路由 id 是 `deepseek-official`**（宿主包 `llm-deepseek-api-key`），**登录通道是 `deepseek-account`**（宿主包 `llm-deepseek-account`，两个 id 自 `0.1.2-alpha.1` 起全程稳定）。于是宿主通道的用量桶（`direct:deepseek-official` / `direct:deepseek-account`）认不到任何钱包，悬浮卡一路显示「余额不可确认」；`1.8.11` 及之前按厂商显示名匹配，所以一直显示得出。
+  - 平台钱包改为认领宿主内置通道：按宿主该通道的默认凭据 ref（`DEEPSEEK_API_KEY`）找回它的 key，**与插件查到的那把 key 相同就合成一行**（同一个钱包认 `deepseek` 与 `deepseek-official` 两条路由），**两把 key 不同则是两只钱包、各认各的路由**（不混钱包）。
+  - 登录钱包改认宿主登录通道 `deepseek-account`（此前认的是 API key 路由），平台钱包与登录钱包因此不再共认一条路由，悬浮卡能分别显示「平台 API」与「登录」两只钱包的余额。
+  - 没有凭据时**不为主机内置通道摆「未配置」占位行**（内置通道不在路由表里，没有 key 就是用不了）。
+- **验收**：1119 用例（104 文件）全绿 / lint 十一条纪律守卫全绿 / 真机（宿主 `0.2.3-alpha.3`，端口 3080 dev host）：`/api/billing/balance` 的平台钱包行 `attributedRoutes = ["deepseek", "deepseek-official"]`、登录钱包行 `attributedRoutes = ["deepseek-account"]`；悬浮卡由「余额不可确认」变为「DeepSeek · 登录钱包 · ¥458.3」。
 
 ### v1.8.12（2026-11-29）
 

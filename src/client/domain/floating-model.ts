@@ -1,4 +1,4 @@
-import { balanceCoversSite, siteKeyParts, type ProviderBalance, type RelayQuota, type SubscriptionQuota } from '../../pricing-shared.ts'
+import { balanceCoversSite, siteKeyParts, DEEPSEEK_PLATFORM_ROUTE, type ProviderBalance, type RelayQuota, type SubscriptionQuota } from '../../pricing-shared.ts'
 import { formatMoney, getRateInfo, localDayStamp, modelOf } from '../pricing.ts'
 import type { BillingCardSpan } from '../usage-billing-settings.ts'
 import type { UsageBillingKey } from '../locales.ts'
@@ -77,9 +77,13 @@ export function floatingStatus(leads: ReturnType<typeof floatingLeads>, balances
       return relay.balance !== undefined ? { text: `${relay.displayName} · ${relay.balance.toFixed(2)} (${t('popUnknownUnit')})`, low: false } : unavailable
     }
     const bal = rows[0]!
-    const walletLabel = bal.sourceRoute === 'deepseek' && (bal.walletKind === 'account' || bal.walletKind === 'api-key')
-      ? `${bal.displayName} · ${t(bal.walletKind === 'account' ? 'walletLogin' : 'walletPlatform')}`
-      : bal.displayName
+    // 平台 API 钱包可能来自插件自造路由（`deepseek`）或宿主内置通道
+    // （`deepseek-official`）；两者都是「平台 API」这一只钱包。
+    const platformWallet = bal.walletKind === 'api-key'
+      && (bal.sourceRoute === 'deepseek' || bal.sourceRoute === DEEPSEEK_PLATFORM_ROUTE)
+    const walletLabel = bal.walletKind === 'account'
+      ? `${bal.displayName} · ${t('walletLogin')}`
+      : platformWallet ? `${bal.displayName} · ${t('walletPlatform')}` : bal.displayName
     if (bal.error) return failure(walletLabel, t(balanceErrors[bal.error]))
     const currency = bal.currency?.toUpperCase() ?? 'CNY'
     if (bal.totalBalance === undefined || (currency !== 'CNY' && currency !== 'USD')) return unavailable

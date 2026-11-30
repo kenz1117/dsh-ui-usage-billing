@@ -16,7 +16,7 @@
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
-import { balanceCoversSite, siteBucketKey, type BalanceClientMetadata, type CustomBalanceConfig, type CustomBalanceExtract, type ProviderBalance } from './pricing-shared.ts'
+import { balanceCoversSite, siteBucketKey, DEEPSEEK_LOGIN_ROUTE, DEEPSEEK_PLATFORM_ROUTE, type BalanceClientMetadata, type CustomBalanceConfig, type CustomBalanceExtract, type ProviderBalance } from './pricing-shared.ts'
 import { firstResolvedRef, routeKeyRefCandidates } from './route-keys.ts'
 import { createCooldownGate, withRetry } from './resilience.ts'
 import { callTokenHub, firstEnabledTeamId, parseTencentCredential, pickRemainingQuota, toNumber } from './tc3.ts'
@@ -36,6 +36,13 @@ const customGate = createCooldownGate({ failures: 3, cooldownMs: 60_000 })
 
 /** DeepSeek 官方余额接口（官方文档 api-docs.deepseek.com/api/get-user-balance）。 */
 const DEEPSEEK_BALANCE_URL = 'https://api.deepseek.com/user/balance'
+
+/**
+ * 宿主内置平台通道（路由 id `deepseek-official`）的默认凭据 ref——宿主包
+ * `llm-deepseek-api-key` 的 `apiKeyEnv` 默认值（`0.1.2-alpha.1` ~ `0.2.3-alpha.3`）。
+ * 内置通道不在 llm-pi-ai 路由表里，只能按这个约定 ref 找回它的 key。
+ */
+export const DEEPSEEK_PLATFORM_KEY_REF = 'DEEPSEEK_API_KEY'
 
 /** Moonshot/Kimi 官方余额接口（platform.kimi.com/docs/api/balance）。 */
 const MOONSHOT_BALANCE_URL = 'https://api.moonshot.cn/v1/users/me/balance'
@@ -150,7 +157,12 @@ function parseDeepSeekBalance(data: unknown): ProviderBalance {
   }
 }
 
-const ACCOUNT_WALLET = { provider: 'deepseek', displayName: 'DeepSeek', sourceRoute: 'deepseek', attributedRoutes: ['deepseek'], walletKind: 'account' } as const
+/**
+ * 登录钱包（宿主 DeepSeek 账号通道）：归属宿主内置的登录通道路由 id
+ * `deepseek-account`（宿主包 `llm-deepseek-account` 注册）——它供的是登录通道，
+ * 不是 API key 路由，两只钱包不能共认一条路由（issue #141）。
+ */
+const ACCOUNT_WALLET = { provider: 'deepseek', displayName: 'DeepSeek', sourceRoute: 'deepseek', attributedRoutes: [DEEPSEEK_LOGIN_ROUTE], walletKind: 'account' } as const
 const warnedAccountFailures = new Set<string>()
 // Private reconciliation identity, never serialized to the browser.
 const apiSources = new WeakMap<ProviderBalance, string>()
@@ -377,6 +389,18 @@ function queryZhipu(url: string, key: string): Promise<ProviderBalance> {
 }
 
 /**
+ * 余额查询的额外口径（插件配置进不来时的唯一入口）。
+ */
+export interface BalanceQueryOptions {
+  /**
+   * 额外的凭据候选（按路由 id）：插件配置里的 `balanceApiKeyEnv` 之类。排在路由
+   * 约定名之前——宿主内置通道的 key 由宿主自己存（默认 ref 固定），插件配置的
+   * ref 只是后备。
+   */
+  extraKeyRefs?: Readonly<Record<string, readonly string[]>>
+}
+
+/**
  * One balance querier plus the llm-pi-ai provider route id it reads its key
  * from. The `provider` field is the model-table vendor display name, so
  * `balanceFor` matches by normalization; `route` is the llm-pi-ai providers
@@ -389,6 +413,16 @@ interface BalanceQuerier {
   displayName: string
   /** Only bearer wallet endpoints share their documented origin with the route. */
   endpoint?: string
+  /**
+   * 显式凭据候选（排在路由约定名之前）。宿主内置通道不在 llm-pi-ai 路由表里，
+   * 只能按宿主自己的默认凭据 ref 找回它的 key。
+   */
+  keyRefs?: readonly string[]
+  /**
+   * 只在解析到 key 时才算「已配置」：路由不在 llm-pi-ai 路由表里的宿主内置通道
+   * 没有 key 就是用不了，不该在面板上占一行「未配置」。
+   */
+  keyOnly?: boolean
   query: (key: string) => Promise<ProviderBalance>
 }
 
@@ -398,6 +432,17 @@ function bearer(route: string, displayName: string, endpoint: string, query: (ur
 
 const QUERIERS: readonly BalanceQuerier[] = [
   bearer('deepseek', 'deepseek', DEEPSEEK_BALANCE_URL, queryDeepSeek),
+  // 宿主内置的平台 API 通道（路由 id `deepseek-official`）：它不在 llm-pi-ai 路由表里，
+  // 但花的正是用户的 DeepSeek 平台余额。与上面那条路由命中同一把 key 时合成一行
+  // （同一个钱包认两条路由）；两把 key 不同则是两个钱包，各认各的路由（issue #141）。
+  {
+    route: DEEPSEEK_PLATFORM_ROUTE,
+    displayName: 'deepseek',
+    endpoint: DEEPSEEK_BALANCE_URL,
+    keyRefs: [DEEPSEEK_PLATFORM_KEY_REF],
+    keyOnly: true,
+    query: key => queryDeepSeek(DEEPSEEK_BALANCE_URL, key),
+  },
   bearer('moonshot', '月之暗面', MOONSHOT_BALANCE_URL, queryMoonshot),
   bearer('stepfun', '阶跃星辰', STEPFUN_BALANCE_URL, queryStepFun),
   bearer('siliconflow', '硅基流动', SILICONFLOW_BALANCE_URL, querySiliconFlow),
@@ -425,12 +470,15 @@ const QUERIERS: readonly BalanceQuerier[] = [
  * dashboard shows a stable state instead of dropping the row.
  * @param ctx - host context carrying the credentials seam.
  * @param providers - the llm-pi-ai providers dict (`<route> → { apiKeyEnv? }`).
+ * @param client - UI metadata for the host login wallet service.
+ * @param options - extra credential candidates per route (plugin config).
  * @returns the balance rows (one per provider).
  */
 export async function queryBalances(
   ctx: Context,
   providers: Readonly<Record<string, { apiKeyEnv?: string; baseURL?: string }>>,
   client?: BalanceClientMetadata,
+  options?: BalanceQueryOptions,
 ): Promise<readonly ProviderBalance[]> {
   // 宽容解析口：单条 ref 解析失败不影响其他 route。
   const resolveRef = async (name: string): Promise<string | undefined> => {
@@ -459,7 +507,12 @@ export async function queryBalances(
   const resolved = await Promise.all(QUERIERS.map(async spec => {
     const { route, endpoint } = spec
     const env = providers[route]?.apiKeyEnv
-    const hit = await firstResolvedRef([...(env ? [env] : []), ...routeKeyRefCandidates(route)], resolveRef)
+    const hit = await firstResolvedRef([
+      ...(env ? [env] : []),
+      ...(spec.keyRefs ?? []),
+      ...(options?.extraKeyRefs?.[route] ?? []),
+      ...routeKeyRefCandidates(route),
+    ], resolveRef)
     const expectedOrigin = endpoint && new URL(endpoint).origin
     const configuredOrigin = origins.get(route)
     const verified = configuredOrigin === undefined || (expectedOrigin !== undefined && configuredOrigin === expectedOrigin)
@@ -467,7 +520,8 @@ export async function queryBalances(
   }))
   type Candidate = (typeof resolved)[number]
   type Target = Candidate & { aliases: string[] }
-  const present = (item: Candidate) => item.key !== undefined || Object.hasOwn(providers, item.route)
+  // 宿主内置通道（keyOnly）没有 key 就是用不了，不占「未配置」那一行。
+  const present = (item: Candidate) => item.key !== undefined || (!item.keyOnly && Object.hasOwn(providers, item.route))
   const presentVendors = new Set(resolved.filter(present).map(item => item.displayName))
   const targets: Target[] = []
   for (const item of resolved) {

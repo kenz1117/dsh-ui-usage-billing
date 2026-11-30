@@ -70,6 +70,20 @@ export declare const BALANCE_CLIENT_HEADERS: {
     readonly locale: "x-dsh-billing-client-locale";
     readonly timezone: "x-dsh-billing-client-timezone-offset";
 };
+/**
+ * 宿主内置的两条 DeepSeek 通道的路由 id（宿主包 `llm-deepseek-api-key` /
+ * `llm-deepseek-account` 注册，`0.1.2-alpha.1` ~ `0.2.3-alpha.3` 全程稳定）：
+ *
+ * - `deepseek-official`：平台 API key 通道，花的是用户自己的 DeepSeek 平台
+ *   账户余额（凭据 ref 默认 `DEEPSEEK_API_KEY`）；
+ * - `deepseek-account`：登录账号通道，花的是宿主登录钱包的余额。
+ *
+ * 两条通道都**不在 llm-pi-ai 路由表里**（插件自造的 `deepseek` 路由 id 与它们
+ * 不同）。钱包归属必须按宿主通道 id 认，否则内置通道的用量桶认不到任何钱包
+ * （issue #141：悬浮卡显示「余额不可确认」）。
+ */
+export declare const DEEPSEEK_PLATFORM_ROUTE = "deepseek-official";
+export declare const DEEPSEEK_LOGIN_ROUTE = "deepseek-account";
 /** Wire format shared by the aggregation buckets and their consumers. */
 export type SiteKind = 'site' | 'direct' | 'unknown';
 export interface SiteRef {

@@ -109,7 +109,18 @@ describe('floating card scope and wallet provenance', () => {
     expect(status(leads, [wallet, account])?.text).toBe(t('popBalanceUnavailable'))
     expect(status(leads, [api, account])?.text).toBe('DeepSeek · ¥3.00')
     expect(status(leads, [api, account], [{ ...relay, origin }])?.text).toBe(t('popBalanceUnavailable'))
-    expect(status(selected({ 'direct:deepseek-official': row(9) }), [api, account])?.text).toBe(t('popBalanceUnavailable'))
+  })
+  it('claims the host built-in DeepSeek channels by their own route ids (issue #141)', () => {
+    // 宿主内置的两条通道：平台 API（`deepseek-official`）与登录账号（`deepseek-account`）。
+    // 插件自造路由 id `deepseek` 不覆盖它们——钱包必须按宿主通道 id 认。
+    const platform = { ...wallet, walletKind: 'api-key', attributedRoutes: ['deepseek-official'] } as const
+    const login = { ...wallet, walletKind: 'account', attributedRoutes: ['deepseek-account'] } as const
+    expect(status(selected({ 'direct:deepseek-official': row(9) }), [platform])?.text).toBe(`DeepSeek · ${t('walletPlatform')} · ¥3.00`)
+    expect(status(selected({ 'direct:deepseek-account': row(9) }), [login])?.text).toBe(`DeepSeek · ${t('walletLogin')} · ¥3.00`)
+    // 不认这条路由的钱包不认账：认不到就明说「余额不可确认」，不借别的钱包充数。
+    expect(status(selected({ 'direct:deepseek-official': row(9) }), [login])?.text).toBe(t('popBalanceUnavailable'))
+    // 两只钱包同时认同一条路由 → 归属不明，仍然不认账。
+    expect(status(selected({ 'direct:deepseek-official': row(9) }), [platform, { ...platform }])?.text).toBe(t('popBalanceUnavailable'))
   })
   it('uses explicit shared-wallet aliases and rejects conflicting direct wallet matches', () => {
     const leads = selected({ 'direct:zai-coding-cn': row(9) })

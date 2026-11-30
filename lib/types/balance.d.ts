@@ -14,6 +14,12 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import { type BalanceClientMetadata, type CustomBalanceConfig, type CustomBalanceExtract, type ProviderBalance } from './pricing-shared.ts';
+/**
+ * 宿主内置平台通道（路由 id `deepseek-official`）的默认凭据 ref——宿主包
+ * `llm-deepseek-api-key` 的 `apiKeyEnv` 默认值（`0.1.2-alpha.1` ~ `0.2.3-alpha.3`）。
+ * 内置通道不在 llm-pi-ai 路由表里，只能按这个约定 ref 找回它的 key。
+ */
+export declare const DEEPSEEK_PLATFORM_KEY_REF = "DEEPSEEK_API_KEY";
 export declare function apiBalanceSource(row: ProviderBalance): string | undefined;
 /**
  * 从 TokenDance 余额响应提取剩余余额并换算为元。导出供测试：纯函数。
@@ -24,6 +30,17 @@ export declare function apiBalanceSource(row: ProviderBalance): string | undefin
  */
 export declare function pickTokenDanceBalanceCny(data: unknown): number | undefined;
 /**
+ * 余额查询的额外口径（插件配置进不来时的唯一入口）。
+ */
+export interface BalanceQueryOptions {
+    /**
+     * 额外的凭据候选（按路由 id）：插件配置里的 `balanceApiKeyEnv` 之类。排在路由
+     * 约定名之前——宿主内置通道的 key 由宿主自己存（默认 ref 固定），插件配置的
+     * ref 只是后备。
+     */
+    extraKeyRefs?: Readonly<Record<string, readonly string[]>>;
+}
+/**
  * Query every configured provider's account balance. A provider is queried only
  * when its llm-pi-ai route has a key: an explicit `apiKeyEnv`, or — on hosts
  * whose settings UI stores route keys as credentials refs — the route's
@@ -31,12 +48,14 @@ export declare function pickTokenDanceBalanceCny(data: unknown): number | undefi
  * dashboard shows a stable state instead of dropping the row.
  * @param ctx - host context carrying the credentials seam.
  * @param providers - the llm-pi-ai providers dict (`<route> → { apiKeyEnv? }`).
+ * @param client - UI metadata for the host login wallet service.
+ * @param options - extra credential candidates per route (plugin config).
  * @returns the balance rows (one per provider).
  */
 export declare function queryBalances(ctx: Context, providers: Readonly<Record<string, {
     apiKeyEnv?: string;
     baseURL?: string;
-}>>, client?: BalanceClientMetadata): Promise<readonly ProviderBalance[]>;
+}>>, client?: BalanceClientMetadata, options?: BalanceQueryOptions): Promise<readonly ProviderBalance[]>;
 /**
  * 按 extract 规则从响应 JSON 求值。导出供测试：纯函数。
  * @param rule - 提取规则（const / path / add / subtract / divide）。

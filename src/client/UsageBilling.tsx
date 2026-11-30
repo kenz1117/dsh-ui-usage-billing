@@ -96,6 +96,7 @@ import { pickerPrice, convertFromCny,
 } from './pricing.ts'
 import type { ProviderBalance, ReconcileNotice, RelayQuota } from '../pricing-shared.ts'
 import type { SubscriptionQuota } from '../pricing-shared.ts'
+import { DEEPSEEK_PLATFORM_ROUTE } from '../pricing-shared.ts'
 import { NS, zh, en, type UsageBillingKey } from './locales.ts'
 import { bandStateOf } from './band-dot.ts'
 import type { BillingLanguage } from './usage-billing-settings.ts'
@@ -4351,7 +4352,9 @@ function walletId(row: ProviderBalance): string {
 
 function walletLabel(row: ProviderBalance, t: (key: UsageBillingKey) => string): string {
   if (row.walletKind === 'account') return t('walletLogin')
-  if (row.walletKind === 'api-key' && row.sourceRoute === 'deepseek') return t('walletPlatform')
+  // 平台 API 钱包可能来自插件自造路由（`deepseek`）或宿主内置通道
+  // （`deepseek-official`）；两者都是「平台 API」这一只钱包（issue #141）。
+  if (row.walletKind === 'api-key' && (row.sourceRoute === 'deepseek' || row.sourceRoute === DEEPSEEK_PLATFORM_ROUTE)) return t('walletPlatform')
   return t('balance')
 }
 
