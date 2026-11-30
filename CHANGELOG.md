@@ -2,7 +2,7 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。条目按版本倒序，只记录用户可感知的变更；完整提交历史见 [GitHub commits](https://github.com/kenz1117/dsh-ui-usage-billing/commits/main)。
 
-当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.2.3-alpha.3。当前 `latest` 指向 `1.8.12` 正式版（= `1.8.11` 全部条目 + 下列五条外部贡献：独立峰谷时段 / 补价候选与来源价 / 悬浮卡可归属余额 / 登录钱包独立行 / 设置页吸顶导航）；`alpha` 指向 `1.8.3-alpha.17`（内容 = 本正式版 + issue #141 的钱包归属修正），本轮预览 `1.8.3-alpha.18` 已就绪（issue #143：低谷队列候选为空时按根因分层提示），下一轮预览从 `1.8.3-alpha.19` 起。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.2.3-alpha.3。当前 `latest` 指向 `1.8.12` 正式版（= `1.8.11` 全部条目 + 下列五条外部贡献：独立峰谷时段 / 补价候选与来源价 / 悬浮卡可归属余额 / 登录钱包独立行 / 设置页吸顶导航）；`alpha` 指向 `1.8.3-alpha.17`（内容 = 本正式版 + issue #141 的钱包归属修正），本轮预览 `1.8.3-alpha.18` 已就绪（issue #143：低谷队列候选为空时按根因分层提示；issue #120 复访：宿主座位内的胶囊与宿主原生状态行同字体），下一轮预览从 `1.8.3-alpha.19` 起。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
 ## 当前版本（1.8.x，适配 DSH 0.1.2-alpha.1 ~ 0.2.3-alpha.3）
 
@@ -10,16 +10,17 @@
 
 ### v1.8.3-alpha.18（2026-11-30）
 
-**预览版**：修 issue #143——只配订阅通道时低谷队列全入口不可用，且失败提示不含可执行指引。
+**预览版**：修 issue #143——只配订阅通道时低谷队列全入口不可用，且失败提示不含可执行指引；另修 issue #120 复访——宿主座位内的胶囊与宿主原生状态行统一字形。
 
 - **修复：低谷队列候选为空时按根因分层提示（issue #143）**。宿主只配订阅 / 中转通道（没有内置的 DeepSeek 官方通道）时，队列候选为空，而界面只说一句「当前工作区或模型不支持低谷队列，请选择官方峰谷模型」——用户分不清是配置问题还是模型选择问题，无端被牵连的「工作区」也让排查方向跑偏。现在服务端把根因随快照下发（`TaskQueueSnapshot.blockedReason`），仪表盘队列 Tab 与会话入队入口**共用同一份判定与文案**（`src/client/queue-eligibility.ts`）：
   - **宿主没有内置官方通道**（`deepseek-official`）→ 提示去宿主「模型设置」配置 DeepSeek 官方 API Key 通道，并说明订阅 / 中转通道没有官方峰谷价、不适用低谷队列；
   - **官方通道在、但其中没有带峰谷价的模型** → 提示去看该通道暴露了哪些模型；
   - **宿主没有登记工作区** / **当前会话目录不在工作区列表** → 各自的处置动作，不再混成一句「工作区或模型」；
   - **当前会话模型不是官方峰谷模型**（候选非空但当前模型不在其中，订阅 / 中转通道即属此列）→ 点名当前模型并列出可切换的官方候选。
+- **修复：宿主座位内的胶囊与宿主原生状态行同字体（issue #120 复访）**。即时代费条此前套本插件自己的等宽字体栈（`--font-num`：JetBrains Mono / SF Mono / Menlo / Consolas），而它与宿主 StatsLine（「N 轮 M 步 · X tok/s」）和上下文项（「缓存命中 99%」）并排在同一条 composer 状态行上——同一行出现两套字形：数字一窄一宽，汉字因等宽栈无 CJK 覆盖而逐字回落到系统字体，与宿主的中文字形也不是同一来源（报告者实测「汉字和数字字体看起来似乎也是有点突兀」，与本 issue 首轮修的「外框」是两回事）。现在胶囊改为**继承宿主 UI 字体**（`font-family: inherit`）——它与 StatsLine 同父同源，不可能再分叉；数字保留 `font-variant-numeric: tabular-nums` 只对齐宽度、不换字形。插件自己的仪表盘 / 侧栏卡**继续用等宽数字**（那是 #100 修「Windows 数字渲染成宋体」的落点，不回退）。新增 lint 守卫 12「座位字体」与 CSS 文本契约测试钉住这条线。
 - **兼容矩阵不变（41 项，至宿主 `0.2.3-alpha.3`）**：未新增任何宿主 API 依赖。
 - **体积**：客户端 bundle 407,439 → **410,056 字节（400.4 KiB，自设强线 500 KiB，余量 99.6 KiB）**；`lib/index.js` 443,311 字节（不设门禁）。
-- **验收**：1125 用例（104 文件）全绿 / lint 十一条纪律守卫全绿 / 兼容（41 项）与平台种子校验全绿 / 真机（宿主 `0.2.3-alpha.3` 隔离环境，端口 3093，无 DeepSeek 凭据的干净 profile）：`/api/billing/task-queue` 返回 `models: []` 且带 `blockedReason: "no-official-route"`，仪表盘队列 Tab 显示「未检测到宿主内置的 DeepSeek 官方通道…」的分层指引。
+- **验收**：1128 用例（105 文件）全绿 / lint 十二条纪律守卫全绿 / 兼容（41 项）与平台种子校验全绿 / 真机（宿主 `0.2.3-alpha.3` 隔离环境，端口 3093，无 DeepSeek 凭据的干净 profile）：`/api/billing/task-queue` 返回 `models: []` 且带 `blockedReason: "no-official-route"`，仪表盘队列 Tab 显示「未检测到宿主内置的 DeepSeek 官方通道…」的分层指引；字体口径在 3080 开发宿主同一份数据下对照（修复前胶囊 `.feeBar` computed `font-family` = 等宽栈，修复后 = 宿主原生状态项同款 UI 字体栈），对比图见 Release 资产 `issue-120-font-compare.png`。
 
 ### v1.8.3-alpha.17（2026-11-30）
 
