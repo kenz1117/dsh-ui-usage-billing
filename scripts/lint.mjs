@@ -29,6 +29,9 @@
  *    Tooltip/Menu 必须显式带 portal（否则浮层被 composerSeat 的 transform 吃掉）。
  * 10. 全局偏好属性与动效作用域（#124）：写 <html> 上的偏好属性必须命名空间化
  *    （data-dsh-billing-*），且动效压制选择器必须带 .dsh-billing-root 作用域类。
+ * 11. 通道名可读（#126 复访）：通道可见性清单的卡片整行铺开、名称不截断。
+ * 12. 座位字体（#120 复访）：与宿主原生文字并排的胶囊（.feeBar / .feeInline）
+ *     继承宿主 UI 字体，不套本插件等宽栈——两套字形并排即「突兀」。
  *
  * 全绿退出 0；违规打印 文件:行 退出 1。CI 与 `pnpm lint` 共用本脚本。
  */
@@ -446,9 +449,52 @@ function checkChannelNameReadableGuard() {
 }
 checkChannelNameReadableGuard()
 
+/**
+ * 守卫 12（issue #120 复访）：宿主状态行旁的胶囊不得强制本插件的等宽字体栈。
+ *
+ * 背景：报告者实测「汉字和数字字体看起来似乎也是有点突兀」（截图里宿主原生
+ * 状态项「188 tok/s」「缓存命中 95%」与本插件条目并排）。根因：即时代费条
+ * .feeBar 声明 font-family: var(--font-num)（JetBrains/SF Mono 等宽栈），与
+ * 宿主 UI 字体是两套字形；CJK 在等宽栈里无覆盖，逐字回落到系统字体，与宿主
+ * 的中文字形也不同源。
+ *
+ * 契约：坐在宿主座位里、与宿主原生文字并排的表面（.feeBar / .feeInline）
+ * 只能继承宿主字体或用宿主 --dsw-* 令牌，不得套 var(--font-num)/var(--mono)
+ * ——插件自己的仪表盘（数字表格）用等宽栈是本插件的设计语言，不受此约束。
+ *
+ * jsdom 不做字体渲染、无法单测覆盖，故在 CSS 文本层把契约钉死。
+ */
+function checkComposerSeatFontGuard() {
+  const css = readFileSync('src/client/UsageBilling.module.css', 'utf8')
+  const blockOf = (selector) => {
+    const at = css.indexOf(selector)
+    if (at < 0) return null
+    return css.slice(at, css.indexOf('}', at))
+  }
+  let checked = 0
+  for (const selector of ['.feeBar {', '.feeInline {']) {
+    const block = blockOf(selector)
+    if (block === null) {
+      VIOLATIONS.push(`src/client/UsageBilling.module.css  座位字体：缺少 ${selector.trim()} 规则`)
+      continue
+    }
+    for (const m of block.matchAll(/font-family\s*:\s*([^;}]*)/g)) {
+      const value = m[1].trim()
+      if (value === 'inherit' || value === 'unset' || value === 'initial') continue
+      if (/^var\(--dsw-[A-Za-z0-9-]+\)$/.test(value)) continue
+      VIOLATIONS.push(`src/client/UsageBilling.module.css  座位字体：${selector.trim()} 不得套本插件等宽栈（现为「${value}」）——与宿主原生状态行并排时字形不同源（issue #120 复访）`)
+    }
+    checked += 1
+  }
+  if (checked === 2) {
+    console.log('[lint] 座位字体：宿主座位内的胶囊继承宿主 UI 字体，未套等宽栈')
+  }
+}
+checkComposerSeatFontGuard()
+
 if (VIOLATIONS.length > 0) {
   console.error(`[lint] ${VIOLATIONS.length} 项纪律违规：`)
   for (const v of VIOLATIONS) console.error(`  ${v}`)
   process.exit(1)
 }
-console.log('[lint] 纪律守卫全绿（类型 / 日志 / 空 catch 注释 / CSS parity / 令牌 parity / 字体纪律 / 面板压缩防线 / 费率表 sticky 表头 / 座位浮层 portal / 全局属性与动效作用域 / 通道名可读）')
+console.log('[lint] 纪律守卫全绿（类型 / 日志 / 空 catch 注释 / CSS parity / 令牌 parity / 字体纪律 / 面板压缩防线 / 费率表 sticky 表头 / 座位浮层 portal / 全局属性与动效作用域 / 通道名可读 / 座位字体）')

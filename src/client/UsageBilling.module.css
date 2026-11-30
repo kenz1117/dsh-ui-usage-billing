@@ -3136,6 +3136,12 @@ span.bandDot { cursor: default; }
    此前「强玻璃胶囊」外框（描边 + 玻璃底 + blur）在宿主无边框状态行旁像贴上去的盒子，
    外框取消后条目直接落在宿主行上）。 */
 /* 设计 fee-bar：档位 chip → 倒计时 → 档位说明 → 本轮/会话 → 额度预警 chips。 */
+/* 字体：继承宿主 UI 字体，不套本插件的等宽栈（issue #120 复访，报告者实测
+   「汉字和数字字体看起来似乎也是有点突兀」）。此前 font-family: var(--font-num)
+   把这一行的数字排成 JetBrains/SF Mono，与宿主原生状态项（tok/s、缓存命中 %、
+   上下文占用 %）的 UI 字体并排时是两套字形；CJK 也因等宽栈无覆盖而逐字回落
+   到系统字体，与宿主的中文字形不同源。此处与宿主状态行同字体同字形，
+   数字仍靠 font-variant-numeric: tabular-nums 对齐（宽度对齐，不换字形）。 */
 .feeBar {
   display: inline-flex;
   align-items: center;
@@ -3144,7 +3150,7 @@ span.bandDot { cursor: default; }
   font-size: 11px;
   line-height: 16px;
   color: var(--ds-t-2);
-  font-family: var(--font-num);
+  font-family: inherit;
   font-variant-numeric: tabular-nums;
 }
 
