@@ -14,7 +14,13 @@ import {
 } from '../src/client/usage-billing-settings.ts'
 import type { TaskQueueSnapshot, TaskQueueSummary } from '../src/task-queue-shared.ts'
 
-const t = (key: string): string => (zh as Record<string, string>)[key] ?? key
+const t = (key: string, params?: Record<string, unknown>): string => {
+  const text = (zh as Record<string, string>)[key] ?? key
+  if (params === undefined) return text
+  let out = text
+  for (const [name, value] of Object.entries(params)) out = out.replaceAll(`{${name}}`, String(value))
+  return out
+}
 const SESSION = 'sess-1' as SessionId
 const PROMPT = 'Review the repository at the next off-peak window'
 
@@ -270,7 +276,43 @@ describe('quick queue admission guards', () => {
     })
     renderQuick({ nextModel: null })
     fireEvent.click(await screen.findByTestId('quick-queue-enqueue'))
-    expect((await screen.findByRole('alert')).textContent).toBe(t('quickQueueRoute'))
+    expect((await screen.findByRole('alert')).textContent).toBe(t('quickQueueModelNotEligible', {
+      model: 'discount-relay/deepseek-flash',
+      candidates: 'DeepSeek / DeepSeek Chat',
+    }))
+    expect(mutations).toEqual([])
+  })
+
+  it('explains an empty candidate list as a missing official route (issue #143)', async () => {
+    const { mutations } = stubQueue({
+      snapshot: {
+        ...BASE,
+        models: [],
+        blockedReason: 'no-official-route',
+        defaultModel: { provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' },
+      },
+    })
+    renderQuick({ nextModel: null })
+    fireEvent.click(await screen.findByTestId('quick-queue-enqueue'))
+    expect((await screen.findByRole('alert')).textContent).toBe(t('queueNoOfficialRoute'))
+    expect(mutations).toEqual([])
+  })
+
+  it('explains an empty candidate list as an official route without peak-priced models (issue #143)', async () => {
+    const { mutations } = stubQueue({
+      snapshot: { ...BASE, models: [], blockedReason: 'no-official-model' },
+    })
+    renderQuick({ nextModel: null })
+    fireEvent.click(await screen.findByTestId('quick-queue-enqueue'))
+    expect((await screen.findByRole('alert')).textContent).toBe(t('queueNoOfficialModel'))
+    expect(mutations).toEqual([])
+  })
+
+  it('explains a Session directory that is not a host workspace (issue #143)', async () => {
+    const { mutations } = stubQueue()
+    renderQuick({ cwd: '/tmp/elsewhere' })
+    fireEvent.click(await screen.findByTestId('quick-queue-enqueue'))
+    expect((await screen.findByRole('alert')).textContent).toBe(t('quickQueueWorkspaceUnknown'))
     expect(mutations).toEqual([])
   })
 })

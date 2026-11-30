@@ -7,6 +7,7 @@ import type { UsageBillingKey } from './locales.ts'
 import type { TaskQueueInput, TaskQueueSnapshot, TaskQueueStatus, TaskQueueTask } from '../task-queue-shared.ts'
 import { loadTaskQueue, mutateTaskQueue, type TaskQueueAction } from './api/task-queue.ts'
 import { formatSwitchCountdown } from './pricing.ts'
+import { queueBlockedKey } from './queue-eligibility.ts'
 import css from './TaskQueuePanel.module.css'
 
 interface TaskQueuePanelProps {
@@ -167,6 +168,9 @@ export function TaskQueuePanel({ t, language, navigateToSession, sessionTitleOf,
   const active = useMemo(() => snapshot?.tasks.filter(task => !isTerminal(task)) ?? [], [snapshot])
   const history = useMemo(() => snapshot?.tasks.filter(isTerminal).slice().reverse() ?? [], [snapshot])
   const canConfigure = snapshot !== undefined && snapshot.supported && snapshot.workspaces.length > 0 && snapshot.models.length > 0
+  // 空态文案按根因分层（issue #143）：工作区缺失 / 没有官方通道 / 官方通道里没有
+  // 可用模型——与会话入队入口共用同一份判定（queue-eligibility.ts）。
+  const blockedKey = snapshot === undefined ? undefined : queueBlockedKey(snapshot)
   const timeOf = (value: number): string => new Date(value).toLocaleString(language === 'en' ? 'en-US' : 'zh-CN')
 
   const enqueue = (): void => {
@@ -306,7 +310,7 @@ export function TaskQueuePanel({ t, language, navigateToSession, sessionTitleOf,
                 </select>
               </label>
             </div>
-            {!canConfigure && <div className={css.queueNotice}>{snapshot.optionsError ?? t('queueNoOptions')}</div>}
+            {!canConfigure && <div className={css.queueNotice}>{snapshot.optionsError ?? (blockedKey === undefined ? t('queueNoOptions') : t(blockedKey))}</div>}
             <label className={css.queuePromptField}>
               <span>{t('queuePromptLabel')}</span>
               <textarea

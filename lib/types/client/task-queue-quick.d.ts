@@ -11,7 +11,7 @@ import type { InputActions, InputState } from '@deepseek-ai/dsh-client-ui-conver
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store';
 import type { SessionProjectionMap } from '@deepseek-ai/dsh-api-session-controller/client';
 import type { UsageBillingKey } from './locales.ts';
-type Translate = (key: UsageBillingKey) => string;
+type Translate = (key: UsageBillingKey, params?: Record<string, unknown>) => string;
 type ProjectionKey = Extract<keyof SessionProjectionMap, string>;
 /** Optional selector shape: old hosts may omit the standard input kit. */
 type ReadInput = <S>(selector: (state: InputState) => S, eq?: (a: S, b: S) => boolean) => S | undefined;

@@ -19,6 +19,7 @@ import type {} from '@deepseek-ai/dsh-working-directory'
 import { loadTaskQueue, loadTaskQueueSummary, mutateTaskQueue } from './api/task-queue.ts'
 import type { TaskQueueSnapshot } from '../task-queue-shared.ts'
 import type { UsageBillingKey } from './locales.ts'
+import { queueBlockedKey } from './queue-eligibility.ts'
 import {
   QUICK_QUEUE_PREF_EVENT,
   loadQuickQueuePrefs,
@@ -33,7 +34,7 @@ const SUCCESS_NOTICE_MS = 4_000
 // 错误需要读的时间更长，但同样不能常驻：否则会一直压在输入框上方（用户反馈）。
 const ERROR_NOTICE_MS = 8_000
 
-type Translate = (key: UsageBillingKey) => string
+type Translate = (key: UsageBillingKey, params?: Record<string, unknown>) => string
 type ProjectionKey = Extract<keyof SessionProjectionMap, string>
 
 /** Optional selector shape: old hosts may omit the standard input kit. */
@@ -261,6 +262,14 @@ export function QuickQueueEnqueue({
         fail(t('quickQueueUnsupported'))
         return
       }
+      // 失败原因分层（issue #143）：候选为空 / 工作区不在列表 / 当前模型不是官方
+      // 峰谷模型——三者的下一步动作不同，不能合成一句「工作区或模型不支持」。
+      // 根因优先：候选与工作区都没有时，先说配置缺什么，别先说「读不到模型」。
+      const blocked = queueBlockedKey(options)
+      if (blocked !== undefined) {
+        fail(t(blocked))
+        return
+      }
       const effectiveSelection = selection ?? options.defaultModel
       if (effectiveSelection == null) {
         fail(t('quickQueueContext'))
@@ -269,8 +278,15 @@ export function QuickQueueEnqueue({
       const workspaceOk = options.workspaces.some(workspace => workspace.path === captured.cwd)
       const modelOk = options.models.some(model =>
         model.provider === effectiveSelection.provider && model.id === effectiveSelection.model)
-      if (!workspaceOk || !modelOk) {
-        fail(t('quickQueueRoute'))
+      if (!workspaceOk) {
+        fail(t('quickQueueWorkspaceUnknown'))
+        return
+      }
+      if (!modelOk) {
+        fail(t('quickQueueModelNotEligible', {
+          model: `${effectiveSelection.provider}/${effectiveSelection.model}`,
+          candidates: options.models.map(model => `${model.providerName} / ${model.name}`).join('、'),
+        }))
         return
       }
       const snapshot = await mutateTaskQueue({

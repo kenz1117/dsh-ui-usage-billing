@@ -15,7 +15,9 @@ import type { SessionController } from '@deepseek-ai/dsh-api-session-controller'
 import type { SessionCreateRequest, SessionPromptRequest } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { channelCountdown, rateChannelOf, tierAt } from './client/pricing.ts'
+import { DEEPSEEK_PLATFORM_ROUTE } from './pricing-shared.ts'
 import type {
+  TaskQueueBlockedReason,
   TaskQueueInput,
   TaskQueueModel,
   TaskQueueModelSelection,
@@ -154,6 +156,7 @@ export class TaskQueueEngine {
     at: number
     models: readonly TaskQueueModel[]
     defaultModel?: TaskQueueModelSelection | undefined
+    blockedReason?: TaskQueueBlockedReason | undefined
   } | undefined
 
   constructor(private readonly options: TaskQueueEngineOptions) {
@@ -290,17 +293,20 @@ export class TaskQueueEngine {
   private async modelOptions(controller: TaskQueueControllerFace, refresh = false): Promise<{
     models: readonly TaskQueueModel[]
     defaultModel?: TaskQueueModelSelection | undefined
+    blockedReason?: TaskQueueBlockedReason | undefined
   }> {
     if (!refresh && this.modelCache !== undefined && this.now() - this.modelCache.at < OPTIONS_CACHE_MS) {
       return this.modelCache
     }
     const catalog = await controller.modelCatalog()
     const models: TaskQueueModel[] = []
+    let officialRoute = false
     for (const group of catalog.groups) {
       // A relay can expose the same model id but has its own prices and no
       // DeepSeek official off-peak contract. Only the built-in official route
       // is eligible in this preview; custom/unknown routes fail closed.
-      if (group.id !== 'deepseek-official') continue
+      if (group.id !== DEEPSEEK_PLATFORM_ROUTE) continue
+      officialRoute = true
       for (const model of group.models) {
         if (rateChannelOf(model.id, false) !== 'deepseek-metered') continue
         models.push({ provider: group.id, providerName: group.name, id: model.id, name: model.name })
@@ -313,8 +319,13 @@ export class TaskQueueEngine {
     const defaultModel = candidate === undefined
       ? undefined
       : { provider: candidate.provider, model: candidate.model }
-    this.modelCache = { at: this.now(), models, defaultModel }
-    return { models, defaultModel }
+    // 候选为空时把根因带下去（issue #143）：「宿主没有官方通道」与「官方通道里
+    // 没有可用模型」的下一步动作不同，界面必须分开说。
+    const blockedReason: TaskQueueBlockedReason | undefined = models.length > 0
+      ? undefined
+      : officialRoute ? 'no-official-model' : 'no-official-route'
+    this.modelCache = { at: this.now(), models, defaultModel, blockedReason }
+    return { models, defaultModel, blockedReason }
   }
 
   private async pump(): Promise<void> {

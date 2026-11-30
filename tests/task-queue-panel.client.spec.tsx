@@ -56,6 +56,27 @@ describe('TaskQueuePanel', () => {
     expect(screen.queryByRole('button', { name: t('queueEnqueue') })).toBeNull()
   })
 
+  it('explains an empty candidate list as a missing official route (issue #143)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({
+      ...BASE,
+      models: [],
+      blockedReason: 'no-official-route',
+      defaultModel: { provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' },
+    })))
+    render(<TaskQueuePanel t={t} language="zh" navigateToSession={navigateToSession} />)
+
+    expect(await screen.findByText(t('queueNoOfficialRoute'))).toBeTruthy()
+    // 入队控件仍在但禁用（没有候选模型可选）。
+    expect((screen.getByRole('button', { name: t('queueEnqueue') }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('explains a host without any registered workspace (issue #143)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ...BASE, workspaces: [] })))
+    render(<TaskQueuePanel t={t} language="zh" navigateToSession={navigateToSession} />)
+
+    expect(await screen.findByText(t('queueNoWorkspace'))).toBeTruthy()
+  })
+
   it('submits only the explicitly entered Prompt and renders the returned task', async () => {
     const requests: { url: string; body?: unknown }[] = []
     const queued: TaskQueueSnapshot = {

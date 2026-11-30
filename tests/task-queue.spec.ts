@@ -303,6 +303,46 @@ describe('TaskQueueEngine safety and persistence', () => {
     expect(prompts).toHaveLength(0)
   })
 
+  it('reports why the candidate list is empty (issue #143)', async () => {
+    // 只配订阅 / 中转通道：宿主没有内置官方通道 → 候选为空，根因是「没有官方通道」。
+    const subscriptionOnly = fakeController()
+    vi.mocked(subscriptionOnly.controller.modelCatalog).mockResolvedValue({
+      default: { provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' },
+      groups: [{
+        id: 'dsh-opencode-go',
+        name: 'OpenCode Go',
+        models: [{ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash' }],
+      }],
+    })
+    const subscriptionEngine = makeEngine(subscriptionOnly.controller, () => PEAK)
+    const empty = await subscriptionEngine.snapshot(true)
+    expect(empty.models).toEqual([])
+    expect(empty.blockedReason).toBe('no-official-route')
+    expect(empty.defaultModel).toEqual({ provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' })
+
+    // 官方通道在，但其中没有带官方峰谷价的模型 → 根因换一种（看模型清单而不是配通道）。
+    const officialWithoutPeak = fakeController()
+    vi.mocked(officialWithoutPeak.controller.modelCatalog).mockResolvedValue({
+      default: { provider: 'deepseek-official', model: 'gpt-5' },
+      groups: [{
+        id: 'deepseek-official',
+        name: 'DeepSeek',
+        models: [{ id: 'gpt-5', name: 'Not a time-of-day model' }],
+      }],
+    })
+    const officialEngine = makeEngine(officialWithoutPeak.controller, () => PEAK)
+    const withoutPeak = await officialEngine.snapshot(true)
+    expect(withoutPeak.models).toEqual([])
+    expect(withoutPeak.blockedReason).toBe('no-official-model')
+
+    // 官方通道有可用模型 → 没有根因，候选照常下发。
+    const eligible = fakeController()
+    const eligibleEngine = makeEngine(eligible.controller, () => PEAK)
+    const ready = await eligibleEngine.snapshot(true)
+    expect(ready.models.map(model => model.id)).toEqual(['deepseek-flash'])
+    expect(ready.blockedReason).toBeUndefined()
+  })
+
   it('exposes the factual host default without weakening enqueue route validation', async () => {
     const eligible = fakeController()
     const eligibleEngine = makeEngine(eligible.controller, () => PEAK)

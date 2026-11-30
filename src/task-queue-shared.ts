@@ -52,6 +52,17 @@ export interface TaskQueueModelSelection {
   readonly model: string
 }
 
+/**
+ * 候选为空时的根因分层（issue #143）：只说「模型不支持」用户无从下手，必须
+ * 分清「宿主没有官方通道」与「官方通道里没有可用模型」——两者的下一步动作
+ * 完全不同（配 API Key 通道 vs 看模型清单）。
+ */
+export type TaskQueueBlockedReason =
+  /** 宿主没有内置的 DeepSeek 官方按量通道（路由 id `deepseek-official`）。 */
+  | 'no-official-route'
+  /** 官方通道在，但其中没有任何带官方峰谷价的模型。 */
+  | 'no-official-model'
+
 export interface TaskQueueSnapshot {
   /** All required host Session-control methods are available. */
   readonly supported: boolean
@@ -62,6 +73,8 @@ export interface TaskQueueSnapshot {
   readonly models: readonly TaskQueueModel[]
   /** Host default route for an unconfigured Session; eligibility is checked separately. */
   readonly defaultModel?: TaskQueueModelSelection | undefined
+  /** 候选为空的根因（models 为空时才有值）。 */
+  readonly blockedReason?: TaskQueueBlockedReason | undefined
   readonly optionsError?: string
 }
 

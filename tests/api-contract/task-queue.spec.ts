@@ -66,8 +66,10 @@ test('POST /api/billing/task-queue keeps the source Session of a queued task (is
   expect(task?.sourceSessionId).toBe('session-contract-probe')
   expect(task?.reuseSource).toBe(true)
   // 契约探针不留垃圾：排队的任务立刻移除，免得它在下一个低谷真的跑起来。
+  // 低谷时段泵会立刻把任务领走（status=running），此时按设计**不允许**移除
+  // （409）——清理只保证「不留在队列里」，不与泵抢时序。
   if (task !== undefined) {
     const removed = await request.post('/api/billing/task-queue', { data: { action: 'remove', id: task.id } })
-    expect(removed.status()).toBe(200)
+    expect([200, 409]).toContain(removed.status())
   }
 })

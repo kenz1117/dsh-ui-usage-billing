@@ -419,6 +419,9 @@ export type UsageBillingKey =
   | 'queueWorkspace'
   | 'queueModel'
   | 'queueNoOptions'
+  | 'queueNoWorkspace'
+  | 'queueNoOfficialRoute'
+  | 'queueNoOfficialModel'
   | 'queuePromptLabel'
   | 'queuePromptPlaceholder'
   | 'queuePrivacy'
@@ -454,7 +457,8 @@ export type UsageBillingKey =
   | 'quickQueueBusy'
   | 'quickQueueAttachments'
   | 'quickQueueContext'
-  | 'quickQueueRoute'
+  | 'quickQueueModelNotEligible'
+  | 'quickQueueWorkspaceUnknown'
   | 'quickQueueDraftChanged'
   | 'quickQueueUnsupported'
   | 'quickQueueFailed'
@@ -897,7 +901,10 @@ export const zh: Record<UsageBillingKey, string> = {
   'queueReuseModelNote': '沿用来源会话当前模型',
   'queueWorkspace': '工作区',
   'queueModel': '官方峰谷模型',
-  'queueNoOptions': '未发现可用工作区或内置 DeepSeek 官方峰谷模型，请先完成宿主配置。中转站同名模型不参与。',
+  'queueNoOptions': '队列当前无法配置：请确认宿主已登记工作区，并已提供 DeepSeek 官方峰谷模型。',
+  'queueNoWorkspace': '未发现宿主登记的工作区：低谷队列要在工作区下创建会话。请在宿主里打开一个项目目录，让它进入工作区列表。',
+  'queueNoOfficialRoute': '未检测到宿主内置的 DeepSeek 官方通道（deepseek-official），因此没有可用的官方峰谷模型。请在宿主「模型设置」里配置 DeepSeek 官方 API Key 通道后重试；订阅通道与中转站不提供官方峰谷价，不适用低谷队列。',
+  'queueNoOfficialModel': '宿主已提供 DeepSeek 官方通道，但其中没有带官方峰谷价的模型，低谷队列因此没有候选。请在宿主模型设置里确认该通道暴露了哪些模型。',
   'queuePromptLabel': '任务 Prompt',
   'queuePromptPlaceholder': '描述一个非紧急、可无人值守完成的任务。入队即授权宿主在下一低谷执行。',
   'queuePrivacy': '队列文件仅当前用户可读；执行后 Prompt 也会进入宿主会话日志（复用来源会话时进入那个会话）。请勿填入密码或密钥。',
@@ -933,7 +940,8 @@ export const zh: Record<UsageBillingKey, string> = {
   'quickQueueBusy': '当前草稿正在提交，请稍后再入队',
   'quickQueueAttachments': '含附件或引用的草稿暂不支持入队，请改用纯文本',
   'quickQueueContext': '无法读取当前工作区或模型，请在新版宿主中重试',
-  'quickQueueRoute': '当前工作区或模型不支持低谷队列，请选择官方峰谷模型',
+  'quickQueueModelNotEligible': '当前会话模型 {model} 不是官方峰谷模型（订阅 / 中转通道没有官方峰谷价），无法入队。请切换到官方候选模型后再入队：{candidates}',
+  'quickQueueWorkspaceUnknown': '当前会话目录不在宿主的工作区列表里，低谷队列无法在这里创建任务。请在宿主里打开该目录对应的项目，或换一个已登记的工作区。',
   'quickQueueDraftChanged': '已入队；草稿已变化，未清空',
   'quickQueueUnsupported': '当前宿主不支持草稿入队，请升级宿主',
   'quickQueueFailed': '入队失败：{message}',
@@ -1366,7 +1374,10 @@ export const en: Record<UsageBillingKey, string> = {
   'queueReuseModelNote': 'Uses the source Session’s current model',
   'queueWorkspace': 'Workspace',
   'queueModel': 'Official time-of-day model',
-  'queueNoOptions': 'No workspace or built-in DeepSeek official time-of-day model is available. Relay mirrors are not eligible.',
+  'queueNoOptions': 'The queue cannot be configured right now: check that the host registered a workspace and exposes a DeepSeek official time-of-day model.',
+  'queueNoWorkspace': 'No host workspace is registered: the off-peak queue creates its Sessions inside a workspace. Open a project directory in the host so it enters the workspace list.',
+  'queueNoOfficialRoute': 'No built-in DeepSeek official route (deepseek-official) is available, so there is no official time-of-day model. Configure a DeepSeek official API key route in the host’s model settings and retry; subscription and relay routes carry no official off-peak pricing and are not eligible.',
+  'queueNoOfficialModel': 'The host provides a DeepSeek official route, but none of its models carry official time-of-day pricing, so the queue has no candidates. Check which models that route exposes in the host’s model settings.',
   'queuePromptLabel': 'Task Prompt',
   'queuePromptPlaceholder': 'Describe a non-urgent task that can run unattended. Enqueuing authorizes the host to run it at the next off-peak window.',
   'queuePrivacy': 'The queue file is owner-only; executed Prompts also enter host Session logs (the source Session when it is reused). Do not enter passwords or secrets.',
@@ -1402,7 +1413,8 @@ export const en: Record<UsageBillingKey, string> = {
   'quickQueueBusy': 'This draft is being submitted; try enqueueing later',
   'quickQueueAttachments': 'Drafts with attachments or references cannot be queued; use plain text',
   'quickQueueContext': 'Cannot read the current workspace or model; retry on a newer host',
-  'quickQueueRoute': 'This workspace or model is not eligible; select an official time-of-day model',
+  'quickQueueModelNotEligible': 'The current Session model {model} is not an official time-of-day model (subscription and relay routes carry no official off-peak pricing), so it cannot be queued. Switch to an official candidate and enqueue again: {candidates}',
+  'quickQueueWorkspaceUnknown': 'The current Session directory is not in the host’s workspace list, so the off-peak queue cannot create a task there. Open that directory as a project in the host, or pick a registered workspace.',
   'quickQueueDraftChanged': 'Enqueued; the draft changed, so it was not cleared',
   'quickQueueUnsupported': 'This host does not support draft enqueueing; upgrade the host',
   'quickQueueFailed': 'Enqueue failed: {message}',
