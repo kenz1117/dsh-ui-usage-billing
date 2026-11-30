@@ -1219,6 +1219,16 @@ function BillingDashboard({
   const [activeSettingsGroup, setActiveSettingsGroup] = useState<string>('display-pref')
   const [settingsQuery, setSettingsQuery] = useState('')
   const settingsSectionHiddenBy = (id: SettingsSectionId): boolean => settingsSectionHidden(settingsQuery, SETTINGS_KEYWORDS[id])
+  const settingsScrollRoot = useCallback((): HTMLElement | null => {
+    if (!embeddedSettings) return dashboardBody.current
+    // Only move the host's settings content pane. Never scroll the document shell.
+    let pane = dashboardRoot.current?.parentElement
+    while (pane && pane !== document.body && pane !== document.documentElement) {
+      if (/^(auto|scroll|overlay)$/.test(getComputedStyle(pane).overflowY)) return pane
+      pane = pane.parentElement
+    }
+    return null
+  }, [embeddedSettings])
   useEffect(() => {
     const root = dashboardRoot.current
     const nav = settingsNav.current
@@ -1227,14 +1237,7 @@ function BillingDashboard({
     const sections = Array.from(root.querySelectorAll<HTMLElement>('[id^="settings-"]'))
       .filter(el => !el.closest('[hidden]'))
     if (sections.length === 0) return
-    let scrollRoot: HTMLElement | null = dashboardBody.current
-    if (embeddedSettings) {
-      // settings.section owns its content, and the host owns the surrounding scrollport.
-      scrollRoot = root.parentElement
-      while (scrollRoot && !/^(auto|scroll|overlay)$/.test(getComputedStyle(scrollRoot).overflowY)) {
-        scrollRoot = scrollRoot.parentElement
-      }
-    }
+    const scrollRoot = settingsScrollRoot()
     let observer: IntersectionObserver | undefined
     let observedNavHeight = -1
     let atEnd = false
@@ -1283,7 +1286,7 @@ function BillingDashboard({
       resize?.disconnect()
       scrollTarget.removeEventListener('scroll', updateScrollEnd)
     }
-  }, [embeddedSettings, settingsQuery, tab])
+  }, [settingsScrollRoot, settingsQuery, tab])
   const [pendingGroup, setPendingGroup] = useState<{ id: SettingsSectionId; target: 'user-prices' | undefined }>()
   const scrollToSettingsGroup = (id: SettingsSectionId, target?: 'user-prices'): void => {
     const destination = id === 'display' && settingsSectionHiddenBy(id) && !settingsSectionHiddenBy('display-extra')
@@ -1295,19 +1298,11 @@ function BillingDashboard({
   }
   const scrollSettingsTarget = useCallback((target: HTMLElement, behavior: ScrollBehavior): void => {
     const offset = (settingsNav.current?.getBoundingClientRect().height ?? 0) + 8
-    // 原生设置由宿主内容区滚动；弹窗只滚自己的 dashboardBody（issue #94）。
-    if (embeddedSettings) {
-      const previousMargin = target.style.scrollMarginTop
-      target.style.scrollMarginTop = `${offset}px`
-      target.scrollIntoView?.({ block: 'start', behavior })
-      target.style.scrollMarginTop = previousMargin
-      return
-    }
-    const scroller = dashboardBody.current
+    const scroller = settingsScrollRoot()
     if (scroller === null) return
     const delta = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - scroller.clientTop
     scroller.scrollTo?.({ top: Math.max(0, scroller.scrollTop + delta - offset), behavior })
-  }, [embeddedSettings])
+  }, [settingsScrollRoot])
   // Wait for React to mount the settings tab and reveal the destination before measuring.
   useEffect(() => {
     if (!pendingGroup || tab !== 'settings') return
