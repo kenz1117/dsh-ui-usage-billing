@@ -103,6 +103,49 @@ export function saveFloatWindowPrefs(prefs: FloatWindowPrefs): void {
   writeStored(FLOAT_WINDOW_STORAGE_KEY, JSON.stringify(prefs))
 }
 
+/** 仪表盘入口的挂载位置：底部触发器 / 左侧主面板 / 两者同时显示（issue #144）。 */
+export type BillingDisplayPlacement = 'footer' | 'left' | 'both'
+
+/** 默认保持既有底部入口，升级后不改变用户界面。 */
+export const DEFAULT_BILLING_DISPLAY_PLACEMENT: BillingDisplayPlacement = 'footer'
+export const BILLING_DISPLAY_PLACEMENT_STORAGE_KEY = 'dsh.ui-usage-billing.display-placement'
+export const BILLING_DISPLAY_PLACEMENT_EVENT = 'dsh.ui-usage-billing.display-placement-changed'
+
+/** 读取展示位置；缺失与非法值一律回退底部。 */
+export function loadBillingDisplayPlacement(): BillingDisplayPlacement {
+  const raw = readRaw(BILLING_DISPLAY_PLACEMENT_STORAGE_KEY)
+  return raw === 'left' || raw === 'both' ? raw : DEFAULT_BILLING_DISPLAY_PLACEMENT
+}
+
+/** 写入并广播展示位置，apply 的槽位注册与各 React 树共用同一份偏好。 */
+export function saveBillingDisplayPlacement(placement: BillingDisplayPlacement): void {
+  writeStored(BILLING_DISPLAY_PLACEMENT_STORAGE_KEY, placement)
+  if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(BILLING_DISPLAY_PLACEMENT_EVENT))
+  }
+}
+
+/** 同文档跨 React 树 + 跨标签页同步。 */
+export function subscribeBillingDisplayPlacement(listener: () => void): () => void {
+  const onStorage = (event: StorageEvent): void => {
+    if (event.key === BILLING_DISPLAY_PLACEMENT_STORAGE_KEY) listener()
+  }
+  window.addEventListener(BILLING_DISPLAY_PLACEMENT_EVENT, listener)
+  window.addEventListener('storage', onStorage)
+  return () => {
+    window.removeEventListener(BILLING_DISPLAY_PLACEMENT_EVENT, listener)
+    window.removeEventListener('storage', onStorage)
+  }
+}
+
+/** 宿主没有左侧双槽位时不得把唯一入口藏掉；设置里另行显示降级原因。 */
+export function resolveBillingDisplayPlacement(
+  placement: BillingDisplayPlacement,
+  leftPanelAvailable: boolean,
+): BillingDisplayPlacement {
+  return !leftPanelAvailable && placement !== 'footer' ? 'footer' : placement
+}
+
 /** 左下角计费卡的主指标视角。 */
 export type BillingCardMetric = 'money' | 'tokens'
 

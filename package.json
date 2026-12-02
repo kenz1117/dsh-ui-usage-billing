@@ -1,7 +1,7 @@
 {
   "name": "@kenz1117/dsh-ui-usage-billing",
   "description": "Usage billing dashboard for DeepSeek Harness: sidebar cost metrics plus a full dashboard modal, priced from a current multi-provider catalog with real usage aggregated from session logs.",
-  "version": "1.8.13",
+  "version": "1.8.3-alpha.19",
   "keywords": [
     "deepseek-harness",
     "deepseek",
@@ -122,6 +122,7 @@
     "@deepseek-ai/dsh-client-store": "*",
     "@deepseek-ai/dsh-client-ui-commands": "*",
     "@deepseek-ai/dsh-client-ui-conversation": "*",
+    "@deepseek-ai/dsh-client-ui-layout": "*",
     "@deepseek-ai/dsh-client-ui-primitives": "*",
     "@deepseek-ai/dsh-client-ui-settings": "*",
     "@deepseek-ai/dsh-client-ui-sidebar": "*",
@@ -163,6 +164,7 @@
     "@deepseek-ai/dsh-client-store": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-client-ui-commands": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-client-ui-conversation": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-layout": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-client-ui-primitives": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-client-ui-renderer": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-client-ui-settings": "0.2.3-alpha.3",

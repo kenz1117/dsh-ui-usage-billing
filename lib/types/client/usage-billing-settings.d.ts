@@ -41,6 +41,20 @@ export declare const FLOAT_WINDOW_STORAGE_KEY = "dsh.ui-usage-billing.float";
 export declare function loadFloatWindowPrefs(): FloatWindowPrefs;
 /** 写入浮窗偏好。失败静默（展示偏好非关键）。 */
 export declare function saveFloatWindowPrefs(prefs: FloatWindowPrefs): void;
+/** 仪表盘入口的挂载位置：底部触发器 / 左侧主面板 / 两者同时显示（issue #144）。 */
+export type BillingDisplayPlacement = 'footer' | 'left' | 'both';
+/** 默认保持既有底部入口，升级后不改变用户界面。 */
+export declare const DEFAULT_BILLING_DISPLAY_PLACEMENT: BillingDisplayPlacement;
+export declare const BILLING_DISPLAY_PLACEMENT_STORAGE_KEY = "dsh.ui-usage-billing.display-placement";
+export declare const BILLING_DISPLAY_PLACEMENT_EVENT = "dsh.ui-usage-billing.display-placement-changed";
+/** 读取展示位置；缺失与非法值一律回退底部。 */
+export declare function loadBillingDisplayPlacement(): BillingDisplayPlacement;
+/** 写入并广播展示位置，apply 的槽位注册与各 React 树共用同一份偏好。 */
+export declare function saveBillingDisplayPlacement(placement: BillingDisplayPlacement): void;
+/** 同文档跨 React 树 + 跨标签页同步。 */
+export declare function subscribeBillingDisplayPlacement(listener: () => void): () => void;
+/** 宿主没有左侧双槽位时不得把唯一入口藏掉；设置里另行显示降级原因。 */
+export declare function resolveBillingDisplayPlacement(placement: BillingDisplayPlacement, leftPanelAvailable: boolean): BillingDisplayPlacement;
 /** 左下角计费卡的主指标视角。 */
 export type BillingCardMetric = 'money' | 'tokens';
 /** 计费卡主数字的统计范围（单值卡面，issue #47 反馈）。 */

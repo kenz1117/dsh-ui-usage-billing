@@ -15,6 +15,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 // Type-only: pulls the ui-sidebar SlotMap merge (the sidebar.footer.action entry).
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
+// Type-only: main 主面板槽与 MainPanelId；运行时只使用字符串槽名，老宿主无需应答新模块。
+import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 // Type-only: pulls the renderer's Context merge (ctx.slots).
@@ -30,6 +32,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 // command-id brand. No runtime import — the service is the host's, not ours.
 import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
 import { UsageBilling } from './UsageBilling.tsx'
+import { UsageBillingMainPanel } from './UsageBillingMainPanel.tsx'
+import { UsageBillingPanelIcon } from './UsageBillingPanelIcon.tsx'
 import { NativeSettingsSection } from './NativeSettingsSection.tsx'
 import type { ModelHealth, UsageBillingInjected } from './domain/types.ts'
 import type { CatalogModel } from './pricing.ts'
@@ -41,8 +45,11 @@ import { createBillingBudgetStore } from './budget-store.ts'
 import { installCompletionNotifier, loadNotifyConfig } from './completion-notify.ts'
 import { createSessionNavigator } from './session-navigation.ts'
 import { registerUsageCommand } from './usage-command.ts'
-import { loadLanguage } from './usage-billing-settings.ts'
+import { loadBillingDisplayPlacement, loadLanguage, subscribeBillingDisplayPlacement } from './usage-billing-settings.ts'
+import { createBillingPanelCapability } from './panel-capability.ts'
 import { swallowed } from '../silent.ts'
+
+const BILLING_MAIN_PANEL_ID = 'usage-billing' as MainPanelId
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {
@@ -98,6 +105,7 @@ export function apply(ctx: Context): void {
 
   // 预算偏好 store：apply 期构造，身份绑定本 fiber；引擎持久化到 localStorage。
   const budgetStore = createBillingBudgetStore()
+  const panelCapability = createBillingPanelCapability()
 
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-usage-billing: dictionaries')
 
@@ -222,6 +230,8 @@ export function apply(ctx: Context): void {
     },
     publishCosts: (costs) => { metrics.publishCosts(costs) },
     registerOpen: handler => metrics.registerOpen(handler),
+    leftPanelAvailable: panelCapability.available,
+    subscribeLeftPanelAvailable: panelCapability.subscribe,
     recoveryEntryAvailable: usageCommandAvailable() || nativeSettingsAvailable,
     navigateToSession: (sessionId) => navigator.open(sessionId),
     // 会话标题（issue #118）：队列卡片显示「将在会话 X 继续」。宿主会话列表里的
@@ -243,6 +253,64 @@ export function apply(ctx: Context): void {
     store: budgetStore,
     inject: injectUsageBilling,
   } as const
+
+  // 左侧导航与主面板必须成对注册：宿主根据 sidebar.panellist 的注册元数据
+  // 生成导航行，只在图标组件里返回 null 会留下空入口。default=footer 时完全不注册。
+  let disposeMain: (() => void) | undefined
+  let disposeNavigation: (() => void) | undefined
+  const disposeLeftPanel = (): void => {
+    disposeNavigation?.()
+    disposeMain?.()
+    disposeNavigation = undefined
+    disposeMain = undefined
+  }
+  const syncLeftPanel = (): void => {
+    const wanted = panelCapability.available() && loadBillingDisplayPlacement() !== 'footer'
+    if (!wanted) {
+      disposeLeftPanel()
+      return
+    }
+    if (disposeMain === undefined) {
+      disposeMain = ctx.slots.register({
+        name: 'main',
+        key: BILLING_MAIN_PANEL_ID,
+        locale: NS,
+        ...usageBillingSlotRuntime,
+      }, UsageBillingMainPanel)
+    }
+    if (disposeNavigation === undefined) {
+      disposeNavigation = ctx.slots.register({
+        name: 'sidebar.panellist',
+        id: BILLING_MAIN_PANEL_ID,
+        order: 25,
+        label: () => (loadLanguage() === 'en' ? en.title : zh.title),
+        locale: NS,
+      }, UsageBillingPanelIcon)
+    }
+  }
+  ctx.slots.inject('main', () => {
+    panelCapability.setMain(true)
+    syncLeftPanel()
+    return () => {
+      panelCapability.setMain(false)
+      syncLeftPanel()
+    }
+  })
+  ctx.slots.inject('sidebar.panellist', () => {
+    panelCapability.setNavigation(true)
+    syncLeftPanel()
+    return () => {
+      panelCapability.setNavigation(false)
+      syncLeftPanel()
+    }
+  })
+  ctx.effect(() => {
+    const unsubscribe = subscribeBillingDisplayPlacement(syncLeftPanel)
+    return () => {
+      unsubscribe()
+      disposeLeftPanel()
+    }
+  }, 'ui-usage-billing: main panel placement')
 
   ctx.slots.inject('settings.section', () => {
     nativeSettingsAvailable = true

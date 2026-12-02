@@ -25,6 +25,8 @@ type BillingBudgetStoreProps = PropsStore<ReturnType<typeof createBillingBudgetS
 export type UsageBillingProps = PropsRuntime<'sidebar.footer.action'> & SidebarFooterActionOwnerProps & InjectFace<UsageBillingInjected> & PropsRenderSlots<'billing.dashboard.decor'> & BillingBudgetStoreProps & PropsLocale<typeof NS> & {
     /** 原生设置页嵌入模式：只渲染完整设置分区，不渲染侧栏入口与弹窗外壳。 */
     embeddedSettings?: boolean;
+    /** 宿主 main 主面板：渲染完整仪表盘内容，但不渲染触发器、Modal 与关闭按钮。 */
+    embeddedPanel?: boolean;
 };
 /**
  * UsageBilling: sidebar trigger plus the billing dashboard modal.

@@ -4,7 +4,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { UsageBilling } from '../src/client/UsageBilling.tsx'
-import { BILLING_CARD_STORAGE_KEY } from '../src/client/usage-billing-settings.ts'
+import { UsageBillingMainPanel } from '../src/client/UsageBillingMainPanel.tsx'
+import { BILLING_CARD_STORAGE_KEY, BILLING_DISPLAY_PLACEMENT_STORAGE_KEY } from '../src/client/usage-billing-settings.ts'
+import { DASHBOARD_TABS } from '../src/client/domain/types.ts'
 import { createBillingBudgetStore } from '../src/client/budget-store.ts'
 import { bindSnapshotSelector } from './bind-snapshot-selector'
 import { zh } from '../src/client/locales.ts'
@@ -23,7 +25,7 @@ function storeMode(mode: 'full' | 'compact' | 'hidden'): void {
   localStorage.setItem(BILLING_CARD_STORAGE_KEY, JSON.stringify({ mode, metric: 'money', span: 'day', showDelta: true }))
 }
 
-function makeProps(recoveryEntryAvailable: boolean): {
+function makeProps(recoveryEntryAvailable: boolean, leftPanelAvailable = false): {
   props: Parameters<typeof UsageBilling>[0]
   openFromCommand: () => void
   commandHandler: () => (() => void) | undefined
@@ -42,6 +44,8 @@ function makeProps(recoveryEntryAvailable: boolean): {
       commandHandler = handler
       return () => { commandHandler = undefined }
     },
+    leftPanelAvailable: () => leftPanelAvailable,
+    subscribeLeftPanelAvailable: () => () => {},
     renderSlot: () => null,
     useStore: bindSnapshotSelector(budgetStore),
     actions: budgetStore.actions,
@@ -71,6 +75,8 @@ describe('侧栏入口三档显示', () => {
     const { getByTestId, queryByTestId } = render(<UsageBilling {...props} />)
 
     expect(queryByTestId('billing-trigger')).toBeNull()
+    // 用户显式选紧凑图标，不显示「自动收为图标」的归因提示（issue #148）。
+    expect(getByTestId('billing-rail-button').getAttribute('title')).not.toContain('自动收为图标')
     fireEvent.click(getByTestId('billing-rail-button'))
     await waitFor(() => { expect(getByTestId('billing-dashboard')).toBeTruthy() })
   })
@@ -124,8 +130,10 @@ describe('侧栏入口三档显示', () => {
     const entryMode = floatSetting.getByTestId('billing-card-mode')
     expect(cardSetting.queryByTestId('billing-card-mode')).toBeNull()
     expect(entryMode.compareDocumentPosition(floatSetting.getByTestId('billing-float-mode')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(getByTestId('billing-card-mode-full-hint').textContent).toContain('空间允许')
 
     fireEvent.click(getByTestId('billing-card-mode-compact'))
+    expect(queryByTestId('billing-card-mode-full-hint')).toBeNull()
     expect(queryByTestId('billing-trigger')).toBeNull()
     expect(getByTestId('billing-rail-button')).toBeTruthy()
     expect(JSON.parse(localStorage.getItem(BILLING_CARD_STORAGE_KEY) ?? '{}').mode).toBe('compact')
@@ -138,6 +146,80 @@ describe('侧栏入口三档显示', () => {
 
     fireEvent.click(getByTestId('billing-card-mode-full'))
     expect(getByTestId('billing-trigger')).toBeTruthy()
+    expect(getByTestId('billing-card-mode-full-hint').textContent).toContain('空间允许')
     expect(JSON.parse(localStorage.getItem(BILLING_CARD_STORAGE_KEY) ?? '{}').mode).toBe('full')
+  })
+
+  it('展示位置三档即时切换，左侧独占时 /usage 仍可打开弹窗', async () => {
+    storeMode('full')
+    const { props, openFromCommand } = makeProps(true, true)
+    const { getByTestId, getByRole, queryByTestId } = render(<UsageBilling {...props} />)
+
+    fireEvent.click(getByTestId('billing-trigger'))
+    await waitFor(() => { expect(getByTestId('billing-dashboard')).toBeTruthy() })
+    fireEvent.click(getByTestId('billing-tab-settings'))
+    await waitFor(() => { expect(getByTestId('billing-display-placement-select')).toBeTruthy() })
+
+    fireEvent.click(getByTestId('billing-display-placement-select'))
+    fireEvent.click(getByRole('menuitem', { name: '左侧边栏' }))
+    await waitFor(() => { expect(localStorage.getItem(BILLING_DISPLAY_PLACEMENT_STORAGE_KEY)).toBe('left') })
+    expect(queryByTestId('billing-trigger')).toBeNull()
+    expect(getByTestId('billing-display-placement-hint').textContent).toContain('宿主主面板')
+
+    fireEvent.click(getByTestId('billing-display-placement-select'))
+    fireEvent.click(getByRole('menuitem', { name: '均显示' }))
+    await waitFor(() => { expect(localStorage.getItem(BILLING_DISPLAY_PLACEMENT_STORAGE_KEY)).toBe('both') })
+    expect(getByTestId('billing-trigger')).toBeTruthy()
+
+    fireEvent.click(getByTestId('billing-display-placement-select'))
+    fireEvent.click(getByRole('menuitem', { name: '底侧边栏' }))
+    await waitFor(() => { expect(localStorage.getItem(BILLING_DISPLAY_PLACEMENT_STORAGE_KEY)).toBe('footer') })
+    expect(getByTestId('billing-trigger')).toBeTruthy()
+
+    fireEvent.click(getByTestId('billing-display-placement-select'))
+    fireEvent.click(getByRole('menuitem', { name: '左侧边栏' }))
+    await waitFor(() => { expect(queryByTestId('billing-trigger')).toBeNull() })
+    fireEvent.click(getByTestId('billing-close'))
+    await waitFor(() => { expect(queryByTestId('billing-dashboard')).toBeNull() })
+    await act(async () => { openFromCommand() })
+    await waitFor(() => { expect(getByTestId('billing-dashboard')).toBeTruthy() })
+  })
+
+  it('老宿主读到 left 也保留底部入口并禁用左侧选项', async () => {
+    storeMode('full')
+    localStorage.setItem(BILLING_DISPLAY_PLACEMENT_STORAGE_KEY, 'left')
+    const { props } = makeProps(true, false)
+    const { getByTestId, getByRole } = render(<UsageBilling {...props} />)
+
+    fireEvent.click(getByTestId('billing-trigger'))
+    await waitFor(() => { expect(getByTestId('billing-dashboard')).toBeTruthy() })
+    fireEvent.click(getByTestId('billing-tab-settings'))
+    await waitFor(() => { expect(getByTestId('billing-display-placement-fallback').textContent).toContain('已保留底侧边栏入口') })
+    expect(getByTestId('billing-display-placement-select').textContent).toContain('底侧边栏')
+    expect(localStorage.getItem(BILLING_DISPLAY_PLACEMENT_STORAGE_KEY)).toBe('left')
+    fireEvent.click(getByTestId('billing-display-placement-select'))
+    expect(getByRole('menuitem', { name: '左侧边栏' })).toHaveProperty('disabled', true)
+    expect(getByRole('menuitem', { name: '均显示' })).toHaveProperty('disabled', true)
+  })
+
+  it('main 主面板复用完整 8 Tab，不渲染 Modal、底部触发器或关闭按钮', async () => {
+    const { props, commandHandler } = makeProps(true, true)
+    const { getByTestId, queryByTestId } = render(<UsageBillingMainPanel {...props} />)
+
+    await waitFor(() => { expect(getByTestId('billing-main-panel-dashboard')).toBeTruthy() })
+    expect(getByTestId('billing-main-panel')).toBeTruthy()
+    expect(queryByTestId('billing-dashboard')).toBeNull()
+    expect(queryByTestId('billing-trigger')).toBeNull()
+    expect(queryByTestId('billing-rail-button')).toBeNull()
+    expect(queryByTestId('billing-close')).toBeNull()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(commandHandler()).toBeUndefined()
+    expect(getByTestId('billing-tab-nav').querySelectorAll('[role="tab"]')).toHaveLength(8)
+    for (const tab of DASHBOARD_TABS) {
+      const button = getByTestId(`billing-tab-${tab.id}`)
+      fireEvent.click(button)
+      expect(button.getAttribute('aria-selected')).toBe('true')
+    }
+    expect(getByTestId('billing-display-placement-select')).toBeTruthy()
   })
 })

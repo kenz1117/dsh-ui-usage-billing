@@ -14,17 +14,21 @@
  * run (locale dictionaries / completion notifier are out of scope here).
  */
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { apply } from '../src/client/apply.ts'
 import { LiveCostBar, LiveCostChip } from '../src/client/live-cost.tsx'
 import { QuickQueueEnqueue, QuickQueueToggle } from '../src/client/task-queue-quick.tsx'
 import { NativeSettingsSection } from '../src/client/NativeSettingsSection.tsx'
+import { UsageBillingMainPanel } from '../src/client/UsageBillingMainPanel.tsx'
+import { UsageBillingPanelIcon } from '../src/client/UsageBillingPanelIcon.tsx'
+import { BILLING_DISPLAY_PLACEMENT_STORAGE_KEY, saveBillingDisplayPlacement } from '../src/client/usage-billing-settings.ts'
 import { NS } from '../src/client/locales.ts'
 
 interface Registration {
   name: string
   id: string
+  key?: string
   order?: number
   locale?: string
   inject?: (sessionId: string) => Record<string, unknown>
@@ -33,12 +37,30 @@ interface Registration {
   component: unknown
 }
 
-function recordingContext(): { ctx: Context; injected: string[]; registered: Registration[] } {
+interface RecordingOptions {
+  missingSlots?: readonly string[]
+  runPlacementEffect?: boolean
+}
+
+function recordingContext(options: RecordingOptions = {}): {
+  ctx: Context
+  injected: string[]
+  registered: Registration[]
+  cleanup: () => void
+} {
   const injected: string[] = []
   const registered: Registration[] = []
+  const cleanups: (() => void)[] = []
   const ctx = {
     provide: () => {},
-    effect: () => () => {},
+    effect: (callback: () => () => void, name: string) => {
+      if (options.runPlacementEffect === true && name === 'ui-usage-billing: main panel placement') {
+        const cleanup = callback()
+        cleanups.push(cleanup)
+        return cleanup
+      }
+      return () => {}
+    },
     // cordis 的免 inject 服务读取：真实宿主必有，本桩返回 undefined 表示
     // 「宿主没有该服务」（会话跳转 / /usage 命令据此降级）。
     get: () => undefined,
@@ -51,16 +73,25 @@ function recordingContext(): { ctx: Context; injected: string[]; registered: Reg
     slots: {
       inject: (key: string, callback: () => unknown) => {
         injected.push(key)
-        callback()
+        if (options.missingSlots?.includes(key) !== true) callback()
         return () => {}
       },
       register: (options: Omit<Registration, 'component'>, component: unknown) => {
-        registered.push({ ...options, component })
-        return () => {}
+        const entry = { ...options, component }
+        registered.push(entry)
+        return () => {
+          const index = registered.indexOf(entry)
+          if (index >= 0) registered.splice(index, 1)
+        }
       },
     },
   }
-  return { ctx: ctx as unknown as Context, injected, registered }
+  return {
+    ctx: ctx as unknown as Context,
+    injected,
+    registered,
+    cleanup: () => { for (const cleanup of cleanups.reverse()) cleanup() },
+  }
 }
 
 describe('client apply(): live cost capsule seats (issue #101)', () => {
@@ -143,5 +174,77 @@ describe('client apply(): live cost capsule seats (issue #101)', () => {
     for (const name of ['conversation.composer.dock', 'conversation.input.dock', 'conversation.input.right']) {
       expect(byName(name).locale).toBe(NS)
     }
+  })
+})
+
+describe('左侧主面板双槽位（issue #144）', () => {
+  let cleanupContext: () => void = () => {}
+  beforeEach(() => { localStorage.clear() })
+  afterEach(() => {
+    cleanupContext()
+    cleanupContext = () => {}
+    localStorage.clear()
+  })
+
+  const byName = (registered: readonly Registration[], name: string): Registration => {
+    const entry = registered.find(row => row.name === name)
+    if (entry === undefined) throw new Error(`no registration on ${name}`)
+    return entry
+  }
+
+  it('默认底部位置不留下左侧导航元数据', () => {
+    const context = recordingContext({ runPlacementEffect: true })
+    cleanupContext = context.cleanup
+    apply(context.ctx)
+
+    expect(context.injected).toEqual(expect.arrayContaining(['main', 'sidebar.panellist']))
+    expect(context.registered.some(row => row.name === 'main')).toBe(false)
+    expect(context.registered.some(row => row.name === 'sidebar.panellist')).toBe(false)
+    const sidebar = byName(context.registered, 'sidebar.footer.action')
+    const available = sidebar.inject?.('')?.leftPanelAvailable as () => boolean
+    expect(available()).toBe(true)
+  })
+
+  it('left/both 成对注册，footer 成对注销，重复切换不累积', () => {
+    localStorage.setItem(BILLING_DISPLAY_PLACEMENT_STORAGE_KEY, 'left')
+    const context = recordingContext({ runPlacementEffect: true })
+    cleanupContext = context.cleanup
+    apply(context.ctx)
+
+    const main = byName(context.registered, 'main')
+    const navigation = byName(context.registered, 'sidebar.panellist')
+    const sidebar = byName(context.registered, 'sidebar.footer.action')
+    expect(main.key).toBe('usage-billing')
+    expect(navigation.id).toBe(main.key)
+    expect(main.component).toBe(UsageBillingMainPanel)
+    expect(navigation.component).toBe(UsageBillingPanelIcon)
+    expect(main.store).toBe(sidebar.store)
+    expect(main.inject).toBe(sidebar.inject)
+
+    saveBillingDisplayPlacement('both')
+    expect(context.registered.filter(row => row.name === 'main')).toHaveLength(1)
+    expect(context.registered.filter(row => row.name === 'sidebar.panellist')).toHaveLength(1)
+    saveBillingDisplayPlacement('footer')
+    expect(context.registered.some(row => row.name === 'main' || row.name === 'sidebar.panellist')).toBe(false)
+    saveBillingDisplayPlacement('left')
+    expect(context.registered.filter(row => row.name === 'main')).toHaveLength(1)
+    expect(context.registered.filter(row => row.name === 'sidebar.panellist')).toHaveLength(1)
+  })
+
+  it.each([
+    ['main'],
+    ['sidebar.panellist'],
+    ['main', 'sidebar.panellist'],
+  ])('缺少槽位时保留底部恢复入口：%j', (missingSlots) => {
+    localStorage.setItem(BILLING_DISPLAY_PLACEMENT_STORAGE_KEY, 'left')
+    const context = recordingContext({ missingSlots, runPlacementEffect: true })
+    cleanupContext = context.cleanup
+    apply(context.ctx)
+
+    expect(context.registered.some(row => row.name === 'main')).toBe(false)
+    expect(context.registered.some(row => row.name === 'sidebar.panellist')).toBe(false)
+    const sidebar = byName(context.registered, 'sidebar.footer.action')
+    const available = sidebar.inject?.('')?.leftPanelAvailable as () => boolean
+    expect(available()).toBe(false)
   })
 })

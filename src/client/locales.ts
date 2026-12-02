@@ -138,8 +138,15 @@ export type UsageBillingKey =
   | 'floatNoTargetsHint'
   | 'cardDisplay'
   | 'cardDisplayHint'
+  | 'displayPlacement'
+  | 'displayPlacementFooter'
+  | 'displayPlacementLeft'
+  | 'displayPlacementBoth'
+  | 'displayPlacementHint'
+  | 'displayPlacementFallback'
   | 'cardMode'
   | 'cardModeFull'
+  | 'cardModeFullHint'
   | 'cardModeCompact'
   | 'cardModeHidden'
   | 'cardModeHiddenHint'
@@ -609,8 +616,15 @@ export const zh: Record<UsageBillingKey, string> = {
 
   'cardDisplay': '计费卡显示',
   'cardDisplayHint': '选择侧栏入口的占用方式，并切换主指标与统计范围；完全隐藏后可从宿主设置或 /usage 恢复。隐藏不会停止统计或提醒。',
+  'displayPlacement': '显示位置',
+  'displayPlacementFooter': '底侧边栏',
+  'displayPlacementLeft': '左侧边栏',
+  'displayPlacementBoth': '均显示',
+  'displayPlacementHint': '左侧入口打开宿主主面板；底部入口仍打开独立弹窗。位置与完整卡片、紧凑图标、完全隐藏互不影响。',
+  'displayPlacementFallback': '当前宿主没有左侧主面板所需的插槽，已保留底侧边栏入口；左侧选项在支持的宿主上可用。',
   'cardMode': '侧栏入口',
   'cardModeFull': '完整卡片',
+  'cardModeFullHint': '空间允许时显示完整卡片；同槽有其它入口或座位过窄时会自动收为图标，点击仍可查看完整仪表盘。',
   'cardModeCompact': '紧凑图标',
   'cardModeHidden': '完全隐藏',
   'cardModeHiddenHint': '恢复显示：打开宿主设置 → 用量与费用 → 完整卡片；也可通过 /usage 或「打开用量计费仪表盘」快捷键直接打开仪表盘后恢复。',
@@ -1082,8 +1096,15 @@ export const en: Record<UsageBillingKey, string> = {
 
   'cardDisplay': 'Billing card',
   'cardDisplayHint': 'Choose how much space the sidebar entry uses, then set its metric and range. Restore a hidden entry from native Settings or /usage. Tracking and alerts stay active.',
+  'displayPlacement': 'Display location',
+  'displayPlacementFooter': 'Bottom sidebar',
+  'displayPlacementLeft': 'Left sidebar',
+  'displayPlacementBoth': 'Show in both',
+  'displayPlacementHint': 'The left entry opens the host main panel; the bottom entry opens the standalone modal. Location is independent of full card, compact icon, and hidden modes.',
+  'displayPlacementFallback': 'This host lacks the slots required by the left main panel, so the bottom sidebar entry remains available. Left-side options are enabled on supported hosts.',
   'cardMode': 'Sidebar entry',
   'cardModeFull': 'Full card',
+  'cardModeFullHint': 'Shows the full card when space allows. Other occupants or a narrow seat collapse it to an icon automatically; click it to open the complete dashboard.',
   'cardModeCompact': 'Compact icon',
   'cardModeHidden': 'Hidden',
   'cardModeHiddenHint': 'Restore: open native Settings → Usage & billing → Full card, or open the dashboard with /usage or the Open usage billing dashboard shortcut and return to Settings.',

@@ -953,6 +953,29 @@ body {
   overflow: visible;
 }
 
+/* 宿主 main 主面板：不套 760px Modal，高度交给宿主主列，滚动仍由 dashboardBody 承担。 */
+.mainPanelRoot {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--dsb-2);
+}
+
+.mainPanelDashboard {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dashboardBody.mainPanelBody {
+  min-width: 0;
+}
+
 /* 底部公共细条（ub-footer）：轮询说明 + 版本/许可证，所有 Tab 共享。 */
 .modalFooter {
   display: flex;

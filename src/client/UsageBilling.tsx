@@ -24,7 +24,12 @@ import { Menu, Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   type BillingCardPrefs,
+  type BillingDisplayPlacement,
   resolveBillingCardMode,
+  resolveBillingDisplayPlacement,
+  loadBillingDisplayPlacement,
+  saveBillingDisplayPlacement,
+  subscribeBillingDisplayPlacement,
   DEFAULT_ENABLE_USAGE_STATS_TOOL,
   type LiveCostBarPrefs,
   type QuickQueuePrefs,
@@ -227,6 +232,8 @@ export type UsageBillingProps =
   & {
     /** 原生设置页嵌入模式：只渲染完整设置分区，不渲染侧栏入口与弹窗外壳。 */
     embeddedSettings?: boolean
+    /** 宿主 main 主面板：渲染完整仪表盘内容，但不渲染触发器、Modal 与关闭按钮。 */
+    embeddedPanel?: boolean
   }
 
 /** V-3 色弱友好：健康点的状态文本（绿=在线 / 红=失效 / 灰=未知）——三态不再
@@ -402,7 +409,9 @@ function UsageBillingTrigger(
   )
 
   // 触发卡 title：取数失败时附上失败标记，鼠标悬停即可看到（issue #119）。
-  const triggerTitle = `${t('title')} · ${money(cardPrefs.span === 'day' ? todayCost : cardPrefs.span === 'week' ? weekCost : monthCost)}${statsError === undefined ? '' : ` · ${t('statsLoadFailed')}`}`
+  // 形态 A 自动收窄也要说明原因；显式选择「紧凑图标」时不把责任归给邻居（issue #148）。
+  const autoCompactHint = wide && cardPrefs.mode === 'full' && laneForm === 'icon' ? ` · ${t('cardModeFullHint')}` : ''
+  const triggerTitle = `${t('title')} · ${money(cardPrefs.span === 'day' ? todayCost : cardPrefs.span === 'week' ? weekCost : monthCost)}${statsError === undefined ? '' : ` · ${t('statsLoadFailed')}`}${autoCompactHint}`
 
   // 完全隐藏只移除视觉入口，面板与后台统计继续挂载；无 /usage 时父组件已降级。
   if (cardPrefs.mode === 'hidden') return null
@@ -693,6 +702,8 @@ interface BillingDashboardProps {
   onClose: () => void
   /** 嵌入宿主原生设置页：固定设置 Tab，省略弹窗标题、其他 Tab 与页脚。 */
   embeddedSettings?: boolean
+  /** 嵌入宿主 main：保留完整仪表盘与 Tab，省略 Modal 和关闭按钮。 */
+  embeddedPanel?: boolean
   /** 用户自定义单价表（localStorage 持久化；设置面板读写）。 */
   userPrices: UserPriceMap
   /** 用户自定义单价更新（父组件写回 localStorage 并重估显示）。 */
@@ -743,6 +754,10 @@ interface BillingDashboardProps {
   cardPrefs: BillingCardPrefs
   /** 计费卡显示偏好更新（父组件持久化）。 */
   onCardPrefs: (next: BillingCardPrefs) => void
+  /** 入口挂载位置与宿主左侧能力（issue #144）。 */
+  displayPlacement: BillingDisplayPlacement
+  onDisplayPlacement: (next: BillingDisplayPlacement) => void
+  leftPanelAvailable: boolean
   /** 原生设置页或 /usage 是否至少一个可用；不可用时禁用完全隐藏。 */
   recoveryEntryAvailable: boolean
   /** 中转站列表展示偏好（issue #17：隐藏未识别条目，设置 Tab 编辑）。 */
@@ -1144,10 +1159,10 @@ function ChannelVisibilityCell({ prefs, onPrefs, groups, t, money }: {
 }
 
 function BillingDashboard({
-  stats, statsError, onScheduleSaved, t, onClose, embeddedSettings = false, userPrices, onUserPrices, health, balances, reconcile, quotas, relayQuotas, currency, onCurrency, language, onLanguage, turns,
+  stats, statsError, onScheduleSaved, t, onClose, embeddedSettings = false, embeddedPanel = false, userPrices, onUserPrices, health, balances, reconcile, quotas, relayQuotas, currency, onCurrency, language, onLanguage, turns,
   renderSlot, budgetEnabled, budgetAmount, onToggleBudget, onBudgetAmount,
   modelBudgets, monthModelCost, onModelBudget,
-  peakConfig, onPeakConfig, onPreviewPeak, floatPrefs, onFloatPrefs, cardPrefs, onCardPrefs, recoveryEntryAvailable, sitePrefs, onSitePrefs, channelPrefs, onChannelPrefs, channelGroups,
+  peakConfig, onPeakConfig, onPreviewPeak, floatPrefs, onFloatPrefs, cardPrefs, onCardPrefs, displayPlacement, onDisplayPlacement, leftPanelAvailable, recoveryEntryAvailable, sitePrefs, onSitePrefs, channelPrefs, onChannelPrefs, channelGroups,
   liveCostPrefs, onLiveCostPrefs, quickQueuePrefs, onQuickQueuePrefs, quotasStale, balanceStale, navigateToSession, sessionTitleOf,
 }: BillingDashboardProps): React.ReactNode {
   const dashboardRoot = useRef<HTMLDivElement>(null)
@@ -2062,8 +2077,8 @@ function BillingDashboard({
   const dashboard = (
     <div
       ref={dashboardRoot}
-      className={clsx(css.dashboard, BILLING_ROOT_CLASS, embeddedSettings && css.nativeSettingsDashboard)}
-      data-testid={embeddedSettings ? 'native-billing-settings-dashboard' : 'billing-dashboard'}
+      className={clsx(css.dashboard, BILLING_ROOT_CLASS, embeddedSettings && css.nativeSettingsDashboard, embeddedPanel && css.mainPanelDashboard)}
+      data-testid={embeddedSettings ? 'native-billing-settings-dashboard' : embeddedPanel ? 'billing-main-panel-dashboard' : 'billing-dashboard'}
     >
         {/* Header */}
         {!embeddedSettings && (
@@ -2126,18 +2141,20 @@ function BillingDashboard({
                   : t('healthVendorsUnavailable').replace('{n}', String(health.failures))}
               </span>
             )}
-            <button
-              type="button"
-              className={css.closeButton}
-              aria-label={t('close')}
-              data-testid="billing-close"
-              onClick={onClose}
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
-                <path d="M18 6 6 18" />
-                <path d="m6 6 12 12" />
-              </svg>
-            </button>
+            {!embeddedPanel && (
+              <button
+                type="button"
+                className={css.closeButton}
+                aria-label={t('close')}
+                data-testid="billing-close"
+                onClick={onClose}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+                  <path d="M18 6 6 18" />
+                  <path d="m6 6 12 12" />
+                </svg>
+              </button>
+            )}
           </div>
         </div>
         )}
@@ -2188,7 +2205,7 @@ function BillingDashboard({
         )}
 
         {/* Scrollable body: 按 Tab 条件渲染分区；原生设置页复用同一容器。 */}
-        <div ref={dashboardBody} className={clsx(css.dashboardBody, embeddedSettings && css.nativeSettingsBody)}>
+        <div ref={dashboardBody} className={clsx(css.dashboardBody, embeddedSettings && css.nativeSettingsBody, embeddedPanel && css.mainPanelBody)}>
           {tab === 'queue' && (
             <TaskQueuePanel
               t={t}
@@ -3166,6 +3183,21 @@ function BillingDashboard({
                     </div>
                     <div className={css.ctlCol}>
                       <div className={css.ctlRow}>
+                        <span className={css.ctlLabel}>{t('displayPlacement')}</span>
+                        <DisplayPlacementMenu
+                          displayPlacement={displayPlacement}
+                          onDisplayPlacement={onDisplayPlacement}
+                          leftPanelAvailable={leftPanelAvailable}
+                          t={t}
+                        />
+                      </div>
+                      {displayPlacement !== 'footer' && (
+                        <p className={css.setCardDesc} data-testid="billing-display-placement-hint">{t('displayPlacementHint')}</p>
+                      )}
+                      {!leftPanelAvailable && (
+                        <p className={css.setCardDesc} data-testid="billing-display-placement-fallback">{t('displayPlacementFallback')}</p>
+                      )}
+                      <div className={css.ctlRow}>
                         <span className={css.ctlLabel}>{t('cardMode')}</span>
                         <div className={css.ctlGroup} data-testid="billing-card-mode">
                           {([
@@ -3188,6 +3220,9 @@ function BillingDashboard({
                           ))}
                         </div>
                       </div>
+                      {cardPrefs.mode === 'full' && (
+                        <p className={css.setCardDesc} data-testid="billing-card-mode-full-hint">{t('cardModeFullHint')}</p>
+                      )}
                       {!recoveryEntryAvailable && (
                         <p className={css.setCardDesc} data-testid="billing-card-mode-fallback">{t('cardModeFallback')}</p>
                       )}
@@ -4326,7 +4361,7 @@ function BillingDashboard({
         )}
     </div>
   )
-  if (embeddedSettings) return dashboard
+  if (embeddedSettings || embeddedPanel) return dashboard
   return (
     <Modal open onClose={onClose} title={t('title')} headless className={clsx(css.dashboardModal, 'dsh-billing-modal', BILLING_ROOT_CLASS)}>
       {dashboard}
@@ -4371,7 +4406,7 @@ const SETTINGS_KEYWORDS = {
   budget: ['预算', '金额', '本月', '花费', '进度', 'budget', 'amount', 'spend', 'progress'],
   alert: ['峰谷', '峰', '谷', '提醒', '通知', '预览', '切换', 'peak', 'off-peak', 'alert', 'notify', 'preview'],
   display: ['usage_stats', '工具', '即时代费', '胶囊', '中转站', '站点', '隐藏', '低谷', '队列', 'relay', 'site', 'live', 'cost', 'hide', 'queue', 'off-peak'],
-  'display-extra': ['悬浮', '订阅', '计费卡', '指标', '环比', '主数字', '侧栏', '入口', '隐藏', '通道', '可见', 'float', 'subscription', 'card', 'metric', 'delta', 'sidebar', 'trigger', 'hidden', 'channel', 'visibility'],
+  'display-extra': ['悬浮', '订阅', '计费卡', '指标', '环比', '主数字', '侧栏', '入口', '位置', '左侧', '底部', '均显示', '隐藏', '通道', '可见', 'float', 'subscription', 'card', 'metric', 'delta', 'sidebar', 'trigger', 'placement', 'left', 'footer', 'panel', 'both', 'hidden', 'channel', 'visibility'],
   advanced: ['自定义', '单价', '价格', '低谷', 'custom', 'price'],
   about: ['关于', '版本', '作者', '许可', '仓库', 'about', 'version', 'author', 'license', 'repo'],
 } as const
@@ -4384,6 +4419,59 @@ function allSettingsSectionsHidden(query: string): boolean {
 }
 
 const LIVE_COST_POSITIONS = ['below', 'above', 'toolbar'] as const
+const DISPLAY_PLACEMENTS = ['footer', 'left', 'both'] as const
+
+/** 仪表盘入口位置：与底部卡片的完整/紧凑/隐藏形态相互独立（issue #144）。 */
+function DisplayPlacementMenu({ displayPlacement, onDisplayPlacement, leftPanelAvailable, t }: {
+  displayPlacement: BillingDisplayPlacement
+  onDisplayPlacement: (next: BillingDisplayPlacement) => void
+  leftPanelAvailable: boolean
+  t: (key: UsageBillingKey, params?: Record<string, unknown>) => string
+}): React.ReactNode {
+  const [open, setOpen] = useState(false)
+  const labels: Record<BillingDisplayPlacement, string> = {
+    footer: t('displayPlacementFooter'),
+    left: t('displayPlacementLeft'),
+    both: t('displayPlacementBoth'),
+  }
+  const items: MenuEntry[] = DISPLAY_PLACEMENTS.map(id => ({
+    id,
+    label: labels[id],
+    disabled: !leftPanelAvailable && id !== 'footer',
+  }))
+  return (
+    <Menu
+      open={open}
+      align="end"
+      portal
+      compact
+      items={items}
+      selectedId={displayPlacement}
+      onSelect={(id) => {
+        setOpen(false)
+        const placement = DISPLAY_PLACEMENTS.find(value => value === id)
+        if (placement === undefined || (!leftPanelAvailable && placement !== 'footer')) return
+        onDisplayPlacement(placement)
+      }}
+      onClose={() => { setOpen(false) }}
+      anchor={
+        <button
+          type="button"
+          className={css.rdoSelect}
+          data-testid="billing-display-placement-select"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onClick={() => { setOpen(!open) }}
+        >
+          <span>{labels[displayPlacement]}</span>
+          <span className={clsx(css.rdoChevron, open && css.rdoChevronOpen)} aria-hidden>
+            {BillingChevronDown ? <BillingChevronDown /> : null}
+          </span>
+        </button>
+      }
+    />
+  )
+}
 
 /**
  * PositionMenu: 平价消耗胶囊的位置选择下拉（宿主 Menu 原语，compact 档对齐
@@ -4439,14 +4527,21 @@ function PositionMenu({ liveCostPrefs, onLiveCostPrefs, t }: {
   )
 }
 
+/** 宿主没有左侧双槽位时的能力兜底（模块常量：保证引用稳定，不触发订阅重建）。 */
+const NO_LEFT_PANEL_AVAILABLE = (): boolean => false
+const NO_LEFT_PANEL_SUBSCRIPTION = (): (() => void) => () => {}
+
 /**
  * UsageBilling: sidebar trigger plus the billing dashboard modal.
  * @param props - framework-provided sidebar and locale props.
  */
 export function UsageBilling(props: UsageBillingProps): React.ReactNode {
   const {
-    t: hostT, checkModels, publishCosts, registerOpen, navigateToSession, sessionTitleOf, renderSlot, useStore, actions,
-    embeddedSettings = false,
+    t: hostT, checkModels, publishCosts, registerOpen,
+    leftPanelAvailable: readLeftPanelAvailable = NO_LEFT_PANEL_AVAILABLE,
+    subscribeLeftPanelAvailable = NO_LEFT_PANEL_SUBSCRIPTION,
+    navigateToSession, sessionTitleOf, renderSlot, useStore, actions,
+    embeddedSettings = false, embeddedPanel = false,
   } = props
   // Start empty; swap in real host data when the server serves valid JSON.
   const [stats, setStats] = useState<UsageStats>(EMPTY_STATS)
@@ -4531,6 +4626,16 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
     saveBillingCardPrefs(safeNext)
     window.dispatchEvent(new CustomEvent(BILLING_CARD_PREF_EVENT))
   }, [recoveryEntryAvailable])
+  // 展示位置与卡片形态正交；宿主能力缺失时只改有效表现，不覆盖用户保存的选择。
+  const [displayPlacement, setDisplayPlacement] = useState<BillingDisplayPlacement>(() => loadBillingDisplayPlacement())
+  const [leftPanelAvailable, setLeftPanelAvailable] = useState(() => readLeftPanelAvailable())
+  useEffect(() => subscribeBillingDisplayPlacement(() => { setDisplayPlacement(loadBillingDisplayPlacement()) }), [])
+  useEffect(() => subscribeLeftPanelAvailable(() => { setLeftPanelAvailable(readLeftPanelAvailable()) }), [readLeftPanelAvailable, subscribeLeftPanelAvailable])
+  const effectiveDisplayPlacement = resolveBillingDisplayPlacement(displayPlacement, leftPanelAvailable)
+  const updateDisplayPlacement = useCallback((next: BillingDisplayPlacement): void => {
+    setDisplayPlacement(next)
+    saveBillingDisplayPlacement(next)
+  }, [])
   // 用户自定义单价：localStorage 读取一次性注入计价层（修改通过设置面板 applyUserPrices）。
   const [userPrices, setUserPrices] = useState<UserPriceMap>(() => {
     const stored = loadUserPrices()
@@ -4673,9 +4778,9 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
     const timer = setInterval(() => {
       void reloadStats()
       void loadLivePricing()
-    }, open ? STATS_REFRESH_INTERVAL_MS : STATS_REFRESH_CLOSED_MS)
+    }, open || embeddedPanel ? STATS_REFRESH_INTERVAL_MS : STATS_REFRESH_CLOSED_MS)
     return () => { clearInterval(timer) }
-  }, [reloadStats, open, visible])
+  }, [reloadStats, open, embeddedPanel, visible])
 
   // Probe connected models: the sidebar dot turns green when any provider
   // answers its model catalog (live credentials), red when none do. 探活的
@@ -4961,18 +5066,18 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
     publishCosts({ todayCost, monthCost })
   }, [todayCost, monthCost, publishCosts])
 
-  // 仅侧栏实例注册打开回调；原生设置嵌入实例若覆盖它，/usage 将无法打开弹窗。
+  // 仅侧栏实例注册打开回调；原生设置/主面板实例若覆盖它，/usage 将无法打开弹窗。
   useEffect(() => {
-    if (embeddedSettings) return
+    if (embeddedSettings || embeddedPanel) return
     return registerOpen(openDashboard)
-  }, [embeddedSettings, registerOpen, openDashboard])
+  }, [embeddedSettings, embeddedPanel, registerOpen, openDashboard])
 
   // 每轮费用明细：服务端按起始时间倒序下发；旧快照缺失时为空数组（面板不出现）。
   const turns: readonly RoundChartRow[] = useMemo(() => stats.byTurn ?? [], [stats.byTurn])
 
   return (
     <>
-      {!embeddedSettings && (
+      {!embeddedSettings && !embeddedPanel && effectiveDisplayPlacement !== 'left' && (
         <UsageBillingTrigger
           {...props}
           t={t}
@@ -4995,13 +5100,14 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
           {...(statsError === undefined ? {} : { statsError })}
         />
       )}
-      {(embeddedSettings || open) && (
+      {(embeddedSettings || embeddedPanel || open) && (
         <BillingDashboard
           stats={displayStats}
           {...(statsError === undefined ? {} : { statsError })}
           t={t}
           onClose={close}
           embeddedSettings={embeddedSettings}
+          embeddedPanel={embeddedPanel}
           navigateToSession={navigateToSession}
           sessionTitleOf={sessionTitleOf}
           userPrices={userPrices}
@@ -5032,6 +5138,9 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
           onFloatPrefs={updateFloatPrefs}
           cardPrefs={effectiveCardPrefs}
           onCardPrefs={updateCardPrefs}
+          displayPlacement={effectiveDisplayPlacement}
+          onDisplayPlacement={updateDisplayPlacement}
+          leftPanelAvailable={leftPanelAvailable}
           recoveryEntryAvailable={recoveryEntryAvailable}
           sitePrefs={sitePrefs}
           onSitePrefs={updateSitePrefs}
@@ -5046,7 +5155,7 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
           balanceStale={balanceStale}
         />
       )}
-      {(peakHit !== null || peakPreview !== null) && (
+      {!embeddedPanel && (peakHit !== null || peakPreview !== null) && (
         <PeakAlertBanner
           hit={(peakHit ?? peakPreview) as PeakAlertHit}
           config={peakConfig}

@@ -194,6 +194,7 @@ describe('触发卡的共享态（形态 A）', () => {
     const { queryByTestId, getByTestId } = render(<UsageBilling {...props()} />, { container: ourSeat })
 
     expect(getByTestId('billing-trigger-shared')).toBeTruthy()
+    expect(getByTestId('billing-trigger-shared').getAttribute('title')).toContain('自动收为图标')
     expect(queryByTestId('billing-trigger')).toBeNull()
   })
 

@@ -173,6 +173,9 @@ export interface UsageBillingInjected {
   checkModels: () => Promise<ModelHealth>
   publishCosts: (costs: { todayCost: number; monthCost: number }) => void
   registerOpen: (handler: () => void) => () => void
+  /** 宿主是否同时具备 main 与 sidebar.panellist；决定左侧入口能否安全独占（issue #144）。 */
+  leftPanelAvailable: () => boolean
+  subscribeLeftPanelAvailable: (listener: () => void) => () => void
   /** 原生设置页或 /usage 是否至少一个可用；完全隐藏必须有恢复入口（issue #108 防锁死）。 */
   recoveryEntryAvailable: boolean
   /**
