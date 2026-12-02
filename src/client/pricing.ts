@@ -816,9 +816,13 @@ function derivedKeyCandidates(id: string): string[] {
   return out
 }
 
+function ownEntry<T>(entries: Readonly<Record<string, T>> | undefined, key: string): T | undefined {
+  return entries && Object.hasOwn(entries, key) ? entries[key] : undefined
+}
+
 /** 查一个候选 id（用户别名 → 内置别名 → 目录归一化 → models.dev 补充）；未命中返回 undefined。 */
 function lookupCandidate(candidate: string): string | undefined {
-  const alias = userModelAliases?.[candidate] ?? modelKeyAliases()[candidate]
+  const alias = ownEntry(userModelAliases, candidate) ?? ownEntry(modelKeyAliases(), candidate)
   if (alias !== undefined) return alias
   const canon = canonModelId(candidate)
   if (canon === '') return undefined
@@ -828,7 +832,7 @@ function lookupCandidate(candidate: string): string | undefined {
 }
 
 export function resolveCatalogKey(id: string): string {
-  const exact = userModelAliases?.[id] ?? modelKeyAliases()[id] ?? id
+  const exact = ownEntry(userModelAliases, id) ?? ownEntry(modelKeyAliases(), id) ?? id
   if (exact === id) {
     // 精确别名未命中：做归一化匹配；命中即返回目标键。
     const canon = canonModelId(id)
@@ -851,7 +855,7 @@ export function resolveCatalogKey(id: string): string {
 /** 取一个计费键的实时单价（实时覆盖 > dsh-spend 官方价兜底）。 */
 function livePriceOf(key: string): LivePrice | undefined {
   const resolved = resolveCatalogKey(key)
-  const live = livePrices?.[resolved]
+  const live = ownEntry(livePrices, resolved)
   if (live !== undefined) return live
   const fallback = FALLBACK_RATES.find(rate => rate.key.toLowerCase() === resolved.toLowerCase())
   if (fallback === undefined) return undefined

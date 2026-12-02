@@ -64,6 +64,8 @@ export async function loadUsageStats(): Promise<UsageStatsLoad> {
     const isObj = (v: unknown): boolean => v !== null && typeof v === 'object'
     return { ok: true, stats: {
       ...scheduleFields(candidate.peakSchedule),
+      ...(typeof candidate.timezone?.name === 'string' && typeof candidate.timezone.offset === 'string'
+        ? { timezone: { name: candidate.timezone.name, offset: candidate.timezone.offset } } : {}),
       total: candidate.total ?? EMPTY_STATS.total,
       byModel: candidate.byModel ?? {},
       byDay: candidate.byDay ?? {},
@@ -82,6 +84,7 @@ export async function loadUsageStats(): Promise<UsageStatsLoad> {
       ...(Array.isArray(candidate.byWorkspace) ? { byWorkspace: candidate.byWorkspace } : {}),
       // 可选聚合维度：旧快照缺失。此前白名单漏掉 bySite / unpricedModels /
       // staleLedgerSessions，导致中转站面板与旧账本提示从未收到数据，一并补上。
+      ...(isObj(candidate.channelStatus) ? { channelStatus: candidate.channelStatus } : {}),
       ...(isObj(candidate.bySite) ? { bySite: candidate.bySite } : {}),
       ...(isObj(candidate.byTier) ? { byTier: candidate.byTier } : {}),
       ...(isObj(candidate.byTool) ? { byTool: candidate.byTool } : {}),

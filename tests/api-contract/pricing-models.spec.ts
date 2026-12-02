@@ -7,6 +7,8 @@ test('GET /api/billing/pricing-models returns model rows and a partial flag', as
   const doc = await res.json()
   expect(typeof doc.partial).toBe('boolean')
   expect(Array.isArray(doc.models)).toBe(true)
+  expect(Array.isArray(doc.unlistedSources)).toBe(true)
+  for (const key of doc.unlistedSources) expect(key).toMatch(/^(direct|site):.+/)
   // Hosts may have no configured providers. Check row shape whenever rows exist.
   for (const row of doc.models) {
     expect(typeof row.key).toBe('string')

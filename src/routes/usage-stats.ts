@@ -22,9 +22,47 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { UsageAggregator } from '../aggregate.ts'
+import { safeSiteKey } from '../pricing-shared.ts'
 import { SessionListUnavailableError } from '../aggregate.ts'
 import type { UsageBillingConfig } from '../config.ts'
 import { ANONYMOUS_ROUTE_AUTH, guardLoopback } from '../guard.ts'
+
+/** Old disk snapshots may have used a raw endpoint or provider as their site key.
+ * Normalize just these source fields, coalescing collisions without losing recorded usage. */
+export function sanitizeSnapshotSources(doc: Record<string, unknown>): Record<string, unknown> {
+  const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+  function sites(value: unknown): unknown {
+    if (!record(value)) return value
+    const out: Record<string, Record<string, unknown>> = Object.create(null)
+    for (const [key, cell] of Object.entries(value)) {
+      if (!record(cell)) continue
+      const safe = safeSiteKey(key)
+      const prev = out[safe]
+      if (!prev) { out[safe] = { ...cell }; continue }
+      const planCalls = (row: Record<string, unknown>) => Number(row.plan ? row.calls : row.planCalls ?? 0)
+      const plans = planCalls(cell) + planCalls(prev)
+      for (const [field, n] of Object.entries(cell)) {
+        if (field === 'searchCostCny' && (prev[field] === null || n === null)) prev[field] = null
+        else if (typeof n === 'number') prev[field] = Number(prev[field] ?? 0) + n
+      }
+      delete prev.plan
+      if (plans === prev.calls && plans > 0) prev.plan = true
+      if (plans > 0) prev.planCalls = plans
+    }
+    return out
+  }
+  const out = { ...doc }
+  if (doc.bySite) out.bySite = sites(doc.bySite)
+  if (record(doc.byDayModelsSite)) out.byDayModelsSite = Object.fromEntries(Object.entries(doc.byDayModelsSite).map(([day, models]) =>
+    [day, record(models) ? Object.fromEntries(Object.entries(models).map(([model, cells]) => [model, sites(cells)])) : models]))
+  if (record(doc.channelStatus)) out.channelStatus = Object.fromEntries(Object.entries(doc.channelStatus).flatMap(([key, status]) =>
+    status === 'missing' || status === 'unverified' ? [[safeSiteKey(key), status]] : []))
+  if (Array.isArray(doc.byTurn)) out.byTurn = doc.byTurn.map(row => !record(row) ? row : { ...row,
+    ...(typeof row.scheduleSource === 'string' && { scheduleSource: safeSiteKey(row.scheduleSource) }),
+    ...(typeof row.unpricedSource === 'string' && row.unpricedSource !== 'native' && { unpricedSource: safeSiteKey(row.unpricedSource) }),
+  })
+  return out
+}
 
 /** 路由依赖。 */
 export interface UsageStatsDeps {
@@ -206,7 +244,7 @@ export function registerUsageStatsRoute(ctx: Context, deps: UsageStatsDeps): voi
           // Accept only parseable JSON so a stale or partial file never
           // reaches the dashboard as if it were real.
           if (doc === null) continue
-          res.end(JSON.stringify({ ...decorate(doc), staleSnapshot: true, ...degraded }))
+          res.end(JSON.stringify({ ...decorate(sanitizeSnapshotSources(doc)), staleSnapshot: true, ...degraded }))
           return
         }
         res.end(JSON.stringify({ error: 'usage stats unavailable', ...degraded }))

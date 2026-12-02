@@ -12,6 +12,7 @@
  */
 
 import { stat } from 'node:fs/promises'
+import { storedNonTokenCost, type SearchCostFields } from './search-cost.ts'
 import { indexPeakHistory } from './peak-schedule-history.ts'
 import { accountRoute, type PeakSchedule, type ScheduleHistory } from './peak-schedule.ts'
 import * as sessionTypes from '@deepseek-ai/dsh-session/types'
@@ -22,7 +23,7 @@ import { scheduleTier, legacyScheduleSource, addTokens, emptyTokens, addPrice, e
 import type { ModelEntry, TokenUsageBuckets } from './client/pricing.ts'
 import { BUILTIN_MODEL_KEY_ALIASES } from './builtin-catalog.ts'
 import { isSubscriptionProviderId } from './subscriptions.ts'
-import { siteBucketKey, siteKeyParts, type SiteRef } from './pricing-shared.ts'
+import { DEEPSEEK_LOGIN_ROUTE, DEEPSEEK_PLATFORM_ROUTE, safeRouteId, safeSiteKey, safeSiteOrigin, siteBucketKey, siteKeyParts, type HistoricalChannelStatus, type SiteRef } from './pricing-shared.ts'
 export { siteBucketKey, type SiteRef, type SiteKind } from './pricing-shared.ts'
 
 /** 会话日志偏移：宿主 0.1.2-alpha.4 前的 dsh-session/types 不导出 SessionLogOffset
@@ -141,13 +142,11 @@ export interface ProviderRouteView {
   baseURL?: string
 }
 
-/** 由 baseURL 归一化出站点 origin（协议 + 主机 + 端口）；解析失败回退原值。 */
-export function siteOriginOf(baseURL: string): string {
-  try {
-    return new URL(baseURL).origin
-  } catch {
-    return baseURL
-  }
+/** 仅保留 HTTP(S) origin；非法端点不能作为站点证据。 */
+export const siteOriginOf = safeSiteOrigin
+
+function aliasedProvider(provider: string, aliases: Readonly<Record<string, string>>): string {
+  return Object.hasOwn(aliases, provider) ? aliases[provider]! : provider
 }
 
 /**
@@ -171,15 +170,38 @@ export function siteRefOf(
   routes: Readonly<Record<string, ProviderRouteView>>,
   opts: { subscription?: boolean } = {},
 ): SiteRef {
-  const view = routes[provider]
+  if (!safeRouteId(provider)) return { kind: 'unknown', provider: '' }
+  const view = Object.hasOwn(routes, provider) ? routes[provider] : undefined
   if (view !== undefined) {
-    if (view.baseURL !== undefined) return { kind: 'site', origin: siteOriginOf(view.baseURL), provider }
+    if (view.baseURL !== undefined) {
+      const origin = siteOriginOf(view.baseURL)
+      return origin ? { kind: 'site', origin, provider } : { kind: 'unknown', provider }
+    }
     return { kind: 'direct', provider }
   }
   if (isOfficialProvider(provider)) return { kind: 'direct', provider }
   if (opts.subscription === true) return { kind: 'direct', provider }
   if (isKnownAdapterProvider(provider)) return { kind: 'direct', provider }
   return { kind: 'unknown', provider }
+}
+
+/** Compare identifiers present in usage against the inventories readable this round. */
+function historicalChannelStatus(keys: Iterable<string>, routes: Readonly<Record<string, ProviderRouteView>>, settingsReadable: boolean, registryReadable: boolean): HistoricalChannelStatus {
+  const status: HistoricalChannelStatus = {}
+  const origins = new Set(Object.values(routes).flatMap(view => view.baseURL ? [siteOriginOf(view.baseURL)] : []))
+  for (const key of keys) {
+    const parts = siteKeyParts(key)
+    if (parts.kind === 'site') {
+      if (!origins.has(parts.origin)) status[key] = settingsReadable ? 'missing' : 'unverified'
+    } else if (parts.route && (parts.kind === 'direct' && routes[parts.route]?.baseURL !== undefined || !Object.hasOwn(routes, parts.route))) {
+      // The host's built-in DeepSeek routes can operate without a provider registration.
+      if (parts.kind === 'direct' && ['deepseek', DEEPSEEK_PLATFORM_ROUTE, DEEPSEEK_LOGIN_ROUTE].includes(parts.route) && !Object.hasOwn(routes, parts.route)) continue
+      status[key] = settingsReadable && registryReadable ? 'missing' : 'unverified'
+    } else if (parts.kind === 'unknown' && parts.route) {
+      status[key] = 'unverified'
+    }
+  }
+  return status
 }
 
 /**
@@ -234,12 +256,19 @@ export interface AggregateOptions {
   maxCacheSessions?: number
   /** 中转站归组来源：返回当前 provider 路由视图（llm-pi-ai providers 的 baseURL）。
    *  每次聚合时调用取最新值；缺省时全部路由按「未知路由」处理（无配置发现）。 */
-  resolveRoutes?: () => Readonly<Record<string, ProviderRouteView>>
+  resolveRoutes?: () => Readonly<Record<string, ProviderRouteView>> | undefined
   /** 已注册 adapter 的 provider 集合（宿主 llm 注册表，llm-pi-ai 之外的插件路由，
    *  issue #91）：每次聚合时调用取最新值。这些通道宿主只会把请求发给已注册的
    *  adapter，身份可核实——合成无 baseURL 的路由视图归位 `direct:<provider>` 按
    *  官方目录价计费，不再落「未知路由」记 0；缺省时保持 unknown 口径。 */
-  resolveRegisteredProviders?: () => ReadonlySet<string>
+  resolveRegisteredProviders?: () => ReadonlySet<string> | undefined
+  /** Host adapters can report positive evidence while the surrounding inventory is incomplete. */
+  resolveChannelInventory?: () => {
+    routes: Readonly<Record<string, ProviderRouteView>>
+    registered: ReadonlySet<string>
+    settingsComplete: boolean
+    registryComplete: boolean
+  }
   /** 工作区标题解析：给定会话 cwd 返回项目显示标题；undefined = 回退到 cwd 末级目录名
    *  （host 的 workspaceRegistry 为可选依赖，缺失时不注入，行为保持不变）。 */
   resolveWorkspaceTitle?: (cwd: string) => string | undefined
@@ -271,7 +300,7 @@ export interface AggregateOptions {
 export const DEFAULT_MAX_CACHE_SESSIONS = 400
 
 /** One model's aggregated usage plus estimated cost in CNY. */
-export interface ModelUsage {
+export interface ModelUsage extends SearchCostFields {
   /** Unpriced day/model/site cells only. Excludes free calls and separates account tokens. */
   pendingPrice?: { scheduled?: Required<TokenUsageBuckets>; native?: Required<TokenUsageBuckets> }
   calls: number
@@ -465,7 +494,7 @@ function foldModelCall(ctx: CallFoldContext): { entry: ModelEntry | undefined; c
 
 /**
  * Fold one auxiliary web-search LLM request (issue #15) into an accumulator.
- * 这类调用绕过对话通道直连官方端点，日志只记请求（无响应/用量事件），token
+ * 这类事件只记辅助请求，无响应用量与付款账户信息，token
  * 不可知：按「每次估值」计入费用并单独累计 `searchCalls`，不产生 token 维度。
  * @param acc - the accumulator to mutate.
  * @param estimateCny - per-call cost estimate in CNY; 0 disables the estimate.
@@ -473,7 +502,8 @@ function foldModelCall(ctx: CallFoldContext): { entry: ModelEntry | undefined; c
 export function foldSearchCall(acc: ModelUsage, estimateCny: number): void {
   acc.calls += 1
   acc.searchCalls = (acc.searchCalls ?? 0) + 1
-  // 搜索请求固定走 api.deepseek.com 官方端点（web-search-deepseek provider 私有 fetch）。
+  acc.searchCostCny = (acc.searchCostCny ?? 0) + Math.max(0, estimateCny)
+  // 沿用历史报表的官方分类；搜索事件本身不足以确认实际端点、凭据或付款账户。
   acc.officialCalls += 1
   if (estimateCny > 0) {
     acc.cost += estimateCny
@@ -592,6 +622,7 @@ export interface UsageStatsDocument {
    * key 为 {@link siteBucketKey} 的稳定值（`site:<origin>` / `direct:<provider>` / `unknown`）。
    * 旧快照可能缺失。
    */
+  channelStatus?: HistoricalChannelStatus
   bySite?: Record<string, ModelUsage>
   /**
    * 按角色费用归因（人民币元）：助手输出成本为实测计价；输入成本按会话内
@@ -1263,7 +1294,8 @@ export function mergeUsageLedgerDocuments(document: UsageLedgerDocument, existin
 // cacheMiss 按普通输入价计，厂商对写入缓存单独收费时（OpenAI/Anthropic 恒为
 // 输入价 125%）按其官方单价计。两者都改变费用总额，bump 让日志仍在的会话
 // 全量重折补齐；日志已删的行按「历史定格」留在旧口径。
-export const FOLD_VERSION = 24
+// 25：保留未知通道上报的 provider id，日志仍在时可重建逐来源用量。
+export const FOLD_VERSION = 25
 
 /** 账本里拒读记录的条数上限：防异常环境（大量损坏日志）把账本撑爆；
  *  超限按 Map 插入序保留前 N 条（最早发现的先留，stamp 失效的自然被清理让位）。 */
@@ -1385,19 +1417,34 @@ function serializeFold(fold: SessionFold): SerializedSessionFold {
 }
 
 /** Restore a JSON-safe ledger fold into the in-memory Map/Set representation. */
-function deserializeFold(fold: SerializedSessionFold): SessionFold {
+function deserializeFold(row: UsageLedgerSession): SessionFold {
+  const fold = row.fold
+  // Recover the rate used by this historical fold BEFORE combining rows. Older,
+  // ambiguous fingerprints cannot substantiate a rate for a mixed token cell.
+  const parts = row.fingerprint?.split('|')
+  const version = row.foldVersion ?? 1
+  // The search rate was the fourth field in v10–21 (4 fields), v22 (6),
+  // and v23+ (7). Extra delimiters in unescaped route configuration are ambiguous.
+  const fieldCount = version >= 23 ? 7 : version === 22 ? 6 : version >= 10 ? 4 : 0
+  const rate = parts && parts.length === fieldCount && parts[3]?.trim() ? Number(parts[3]) : undefined
+  const restoreCell = (cell: ModelUsage): ModelUsage => {
+    if (cell.searchCostCny !== undefined || !cell.searchCalls) return cell
+    return { ...cell, searchCostCny: storedNonTokenCost(cell, rate) }
+  }
+  const cells = (record: Record<string, ModelUsage>): Map<string, ModelUsage> =>
+    new Map(Object.entries(record).map(([key, cell]) => [key, restoreCell(cell)]))
   return {
-    total: fold.total,
-    byModel: new Map(Object.entries(fold.byModel)),
-    byDay: new Map(Object.entries(fold.byDay)),
-    byDayModels: new Map(Object.entries(fold.byDayModels).map(([day, models]) => [day, new Map(Object.entries(models))])),
+    total: restoreCell(fold.total),
+    byModel: cells(fold.byModel),
+    byDay: cells(fold.byDay),
+    byDayModels: new Map(Object.entries(fold.byDayModels).map(([day, models]) => [day, cells(models)])),
     // 1.0.10 前的账本行没有三维桶：按空处理（「按 origin 绑定自定义价」对这些会话不可用）。
     byDayModelsSite: new Map(Object.entries(fold.byDayModelsSite ?? {}).map(([day, models]) =>
-      [day, new Map(Object.entries(models).map(([model, sites]) => [model, new Map(Object.entries(sites))]))])),
+      [day, new Map(Object.entries(models).map(([model, sites]) => [model, cells(sites)]))])),
     // 1.0.8 前的账本行没有这两个桶：按空处理，峰谷占比等新维度对这些会话缺省。
-    byTier: new Map(Object.entries(fold.byTier ?? {})),
+    byTier: cells(fold.byTier ?? {}),
     byTool: new Map(Object.entries(fold.byTool ?? {})),
-    bySite: new Map(Object.entries(fold.bySite)),
+    bySite: cells(fold.bySite),
     unpricedModels: new Set(fold.unpricedModels),
     planCalls: new Map(Object.entries(fold.planCalls)),
     planSiteCalls: new Map(Object.entries(fold.planSiteCalls ?? {})),
@@ -1563,11 +1610,12 @@ function reconcileLedgerFold(fold: SessionFold, officialProviderIds: ReadonlySet
       if (consistent && siteCells) {
         for (const [site, siteCell] of siteCells) {
           const siteRepriced = emptyPrice()
+          if (siteKeyParts(site).kind === 'unknown') continue
           if (siteCell.pendingPrice) {
             const { scheduled, native } = siteCell.pendingPrice
             if (scheduled) addPrice(siteRepriced, priceLedgerTokens(entry, scheduled, day, schedule, site))
             if (native) addPrice(siteRepriced, priceLedgerTokens(entry, native, day))
-          } else if (site !== 'unknown' && !siteCell.cost && !siteCell.plan && !(fold.planSiteCalls.get(planSiteKey(day, rawKey, site)) ??
+          } else if (!siteCell.cost && !siteCell.plan && !(fold.planSiteCalls.get(planSiteKey(day, rawKey, site)) ??
               (fold.planSiteCalls.size === 0 ? fold.planCalls.get(rawKey) : 0))) {
             // Legacy mixed subscription cells have no billable token breakdown.
             addPrice(siteRepriced, priceLedgerTokens(entry, siteCell, day, schedule, safeLegacySource(site) ? site : undefined))
@@ -1629,7 +1677,7 @@ function reconcileLedgerFold(fold: SessionFold, officialProviderIds: ReadonlySet
     const dayCell = fold.byDayModels.get(day)?.get(row.model)
     const homogeneous = onlySite && sites?.get(onlySite)?.calls === dayCell?.calls
     const source = row.unpricedSource ?? (homogeneous && safeLegacySource(onlySite) ? onlySite : undefined)
-    if (row.unpricedSource === null || (!row.unpricedSource && (fold.planCalls.get(row.model) || onlySite === 'unknown'))) return { ...row, model: resolved }
+    if (row.unpricedSource === null || (!row.unpricedSource && (fold.planCalls.get(row.model) || (onlySite && siteKeyParts(onlySite).kind === 'unknown')))) return { ...row, model: resolved }
     const entry = modelOf(resolved)
     const override = scheduleTier(schedule, source, entry, resolved, row.startedAt)
     const cost = computeCostAt(entry, {
@@ -1955,7 +2003,7 @@ function foldInto(
     if (event.type === 'request/header') {
       const { model, provider: rawProvider } = (event.data as { header: { config: { model: string; provider: string } } }).header.config
       // 历史路由别名归位：改名/删除的旧路由按别名映射到当前路由后再做一切判定。
-      const provider = routeAliases[rawProvider] ?? rawProvider
+      const provider = aliasedProvider(rawProvider, routeAliases)
       protectedAccount = accountRoute(rawProvider) || accountRoute(provider)
       key = resolveCatalogKey(model)
       // 订阅套餐 provider 的调用即使撞名计费表也一律免费。
@@ -1975,11 +2023,9 @@ function foldInto(
       continue
     }
     if (event.type === 'web/deepseek-search-llm-request') {
-      // 联网搜索辅助请求（issue #15）：DSH 的搜索绕过对话通道直连官方
-      // api.deepseek.com，日志只记请求、没有响应/用量事件，开放平台却照常
-      // 计费。按「每次估值」计入费用（可配，设 0 关闭），token 维度不动；
-      // 模型取请求 body 的 model（归一化到计费目录键），站点桶固定
-      // direct:deepseek（不走 llm-pi-ai 路由，天然是官方直连）。
+      // 搜索日志只记辅助请求、没有响应用量事件：按次估值，设 0 关闭，token 不动。
+      // 模型取请求 body.model；沿用历史统计桶 direct:deepseek，不能据此确定
+      // 实际端点、登录账户或付款钱包，更不能把费用转给当前对话通道。
       const model = (event.data as { body?: { model?: unknown } }).body?.model
       const modelKey = typeof model === 'string' && model !== '' ? resolveCatalogKey(model) : 'other'
       const day = dayStamp(event.time)
@@ -2031,7 +2077,7 @@ function foldInto(
       if (compactionUsage === undefined) continue
       if (typeof data.provider !== 'string' || typeof data.model !== 'string') continue
       // 路由别名归位与通道判定口径与 assistant/message 一致。
-      const provider = routeAliases[data.provider] ?? data.provider
+      const provider = aliasedProvider(data.provider, routeAliases)
       const modelKey = resolveCatalogKey(data.model)
       const compactionSubscription = isSubscriptionCall(subscriptionProviders, provider)
       // 订阅豁免命中的配置外通道归位 direct，与 header 口径一致（issue #37）。
@@ -2048,7 +2094,7 @@ function foldInto(
         subscription: compactionSubscription,
         official: compactionOfficial,
         siteBucket: compactionSiteBucket,
-        unverifiedChannel: compactionSiteBucket === 'unknown',
+        unverifiedChannel: siteRef.kind === 'unknown',
         timeMs: event.time,
         day: dayStamp(event.time),
       })
@@ -2064,7 +2110,7 @@ function foldInto(
     const source = (event.data as { message?: { source?: { kind?: unknown; provider?: unknown; model?: unknown } } }).message?.source
     if (source?.kind === 'model' && typeof source.provider === 'string' && typeof source.model === 'string') {
       // 权威归属同样先做路由别名归位，与 request/header 口径一致。
-      const provider = routeAliases[source.provider] ?? source.provider
+      const provider = aliasedProvider(source.provider, routeAliases)
       protectedAccount = accountRoute(source.provider) || accountRoute(provider)
       key = resolveCatalogKey(source.model)
       subscription = isSubscriptionCall(subscriptionProviders, provider)
@@ -2079,6 +2125,7 @@ function foldInto(
     const day = dayStamp(event.time)
     // 本条消息折叠进 7 个桶 + 每轮明细，各桶费用完全相同：一次计价全程复用
     // （此前逐桶重算 computeCostAt/modelOf，折叠最热路径付出 9 倍计价常数）。
+    const unverifiedChannel = siteKeyParts(siteBucket).kind === 'unknown'
     const { entry, cost: thisCost, override, catalogPriced } = foldModelCall({
       fold,
       usage,
@@ -2088,7 +2135,7 @@ function foldInto(
       siteBucket,
       schedule,
       protectedAccount,
-      unverifiedChannel: siteBucket === 'unknown',
+      unverifiedChannel,
       timeMs: event.time,
       day,
     })
@@ -2096,13 +2143,13 @@ function foldInto(
     const turn = (event.data as { turn?: number }).turn ?? -1
     const state = turnState(turns, turn)
     if (!catalogPriced) {
-      const source = subscription || siteBucket === 'unknown' ? null : protectedAccount ? 'native' : siteBucket
+      const source = subscription || unverifiedChannel ? null : protectedAccount ? 'native' : siteBucket
       if (state.input || state.output) {
         if (state.unpricedSource !== source || state.model !== modelKey) state.unpricedSource = null
       } else state.unpricedSource = source
     } else if (state.unpricedSource !== undefined) state.unpricedSource = null
     state.model = modelKey
-    if (protectedAccount || subscription || siteBucket === 'unknown') delete state.scheduleSource
+    if (protectedAccount || subscription || unverifiedChannel) delete state.scheduleSource
     else state.scheduleSource = siteBucket
     if (override === undefined) delete state.scheduleTier
     else state.scheduleTier = override
@@ -2230,6 +2277,9 @@ function mergeUsageInto(acc: ModelUsage, cell: ModelUsage): void {
   acc.officialCost += cell.officialCost
   // 旧快照无 searchCalls 维度：只在来源确实携带时才落字段（保持缺省语义）。
   if (cell.searchCalls !== undefined) acc.searchCalls = (acc.searchCalls ?? 0) + cell.searchCalls
+  if (cell.searchCostCny !== undefined && acc.searchCostCny !== null) {
+    acc.searchCostCny = cell.searchCostCny === null ? null : (acc.searchCostCny ?? 0) + cell.searchCostCny
+  }
 }
 
 /** 分位数（0..1）：先拷贝排序，再线性插值；空数组返回 0。 */
@@ -2481,12 +2531,12 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
   // 时把每轮 O(行数) 的重建降为 0。recordLedger 重写行时 fold 引用换代，
   // WeakMap 旧键随旧对象回收，不留陈旧折叠。
   const deserializedFoldOf = (() => {
-    const memo = new WeakMap<SerializedSessionFold, SessionFold>()
-    return (serialized: SerializedSessionFold): SessionFold => {
-      const hit = memo.get(serialized)
+    const memo = new WeakMap<UsageLedgerSession, SessionFold>()
+    return (row: UsageLedgerSession): SessionFold => {
+      const hit = memo.get(row)
       if (hit !== undefined) return hit
-      const fold = deserializeFold(serialized)
-      memo.set(serialized, fold)
+      const fold = deserializeFold(row)
+      memo.set(row, fold)
       return fold
     }
   })()
@@ -2507,7 +2557,7 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
   function reconciledFoldOf(row: UsageLedgerSession): SessionFold {
     const hit = reconciled.get(row)
     if (hit) return hit
-    const fold = reconcileLedgerFold(deserializedFoldOf(row.fold), officialProviderIds, indexedSchedule, row.fingerprint)
+    const fold = reconcileLedgerFold(deserializedFoldOf(row), officialProviderIds, indexedSchedule, row.fingerprint)
     reconciled.set(row, fold)
     return fold
   }
@@ -2515,8 +2565,8 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
    *  叠加已注册 adapter 的通道（issue #91）：宿主 llm 注册表里的 provider 合成无 baseURL
    *  的空路由视图——siteRefOf 的路由命中分支正是「无 origin 直连」的语义，归位
    *  `direct:<provider>` 按官方目录价计费；llm-pi-ai 已有配置的路由优先（其 origin 可还原）。 */
-  const routesOf = (registered: ReadonlySet<string>): Readonly<Record<string, ProviderRouteView>> => {
-    const routes: Record<string, ProviderRouteView> = { ...options.resolveRoutes?.() }
+  const routesOf = (configured: Readonly<Record<string, ProviderRouteView>> | undefined, registered: ReadonlySet<string>): Readonly<Record<string, ProviderRouteView>> => {
+    const routes: Record<string, ProviderRouteView> = Object.assign(Object.create(null), configured)
     for (const provider of registered) {
       if (routes[provider] === undefined) routes[provider] = {}
     }
@@ -2530,14 +2580,15 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
   // 之后的第一轮聚合即按新通道口径重折，无需订阅事件。路由 baseURL 同属折叠语义
   // （站点归组/官方判定依赖 origin）：与注册表共用同一份路由视图，不重复求值。
   const routeOriginsOf = (routes: Readonly<Record<string, ProviderRouteView>>): Readonly<Record<string, string>> => {
-    const origins: Record<string, string> = {}
+    const origins: Record<string, string> = Object.create(null)
     for (const [route, view] of Object.entries(routes)) {
-      if (view.baseURL !== undefined && view.baseURL !== '') origins[route] = view.baseURL
+      if (safeRouteId(route) && view.baseURL !== undefined) origins[route] = safeSiteOrigin(view.baseURL) || 'invalid'
     }
     return origins
   }
   const foldFingerprintOf = (registered: ReadonlySet<string>, routes: Readonly<Record<string, ProviderRouteView>>): string =>
-    configFingerprint(subscriptionMatcher, officialProviderIds, routeAliases, searchEstimate, options.modelKeyAliases, registered, routeOriginsOf(routes))
+    configFingerprint(subscriptionMatcher, officialProviderIds, routeAliases, searchEstimate, options.modelKeyAliases,
+      new Set([...registered, ...Object.keys(routes).filter(id => routes[id]?.baseURL === undefined)].filter(safeRouteId)), routeOriginsOf(routes))
   // 初值不带注册表（每轮聚合开始前刷新）：创建时刻不为指纹多读一次服务。
   let foldFingerprint = foldFingerprintOf(new Set(), {})
   // 全量重折的分片大小：把超长事件数组切成有限内存片（纯切片上界，不再承担
@@ -2690,8 +2741,11 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
       // 一次——此前 routesOf() 在每个分片折叠调用点都走一次服务调用 + 集合合并，
       // 大会话分片会放大成调用风暴（issue #91 回退）。轻文档同样要刷新：兜底行的
       // stale 标记（foldVersion/指纹比对）依赖当前指纹。
-      const registeredProviders = options.resolveRegisteredProviders?.() ?? new Set<string>()
-      const roundRoutes = routesOf(registeredProviders)
+      const inventory = options.resolveChannelInventory?.()
+      const configured = inventory?.routes ?? options.resolveRoutes?.()
+      const registry = inventory?.registered ?? options.resolveRegisteredProviders?.()
+      const registeredProviders = registry ?? new Set<string>()
+      const roundRoutes = routesOf(configured, registeredProviders)
       const schedule = useHistory(history)
       foldFingerprint = foldFingerprintOf(registeredProviders, roundRoutes)
 
@@ -2996,10 +3050,10 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
         }
         for (const [day, models] of fold.byDayModelsSite) {
           for (const [modelKey, sites] of models) {
-            for (const [siteKey, cell] of sites) mergeUsageInto(modelDaySiteCell(byDayModelsSite, day, modelKey, siteKey), cell)
+            for (const [siteKey, cell] of sites) mergeUsageInto(modelDaySiteCell(byDayModelsSite, day, modelKey, safeSiteKey(siteKey)), cell)
           }
         }
-        for (const [siteKey, cell] of fold.bySite) mergeUsageInto(usageCell(bySite, siteKey), cell)
+        for (const [siteKey, cell] of fold.bySite) mergeUsageInto(usageCell(bySite, safeSiteKey(siteKey)), cell)
         for (const [tierKey, cell] of fold.byTier) mergeUsageInto(usageCell(byTier, tierKey), cell)
         for (const [toolName, count] of fold.byTool) byTool.set(toolName, (byTool.get(toolName) ?? 0) + count)
         for (const id of fold.unpricedModels) unpricedModels.add(id)
@@ -3007,7 +3061,10 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
           planCalls.set(modelKey, (planCalls.get(modelKey) ?? 0) + count)
         }
         for (const [key, count] of fold.planSiteCalls) {
-          planSiteCalls.set(key, (planSiteCalls.get(key) ?? 0) + count)
+          const parts = parsePlanSiteKey(key)
+          if (!parts) continue
+          const safeKey = planSiteKey(parts.day, parts.model, safeSiteKey(parts.site))
+          planSiteCalls.set(safeKey, (planSiteCalls.get(safeKey) ?? 0) + count)
         }
         // 性能样本入桶：按模型、按小时×模型各聚合一份；小时×模型供性能曲线按模型对比。
         for (const sample of fold.perf) {
@@ -3048,7 +3105,10 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
           }
         }
         // 每轮明细：跨会话的轮次统一按起始时间倒序（展示最近 N 轮）。
-        for (const row of fold.turns) turnRows.push({ sessionId, ...row })
+        for (const row of fold.turns) turnRows.push({ sessionId, ...row,
+          ...(row.scheduleSource && { scheduleSource: safeSiteKey(row.scheduleSource) }),
+          ...(row.unpricedSource && row.unpricedSource !== 'native' && { unpricedSource: safeSiteKey(row.unpricedSource) }),
+        })
         // 工作区聚合：按 cwd 归并（优先用宿主工作区标题，未注入/未命中回退到末级目录名）。
         const wsName = (options.resolveWorkspaceTitle !== undefined && cwd !== undefined)
           ? (options.resolveWorkspaceTitle(cwd) ?? workspaceNameOf(cwd))
@@ -3082,7 +3142,7 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
 
       const toRecord = (map: Map<string, ModelUsage>): Record<string, ModelUsage> => {
         // exactOptionalPropertyTypes：只有全部调用都走订阅通道时才带 plan 字段。
-        const record: Record<string, ModelUsage> = {}
+        const record: Record<string, ModelUsage> = Object.create(null)
         for (const [key, cell] of map) {
           if (planCalls.get(key) === cell.calls && cell.calls > 0) record[key] = { ...cell, plan: true }
           else record[key] = cell
@@ -3157,7 +3217,10 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
         byWorkspace: workspaces.slice(0, SESSION_ROW_LIMIT),
         ...(byTier.size === 0 ? {} : { byTier: { peak: byTier.get('peak') ?? emptyUsage(), offPeak: byTier.get('offPeak') ?? emptyUsage() } }),
         ...(byTool.size === 0 ? {} : { byTool: Object.fromEntries([...byTool].sort((a, b) => b[1] - a[1])) }),
-        ...(bySite.size === 0 ? {} : { bySite: toRecord(bySite) }),
+        ...(bySite.size === 0 ? {} : {
+          bySite: toRecord(bySite),
+          channelStatus: historicalChannelStatus(bySite.keys(), roundRoutes, inventory?.settingsComplete ?? configured !== undefined, inventory?.registryComplete ?? registry !== undefined),
+        }),
         ...(unpricedModels.size === 0 ? {} : { unpricedModels: [...unpricedModels].sort() }),
         ...(searchEstimate > 0 ? { searchCallEstimateCny: searchEstimate } : {}),
         ...(perf === undefined ? {} : { perf }),

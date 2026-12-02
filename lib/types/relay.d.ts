@@ -13,7 +13,7 @@
  * 网络/5xx 走熔断门短路一段时间。同一站点多把 key 是独立额度，分别列出。
  */
 import type { Context } from '@deepseek-ai/cordis';
-import type { RelayQuota, SubscriptionWindow } from './pricing-shared.ts';
+import { type RelayQuota, type SubscriptionWindow } from './pricing-shared.ts';
 /** 一个待探测的中转站路由（来自 llm-pi-ai providers 的 baseURL + key 候选 ref）。 */
 export interface RelayRoute {
     /** llm-pi-ai providers 路由名（key）。 */
@@ -46,9 +46,10 @@ export declare function parseNewApiStatus(data: unknown): {
     windows?: readonly SubscriptionWindow[];
 } | null;
 /**
- * 判断一个 baseURL 是否指向已知官方端点（而非第三方中转站）。
- * @param baseURL - llm-pi-ai provider 路由的端点地址。
- * @returns 官方端点返回 true（中转站面板应排除）。
+ * 已知官方（非中转站）端点 host 判定：这些域是厂商自己的官方 API，卖的是
+ * 官方按量余额而非中转站按 key 的额度，探测其 `/v1/usage`、`/api/status`
+ * 子路径只会得到 404/非中转站格式，因而面板应排除它们，避免误判为
+ * 「未识别」。中转站面板只列真正的第三方中转程序。
  */
 export declare function isOfficialBaseUrl(baseURL: string): boolean;
 /**

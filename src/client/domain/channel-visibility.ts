@@ -17,6 +17,7 @@
  *   此时按未过滤渲染，而不是把用量显示成 0。
  */
 
+import type { SearchCostFields } from '../../search-cost.ts'
 import type { UsageStats } from './types.ts'
 
 /** 一个通道桶的用量汇总（全量日期）。 */
@@ -32,7 +33,7 @@ export interface ChannelUsage {
 }
 
 /** 可从三维格扣减的度量（与 byDayModelsSite 的格字段一一对应）。 */
-interface CellAgg {
+interface CellAgg extends SearchCostFields {
   calls: number
   input: number
   output: number
@@ -46,7 +47,13 @@ function emptyAgg(): CellAgg {
   return { calls: 0, input: 0, output: 0, cacheHit: 0, cacheMiss: 0, cacheWrite: 0, cost: 0 }
 }
 
-function addCell(target: CellAgg, cell: { calls: number; input: number; output: number; cacheHit: number; cacheMiss: number; cacheWrite?: number; cost: number }): void {
+type UsageCell = NonNullable<UsageStats['byDayModels']>[string][string]
+
+function addCell(target: CellAgg, cell: UsageCell): void {
+  if (cell.searchCalls) {
+    target.searchCalls = (target.searchCalls ?? 0) + cell.searchCalls
+    if (target.searchCostCny !== null) target.searchCostCny = cell.searchCostCny == null ? null : (target.searchCostCny ?? 0) + cell.searchCostCny
+  }
   target.calls += cell.calls
   target.input += cell.input
   target.output += cell.output
@@ -57,7 +64,15 @@ function addCell(target: CellAgg, cell: { calls: number; input: number; output: 
 }
 
 /** 从目标聚合里扣掉一段用量（目标字段允许缺省——旧快照无 cacheWrite）。 */
-function subAgg(target: { calls: number; input: number; output: number; cacheHit: number; cacheMiss: number; cacheWrite?: number; cost: number }, agg: CellAgg): void {
+function subAgg(target: UsageCell, agg: CellAgg): void {
+  if (agg.searchCalls && target.searchCalls !== undefined) {
+    target.searchCalls = Math.max(0, target.searchCalls - agg.searchCalls)
+    if (target.searchCostCny !== undefined) {
+      if (!target.searchCalls) target.searchCostCny = 0
+      else if (target.searchCostCny === null || agg.searchCostCny == null) target.searchCostCny = null
+      else target.searchCostCny = Math.max(0, target.searchCostCny - agg.searchCostCny)
+    }
+  }
   target.calls -= agg.calls
   target.input -= agg.input
   target.output -= agg.output
@@ -257,8 +272,7 @@ export function filterStatsByChannels(stats: UsageStats, hidden: ReadonlySet<str
     bySite[siteKey] = cell
   }
 
-  // total：扣掉隐藏通道的可归属用量（reasoning / 搜索估算 / 官方口径等无通道
-  // 维度的字段保持全量——界面标注该口径差）。
+  // total：扣掉隐藏通道的可归属用量（含可归属的搜索次数与估值）。
   const total = { ...stats.total }
   subAgg(total, hiddenTotal)
 

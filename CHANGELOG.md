@@ -8,6 +8,11 @@
 
 > 安装建议钉具体版本号，避免包管理器的发布冷静期解析到其他版本。
 
+### 未发布 / Unreleased
+
+- 自定义单价候选区分模型配置状态、历史调用与目录来源，并保留联网搜索的按次费用。历史渠道继续展示可核实的用量，设置中可按来源、模型和日期单独估算中转分组的充值成本。
+- Pricing candidates distinguish configuration status, call history and catalog entries. Token-price overrides preserve search request fees. Historical channels retain attributable usage, and dated relay tariffs estimate recharge costs separately by source and model.
+
 ### v1.8.13（2026-12-02）
 
 **正式版**：整合 PR #147 / #142 与后续修复，并晋升已验收的 `1.8.3-alpha.17` / `.18` 内容。预览通道仍停 `1.8.3-alpha.18`，其内容已由本正式版覆盖；下一轮预览从 `1.8.3-alpha.19` 起。

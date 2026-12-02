@@ -5,8 +5,9 @@
  */
 
 import type { CatalogModel } from '../pricing.ts'
+import type { SearchCostFields } from '../../search-cost.ts'
 import type { ClientPerf } from '../PerfPanel.tsx'
-import type { ProviderBalance, SubscriptionQuota } from '../../pricing-shared.ts'
+import type { HistoricalChannelStatus, ProviderBalance, SubscriptionQuota } from '../../pricing-shared.ts'
 
 // Re-export wire-level types so domain code can import all data shapes from one place.
 export type { ProviderBalance, RelayQuota, SubscriptionQuota } from '../../pricing-shared.ts'
@@ -141,7 +142,7 @@ export interface ModelRow {
 }
 
 /** 组的入口种类：组头徽章用（direct=直连路由、site=中转站点、unknown=未知入口、vendor=纯订阅/余额组）。 */
-export type ProviderChannelKind = 'direct' | 'site' | 'unknown' | 'vendor'
+export type ProviderChannelKind = 'direct' | 'site' | 'unknown' | 'missing' | 'unverified' | 'vendor'
 
 /**
  * 按厂商聚合的计费组：模型用量 + 订阅额度 + 厂商余额。
@@ -220,7 +221,7 @@ export interface UsageStats {
    * （旧快照没有该字段）。
    */
   bySessionTotal?: number
-  total: {
+  total: SearchCostFields & {
     calls: number
     input: number
     output: number
@@ -234,7 +235,7 @@ export interface UsageStats {
     /** 联网搜索请求的估算调用数（已按次估值计入 cost）；1.0.9 起新增，旧快照缺失。 */
     searchCalls?: number
   }
-  byModel: Record<string, {
+  byModel: Record<string, SearchCostFields & {
     calls: number
     input: number
     output: number
@@ -251,7 +252,7 @@ export interface UsageStats {
     /** 走官方渠道的费用（CNY）；旧快照可能缺失。 */
     officialCost?: number
   }>
-  byDay: Record<string, {
+  byDay: Record<string, SearchCostFields & {
     calls: number
     input: number
     output: number
@@ -263,7 +264,7 @@ export interface UsageStats {
     reasoning: number
   }>
   /** 模型 × 日期 二维统计（趋势图堆叠柱的输入）；旧快照可能缺失，渲染时降级为单色柱。 */
-  byDayModels?: Record<string, Record<string, {
+  byDayModels?: Record<string, Record<string, SearchCostFields & {
     calls: number
     input: number
     output: number
@@ -275,7 +276,7 @@ export interface UsageStats {
   }>>
   /** 模型 × 日期 × 站点 三维统计（[date][modelKey][siteKey]）：按 origin 绑定自定义价的
    *  显示层重估数据源；旧快照可能缺失。 */
-  byDayModelsSite?: Record<string, Record<string, Record<string, {
+  byDayModelsSite?: Record<string, Record<string, Record<string, SearchCostFields & {
     calls: number
     input: number
     output: number
@@ -284,6 +285,8 @@ export interface UsageStats {
     /** 显式缓存写入（cacheMiss 子集）；issue #123 起按其单价计价。 */
     cacheWrite?: number
     cost: number
+    /** 已识别的按次估算联网搜索请求；旧账本可能缺失。 */
+    searchCalls?: number
     /** 该格全部调用都走订阅通道（聚合侧按三维格置位）；旧快照缺失，回退全局口径。 */
     plan?: boolean
     /** 混合格中可确认的订阅调用次数（费用仅来自非订阅调用）。 */
@@ -321,6 +324,7 @@ export interface UsageStats {
     lastActive: number
   }[]
   /** 中转站归组（key = `site:<origin>` / `direct:<provider>` / `unknown`）；旧快照可能缺失。 */
+  channelStatus?: HistoricalChannelStatus
   bySite?: Record<string, {
     calls: number
     input: number

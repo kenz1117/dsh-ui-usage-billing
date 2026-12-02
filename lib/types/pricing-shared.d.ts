@@ -6,6 +6,8 @@
  */
 export interface PricingModel {
     key: string;
+    /** Aggregated usage identity when the configured model ID resolves to an alias. */
+    statsKey?: string;
     name: string;
     route: string;
     channel: string;
@@ -84,6 +86,8 @@ export declare const BALANCE_CLIENT_HEADERS: {
  */
 export declare const DEEPSEEK_PLATFORM_ROUTE = "deepseek-official";
 export declare const DEEPSEEK_LOGIN_ROUTE = "deepseek-account";
+/** A known first-party API is excluded from both relay quota discovery and manual relay tariffs. */
+export declare function isOfficialApiHostname(hostname: string): boolean;
 /** Wire format shared by the aggregation buckets and their consumers. */
 export type SiteKind = 'site' | 'direct' | 'unknown';
 export interface SiteRef {
@@ -91,6 +95,10 @@ export interface SiteRef {
     origin?: string;
     provider: string;
 }
+/** Source metadata is public in stats. Never carry URL userinfo, paths or query strings. */
+export declare function safeSiteOrigin(value: string): string;
+/** Keep human-readable route IDs, including non-Latin names, but never endpoints or key material. */
+export declare function safeRouteId(value: string): string;
 export declare function siteBucketKey(ref: SiteRef): string;
 type SiteKeyParts = {
     kind: 'site';
@@ -100,8 +108,12 @@ type SiteKeyParts = {
     route: string;
 } | {
     kind: 'unknown';
+    route?: string;
 };
+export type HistoricalChannelStatus = Record<string, 'missing' | 'unverified'>;
 export declare function siteKeyParts(siteKey: string): SiteKeyParts;
+/** Canonicalize historical bucket keys before exposing legacy snapshots or folds. */
+export declare function safeSiteKey(key: string): string;
 /** New servers declare coverage explicitly, including for errors. Legacy rows need an exact route or alias. */
 export declare function balanceCoversSite(row: ProviderBalance, siteKey: string): boolean;
 /** 一个提供方的账户余额（`/api/billing/balance` 的一行）。 */

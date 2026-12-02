@@ -713,8 +713,10 @@ describe('plugin-registered adapter channels (issue #91)', () => {
       const port = loaded.webServer.port
       const stats = await getJson(port, '/api/billing/usage-stats')
       expect(stats.status).toBe(200)
-      const doc = stats.json as { bySite: Record<string, { calls: number; cost: number }> }
-      expect(doc.bySite.unknown).toMatchObject({ calls: 1, cost: 0 })
+      const doc = stats.json as { bySite: Record<string, { calls: number; cost: number }>; channelStatus: Record<string, string> }
+      expect(doc.bySite['unresolved:commandcode']).toMatchObject({ calls: 1, cost: 0 })
+      expect(doc.channelStatus['unresolved:commandcode']).toBe('unverified')
+      expect(doc.bySite.unknown).toBeUndefined()
       expect(doc.bySite['direct:commandcode']).toBeUndefined()
       const logged = warn.mock.calls.flat().map(String).join(' ')
       expect(logged).toMatch(/llm registry|llm service is not registered/)

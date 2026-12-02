@@ -7,6 +7,8 @@
 
 export interface PricingModel {
   key: string
+  /** Aggregated usage identity when the configured model ID resolves to an alias. */
+  statsKey?: string
   name: string
   route: string
   channel: string
@@ -93,6 +95,16 @@ export const BALANCE_CLIENT_HEADERS = {
 export const DEEPSEEK_PLATFORM_ROUTE = 'deepseek-official'
 export const DEEPSEEK_LOGIN_ROUTE = 'deepseek-account'
 
+const officialApiHosts = new Set([
+  'api.deepseek.com', 'api.openai.com', 'open.bigmodel.cn', 'api.moonshot.cn', 'api.siliconflow.cn',
+  'api.stepfun.com', 'api.x.ai', 'api.anthropic.com', 'generativelanguage.googleapis.com',
+])
+
+/** A known first-party API is excluded from both relay quota discovery and manual relay tariffs. */
+export function isOfficialApiHostname(hostname: string): boolean {
+  return officialApiHosts.has(hostname.toLowerCase().replace(/\.$/, ''))
+}
+
 /** Wire format shared by the aggregation buckets and their consumers. */
 export type SiteKind = 'site' | 'direct' | 'unknown'
 export interface SiteRef {
@@ -100,22 +112,52 @@ export interface SiteRef {
   origin?: string
   provider: string
 }
-export function siteBucketKey(ref: SiteRef): string {
-  if (ref.kind === 'site' && ref.origin) return `site:${ref.origin}`
-  if (ref.kind === 'direct' && ref.provider) return `direct:${ref.provider}`
-  return 'unknown'
+/** Source metadata is public in stats. Never carry URL userinfo, paths or query strings. */
+export function safeSiteOrigin(value: string): string {
+  try {
+    const url = new URL(value)
+    return /^https?:$/.test(url.protocol) ? url.origin : ''
+  } catch { return '' }
 }
 
-type SiteKeyParts = { kind: 'site'; origin: string } | { kind: 'direct'; route: string } | { kind: 'unknown' }
+/** Keep human-readable route IDs, including non-Latin names, but never endpoints or key material. */
+export function safeRouteId(value: string): string {
+  return typeof value === 'string' && /^[\p{L}\p{N}_.-]{1,160}$/u.test(value) && !/^(?:sk-|sk_|AIza|gh[pousr]_|AKIA|eyJ[\w-]*\.)/i.test(value) ? value : ''
+}
+
+export function siteBucketKey(ref: SiteRef): string {
+  if (ref.kind === 'site') {
+    const origin = safeSiteOrigin(ref.origin ?? '')
+    if (origin) return `site:${origin}`
+  }
+  const route = safeRouteId(ref.provider)
+  return route ? `${ref.kind === 'direct' ? 'direct' : 'unresolved'}:${route}` : 'unknown'
+}
+
+type SiteKeyParts = { kind: 'site'; origin: string } | { kind: 'direct'; route: string } | { kind: 'unknown'; route?: string }
+export type HistoricalChannelStatus = Record<string, 'missing' | 'unverified'>
+
 export function siteKeyParts(siteKey: string): SiteKeyParts {
   const colon = siteKey.indexOf(':')
-  const value = siteKey.slice(colon + 1)
+  const value = siteKey.slice(colon + 1).trim()
   if (colon > 0 && value) {
     const kind = siteKey.slice(0, colon)
-    if (kind === 'site') return { kind, origin: value }
-    if (kind === 'direct') return { kind, route: value }
+    if (kind === 'site') {
+      const origin = safeSiteOrigin(value)
+      if (origin) return { kind, origin }
+    } else if (safeRouteId(value)) {
+      if (kind === 'direct') return { kind, route: value }
+      if (kind === 'unresolved') return { kind: 'unknown', route: value }
+    }
   }
   return { kind: 'unknown' }
+}
+
+/** Canonicalize historical bucket keys before exposing legacy snapshots or folds. */
+export function safeSiteKey(key: string): string {
+  const parts = siteKeyParts(key)
+  if (parts.kind === 'site') return `site:${parts.origin}`
+  return parts.route ? `${parts.kind === 'direct' ? 'direct' : 'unresolved'}:${parts.route}` : 'unknown'
 }
 
 /** New servers declare coverage explicitly, including for errors. Legacy rows need an exact route or alias. */

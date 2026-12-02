@@ -28,7 +28,7 @@ const RELAY = 'relay.example'
 const OFFICIAL = 'DeepSeek 官方'
 
 /** 两通道的统计样本：relay 20 元 / 官方 10 元，模型键同为 flash。 */
-function statsStub(): unknown {
+function statsStub() {
   return {
     total: { calls: 3, input: 3000, output: 1500, cacheHit: 0, cacheMiss: 3000, cost: 30, reasoning: 0 },
     byModel: {
@@ -80,10 +80,11 @@ function makeProps(): ComponentProps<typeof UsageBilling> {
   } as unknown as ComponentProps<typeof UsageBilling>
 }
 
-function stubFetch(): void {
+function stubFetch(stats: unknown = statsStub()): void {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
-    const body = url.includes('/api/billing/pricing') ? { source: 'builtin' } : statsStub()
+    const body = url.includes('/api/billing/pricing-models') ? { models: [], partial: false, unlistedSources: [] }
+      : url.includes('/api/billing/pricing') ? { source: 'builtin' } : stats
     return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
   }))
 }
@@ -147,6 +148,73 @@ describe('issue #126 通道可见性', () => {
     const name = cell.querySelector('[class*="channelVisName"]')
     expect(name?.textContent).toBe(RELAY)
     expect(cell.textContent).toContain(OFFICIAL)
+  })
+
+  it('shows every missing source with calls, tokens and amount, including the fourth-ranked source', async () => {
+    const stats = statsStub()
+    const small = { calls: 2, input: 30, output: 12, cacheHit: 0, cacheMiss: 30, cost: 0, reasoning: 0 }
+    const site = 'site:https://gone.example:8443'
+    const removed = { [site]: { ...small, cost: 7 }, 'unresolved:old-id': small, 'unresolved:pending-id': small, unknown: small }
+    Object.assign(stats.bySite, removed)
+    Object.assign(stats.byDayModelsSite['2026-11-14'].flash, removed)
+    stubFetch({ ...stats, channelStatus: { [site]: 'missing', 'unresolved:old-id': 'missing', 'unresolved:pending-id': 'unverified' } })
+    await openDashboard()
+    fireEvent.click(screen.getByTestId('billing-tab-token'))
+    const channels = await screen.findByTestId('billing-token-model-channels-flash')
+    const names = [...channels.children].map(tag => tag.textContent ?? '')
+    expect(names).toContainEqual(expect.stringMatching(/当前配置中无此渠道 · https:\/\/gone\.example:8443.*2.*42 token.*7/))
+    expect(names).toContainEqual(expect.stringMatching(/当前配置中无此渠道 · old-id.*2.*42 token.*费用不可确认/))
+    expect(names).toContainEqual(expect.stringContaining('通道清单不可用 · pending-id'))
+    expect(names).toContainEqual(expect.stringContaining('未知路由'))
+    fireEvent.click(screen.getByTestId('billing-tab-providers'))
+    const billing = await screen.findByTestId('billing-panel-providers')
+    expect(billing.textContent).toContain('当前配置中无此渠道 · old-id')
+    expect(billing.textContent).toContain('当前配置中无此渠道 · https://gone.example:8443')
+    expect(billing.textContent).toContain('通道清单不可用 · pending-id')
+  })
+
+  it.each(['direct:r', 'unresolved:r'])('keeps recorded charges and unattributed usage separate when %s arrives first', async first => {
+    const recorded = { calls: 1, input: 100, output: 20, cacheHit: 0, cacheMiss: 100, cost: 7, reasoning: 0 }
+    const unresolved = { ...recorded, cost: 0 }
+    const sites = first === 'direct:r'
+      ? { 'direct:r': recorded, 'unresolved:r': unresolved }
+      : { 'unresolved:r': unresolved, 'direct:r': recorded }
+    const total = { ...recorded, calls: 2, input: 200, output: 40, cacheMiss: 200 }
+    const day = '2026-11-14'
+    stubFetch({ total, byModel: { flash: total }, bySite: sites, byDay: { [day]: total },
+      byDayModels: { [day]: { flash: total } }, byDayModelsSite: { [day]: { flash: sites } },
+      channelStatus: { 'direct:r': 'missing', 'unresolved:r': 'missing' }, updatedAt: 0 })
+    await openDashboard()
+
+    const directName = '当前配置中无此渠道 · 直连 · r'
+    const unresolvedName = '当前配置中无此渠道 · r'
+    fireEvent.click(screen.getByTestId('billing-tab-providers'))
+    for (const [name, amount] of [[directName, /¥\s*7/], [unresolvedName, /—/]] as const) {
+      const group = (await screen.findByText(name, { exact: true })).closest('[data-testid="billing-provider-group"]')
+      expect(group?.querySelector('[data-testid="billing-provider-cost"]')?.textContent).toMatch(amount)
+    }
+    fireEvent.click(screen.getByTestId('billing-tab-settings'))
+    expect((await screen.findByTestId(`billing-channel-row-${directName}`)).textContent).toMatch(/¥\s*7/)
+    const unresolvedRow = screen.getByTestId(`billing-channel-row-${unresolvedName}`)
+    expect(unresolvedRow.textContent).toContain('费用不可确认')
+    expect(unresolvedRow.textContent).not.toContain('¥')
+  })
+
+  it('keeps a hidden historical relay available in both pricing settings selectors', async () => {
+    const origin = `https://${RELAY}`
+    const name = `当前配置中无此渠道 · ${origin}`
+    stubFetch({ ...statsStub(), channelStatus: { [`site:${origin}`]: 'missing' } })
+    await openDashboard()
+    fireEvent.click(screen.getByTestId('billing-tab-settings'))
+    const toggle = await screen.findByTestId(`billing-channel-toggle-${name}`)
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+
+    const picker = screen.getByTestId('billing-price-picker') as HTMLSelectElement
+    expect([...picker.options].some(o => o.textContent?.includes(origin) && o.textContent.includes('flash'))).toBe(true)
+    const card = screen.getByTestId('billing-relay-group-cost')
+    expect([...card.querySelectorAll('option')].some(o => o.textContent?.includes(origin) && o.textContent.includes('flash'))).toBe(true)
+    expect(card.textContent).toMatch(/缺少计价依据\s*2/)
   })
 
   it('用量分区的模型行标注该模型走过的通道', async () => {

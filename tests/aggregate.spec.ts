@@ -143,6 +143,32 @@ describe('web search estimate (#15)', () => {
     expect(tiered).toBe(2)
   })
 
+  it('merges persisted search subtotals using each deleted-log row’s own estimation rate', async () => {
+    const day = dayStamp(1_000)
+    const key = 'direct:deepseek'
+    const makeLegacy = (id: string, rate: number, foldVersion: number): UsageLedgerSession => {
+      const cell = { ...emptyUsage(), calls: 3, searchCalls: 2, input: 1e6, cacheMiss: 1e6, cost: 5 + 2 * rate }
+      const parts = configFingerprint(new Set(), undefined, {}, rate).split('|')
+      return { id, foldVersion, fingerprint: parts.slice(0, foldVersion === 10 ? 4 : 7).join('|'),
+        fold: { ...legacyFold(), total: cell, byDay: { [day]: cell }, byModel: { flash: cell }, byDayModels: { [day]: { flash: cell } },
+          byDayModelsSite: { [day]: { flash: { [key]: cell } } } } }
+    }
+    const rows = [makeLegacy('old-a', 0.03, 10), makeLegacy('old-b', 0.01, FOLD_VERSION)]
+    const read = async () => createUsageAggregator(fakePersistence({ live: [searchRequest(1, 1_000)] }),
+      { ledger: fakeLedgerStore(rows).store, searchCallEstimateCny: 0.25 }).aggregate()
+    const doc = await read()
+    for (const cell of [doc.total, doc.byDay[day], doc.byModel.flash, doc.byDayModels[day]?.flash, doc.byDayModelsSite?.[day]?.flash?.[key]]) {
+      expect(cell?.searchCalls).toBe(5)
+      expect(cell?.searchCostCny).toBeCloseTo(0.33, 12)
+      expect(cell?.cost).toBeCloseTo(10.33, 12)
+    }
+    // Unknown historic rate mixed with known fees stays indeterminate after merging.
+    delete rows[0]!.fingerprint
+    const ambiguous = await read()
+    expect(ambiguous.byDayModelsSite?.[day]?.flash?.[key]?.searchCostCny).toBeNull()
+    expect(ambiguous.total.cost).toBeCloseTo(10.33, 12)
+  })
+
   it('estimate 0 still counts the call but adds no cost', () => {
     const fold = foldSession([searchRequest(1, 1_000)], new Set(), undefined, {}, 0)
     expect(fold.total.searchCalls).toBe(1)
@@ -193,7 +219,7 @@ describe('byDayModelsSite (issue #16)', () => {
     expect(directCell?.officialCalls).toBe(0)
 
     const notExempted = foldSession(events, new Set())
-    expect(notExempted.byDayModelsSite.get(day)?.get('grok')?.get('unknown')?.calls).toBe(1)
+    expect(notExempted.byDayModelsSite.get(day)?.get('grok')?.get('unresolved:grok-build')?.calls).toBe(1)
   })
 })
 
@@ -258,7 +284,7 @@ describe('known adapter providers (workbuddy)', () => {
     // 这条断言同时守住「不猜通道」的边界——加名单是显式行为，不是前缀/模式匹配。
     const events: SessionEvent[] = [header(1, 'deepseek-v4.1-flash', 'some-other-plugin'), message(2, 2_000, USAGE)]
     const fold = foldSession(events, new Set())
-    expect(fold.bySite.has('unknown')).toBe(true)
+    expect(fold.bySite.has('unresolved:some-other-plugin')).toBe(true)
     expect(fold.total.cost).toBe(0)
   })
 
@@ -309,8 +335,8 @@ describe('no workbuddy installed (known-adapter isolation)', () => {
     expect(fold.bySite.get('direct:kimi-coding')?.cost).toBe(0)
     expect(fold.bySite.get('direct:kimi-coding')?.calls).toBe(1)
     // 形态 4：名单外配置外 provider 仍 unknown 记 0（issue #82 语义不动）。
-    expect(fold.bySite.get('unknown')?.calls).toBe(1)
-    expect(fold.bySite.get('unknown')?.cost).toBe(0)
+    expect(fold.bySite.get('unresolved:some-other-plugin')?.calls).toBe(1)
+    expect(fold.bySite.get('unresolved:some-other-plugin')?.cost).toBe(0)
     // 名单绝不给非 workbuddy 通道发 direct 归位。
     expect(fold.bySite.has(`direct:${siteProvider}`)).toBe(siteProvider.startsWith('workbuddy'))
   }
@@ -775,8 +801,9 @@ describe('relay site attribution (P0-2)', () => {
   it('normalizes a baseURL to its origin', () => {
     expect(siteOriginOf('https://relay.example.com/v1')).toBe('https://relay.example.com')
     expect(siteOriginOf('http://gateway.acme.example:8080/path')).toBe('http://gateway.acme.example:8080')
-    // 非法的 URL 原样回退（不抛错）。
-    expect(siteOriginOf('not-a-url')).toBe('not-a-url')
+    expect(siteOriginOf('not-a-url')).toBe('')
+    expect(siteOriginOf('file:///private/key')).toBe('')
+    expect(siteOriginOf('https://user:SECRET@relay.test/path?key=SECRET')).toBe('https://relay.test')
   })
 
   it('classifies a route as site / direct / unknown from the provider routes dict', () => {
@@ -795,7 +822,7 @@ describe('relay site attribution (P0-2)', () => {
   it('keys site buckets stably for the dashboard', () => {
     expect(siteBucketKey({ kind: 'site', origin: 'https://relay.example.com', provider: 'relay-a' })).toBe('site:https://relay.example.com')
     expect(siteBucketKey({ kind: 'direct', provider: 'deepseek' })).toBe('direct:deepseek')
-    expect(siteBucketKey({ kind: 'unknown', provider: 'whatever' })).toBe('unknown')
+    expect(siteBucketKey({ kind: 'unknown', provider: 'whatever' })).toBe('unresolved:whatever')
   })
 
   it('folds each call into its site bucket keyed by origin', () => {
@@ -823,7 +850,65 @@ describe('relay site attribution (P0-2)', () => {
     const stats = await aggregateUsage(
       fakePersistence({ s1: [header(1, 'deepseek-v4-flash', 'missing-route'), message(2, Date.UTC(2026, 7, 15, 4, 0, 0), USAGE)] }),
     )
-    expect(stats.bySite?.['unknown']?.calls).toBe(1)
+    expect(stats.bySite?.['unresolved:missing-route']?.calls).toBe(1)
+  })
+
+  it('separates unresolved IDs from calls without source evidence and recognizes registry outages', async () => {
+    const logs = fakePersistence({
+      noSource: [message(1, 1_000, USAGE)],
+      first: [header(1, 'flash', 'old-alpha'), message(2, 2_000, USAGE)],
+      second: [header(1, 'flash', 'old-beta'), message(2, 3_000, USAGE), message(3, 4_000, USAGE)],
+    })
+    const resolveRoutes = () => ({})
+    const stats = await aggregateUsage(logs, { resolveRoutes, resolveRegisteredProviders: () => new Set(['active']) })
+    expect(stats.channelStatus).toEqual({ 'unresolved:old-alpha': 'missing', 'unresolved:old-beta': 'missing' })
+    expect(stats.bySite?.unknown?.calls).toBe(1)
+    expect(stats.bySite?.['unresolved:old-alpha']).toMatchObject({ calls: 1, input: 920, output: 50, cost: 0 })
+    expect(stats.bySite?.['unresolved:old-beta']).toMatchObject({ calls: 2, input: 1840, output: 100, cost: 0 })
+    const unavailable = await aggregateUsage(logs, { resolveRoutes, resolveRegisteredProviders: () => undefined })
+    expect(unavailable.channelStatus).toEqual({ 'unresolved:old-alpha': 'unverified', 'unresolved:old-beta': 'unverified' })
+    expect(unavailable.bySite).toEqual(stats.bySite)
+  })
+
+  it('keeps archived origins and recorded amounts when source settings change or become unreadable', async () => {
+    const fold = legacyFold()
+    const site = 'site:https://old.example:8443'
+    fold.bySite = { [site]: { ...fold.total, cost: 7 }, unknown: { ...fold.total, cost: 0 } }
+    const ledger = fakeLedgerStore([{ id: 'archive', fold, updatedAt: 1 }]).store
+    const resolveRegisteredProviders = () => new Set(['live-route'])
+    const stats = await aggregateUsage(fakePersistence({}), { ledger, resolveRoutes: () => ({}), resolveRegisteredProviders })
+    expect(stats.channelStatus).toEqual({ [site]: 'missing' })
+    expect(stats.bySite?.[site]).toMatchObject({ calls: 2, cost: 7 })
+    const unavailable = await aggregateUsage(fakePersistence({}), { ledger, resolveRoutes: () => undefined, resolveRegisteredProviders })
+    expect(unavailable.channelStatus).toEqual({ [site]: 'unverified' })
+    expect(unavailable.bySite).toEqual(stats.bySite)
+  })
+
+  it('redacts historical endpoint keys and preserves their costs when safe keys collide', async () => {
+    const { sanitizeSnapshotSources } = await import('../src/routes/usage-stats.ts')
+    const fold = legacyFold()
+    const sites = {
+      'site:https://user:SECRET@old.example/v1?token=SECRET': { ...fold.total, cost: 7 },
+      'site:https://old.example:443/SECRET': { ...fold.total, cost: 3 },
+      'site:SECRET/invalid': { ...fold.total, cost: 2 },
+      'direct:sk-SECRET': { ...fold.total, cost: 4 },
+    }
+    fold.bySite = sites
+    fold.byDayModelsSite = { day: { flash: sites } }
+    const archive = await aggregateUsage(fakePersistence({}), { ledger: fakeLedgerStore([{ id: 'archived', fold, updatedAt: 1 }]).store })
+    const snapshot = sanitizeSnapshotSources({ bySite: sites, byDayModelsSite: fold.byDayModelsSite, byTurn: [{ scheduleSource: 'direct:sk-SECRET' }] })
+    for (const doc of [snapshot, archive]) {
+      expect(JSON.stringify(doc)).not.toContain('SECRET')
+      expect(doc.bySite).toMatchObject({ 'site:https://old.example': { calls: 4, cost: 10 }, unknown: { calls: 4, cost: 6 } })
+      expect(doc.byDayModelsSite).toMatchObject({ day: { flash: { 'site:https://old.example': { calls: 4, cost: 10 }, unknown: { calls: 4, cost: 6 } } } })
+    }
+  })
+
+  it('uses positive partial registry evidence while marking other channels unverified', async () => {
+    const logs = fakePersistence({ present: [header(1, 'flash', 'part-a'), message(2, 1_000, USAGE)], missing: [header(1, 'flash', 'part-b'), message(2, 1_001, USAGE)] })
+    const doc = await aggregateUsage(logs, { resolveChannelInventory: () => ({ routes: {}, registered: new Set(['part-a']), settingsComplete: true, registryComplete: false }) })
+    expect(doc.bySite?.['direct:part-a']?.cost).toBeGreaterThan(0)
+    expect(doc.channelStatus).toEqual({ 'unresolved:part-b': 'unverified' })
   })
 
   it('records zero cost for unknown channels while tokens still count (issue #82)', () => {
@@ -837,8 +922,8 @@ describe('relay site attribution (P0-2)', () => {
     expect(fold.total.calls).toBe(1)
     expect(fold.total.cost).toBe(0)
     expect(fold.total.input).toBeGreaterThan(0)
-    expect(fold.bySite.get('unknown')?.cost ?? 0).toBe(0)
-    expect(fold.bySite.get('unknown')?.calls).toBe(1)
+    expect(fold.bySite.get('unresolved:missing-route')?.cost ?? 0).toBe(0)
+    expect(fold.bySite.get('unresolved:missing-route')?.calls).toBe(1)
     expect(fold.unpricedModels.size).toBe(0)
   })
 
@@ -855,7 +940,7 @@ describe('relay site attribution (P0-2)', () => {
     expect(fold.total.calls).toBe(2)
     expect(fold.total.cost).toBeGreaterThan(0)
     expect(fold.total.cost).toBe(fold.bySite.get('direct:deepseek-official')?.cost ?? -1)
-    expect(fold.bySite.get('unknown')?.cost ?? 0).toBe(0)
+    expect(fold.bySite.get('unresolved:missing-route')?.cost ?? 0).toBe(0)
   })
 })
 
@@ -2254,8 +2339,8 @@ describe('registered adapter providers home to direct (issue #91)', () => {
       resolveRegisteredProviders: () => new Set(['commandcode']),
     })
 
-    expect(stats.bySite?.unknown?.calls).toBe(1)
-    expect(stats.bySite?.unknown?.cost ?? 0).toBe(0)
+    expect(stats.bySite?.['unresolved:ghost-provider']?.calls).toBe(1)
+    expect(stats.bySite?.['unresolved:ghost-provider']?.cost ?? 0).toBe(0)
     expect(stats.bySite?.['direct:commandcode']).toBeUndefined()
   })
 
@@ -2278,12 +2363,31 @@ describe('registered adapter providers home to direct (issue #91)', () => {
       registered = new Set()
       vi.advanceTimersByTime(AGGREGATE_TTL_MS + 1000)
       const after = await aggregator.aggregate()
-      expect(after.bySite?.unknown?.calls).toBe(1)
-      expect(after.bySite?.unknown?.cost ?? 0).toBe(0)
+      expect(after.bySite?.['unresolved:commandcode']?.calls).toBe(1)
+      expect(after.bySite?.['unresolved:commandcode']?.cost ?? 0).toBe(0)
       expect(after.bySite?.['direct:commandcode']).toBeUndefined()
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('refolds when a direct route without a baseURL appears and disappears in settings', async () => {
+    vi.useFakeTimers()
+    try {
+      let routes: Record<string, {}> = {}
+      const aggregator = createUsageAggregator(fakePersistence({
+        cc: adapterLog(0, 'commandcode', 'deepseek/deepseek-v4.1-flash'),
+      }), { resolveRoutes: () => routes, resolveRegisteredProviders: () => new Set() })
+      expect((await aggregator.aggregate()).bySite?.['unresolved:commandcode']?.cost).toBe(0)
+      routes = { commandcode: {} }
+      vi.advanceTimersByTime(AGGREGATE_TTL_MS + 1)
+      expect((await aggregator.aggregate()).bySite?.['direct:commandcode']?.cost).toBeGreaterThan(0)
+      routes = {}
+      vi.advanceTimersByTime(AGGREGATE_TTL_MS + 1)
+      const replay = await aggregator.aggregate()
+      expect(replay.bySite?.['unresolved:commandcode']).toMatchObject({ calls: 1, cost: 0 })
+      expect(replay.channelStatus?.['unresolved:commandcode']).toBe('missing')
+    } finally { vi.useRealTimers() }
   })
 
   it('queries the registry at most once per aggregation round', async () => {

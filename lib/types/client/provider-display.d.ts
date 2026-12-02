@@ -6,6 +6,8 @@
  * → 英文显示名」的映射表（大写字面量作为 key，非中文/未收录名原样返回），
  * 供 JSX 渲染层在做语言切换时调用。
  */
+import { type HistoricalChannelStatus } from '../pricing-shared.ts';
+import type { UsageBillingKey } from './locales.ts';
 type ProviderLang = 'zh' | 'en';
 /**
  * 把厂商显示名按界面语言本地化：中文名映射成英文，其余（已是英文 / 未收录 /
@@ -22,6 +24,8 @@ export declare function localizeProviderName(name: string, lang: ProviderLang): 
  * @returns 未知路由桶返回 undefined（渲染层用 locale 文案兜底）。
  */
 export declare function channelDisplayName(siteKey: string, lang?: ProviderLang): string | undefined;
+/** Historical labels retain the full origin/route to keep different sources distinguishable. */
+export declare function usageChannelName(key: string, lang: ProviderLang, status: HistoricalChannelStatus | undefined, t: (key: UsageBillingKey) => string): string;
 /**
  * 拆 direct 通道显示名的「直连 · X」前缀，返回路由名 X。
  * @param displayName - channelDisplayName 的产物；官方直连（DeepSeek 官方）等非 direct 前缀名不匹配。

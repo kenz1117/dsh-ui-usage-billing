@@ -9,6 +9,7 @@
     "src/client",
     "src/css-modules.d.ts",
     "src/pricing-shared.ts",
+    "src/search-cost.ts",
     "src/task-queue-shared.ts",
     "src/peak-schedule.ts",
     "src/silent.ts"

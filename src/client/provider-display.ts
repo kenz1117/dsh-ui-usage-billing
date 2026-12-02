@@ -7,6 +7,9 @@
  * 供 JSX 渲染层在做语言切换时调用。
  */
 
+import { safeSiteKey, type HistoricalChannelStatus } from '../pricing-shared.ts'
+import type { UsageBillingKey } from './locales.ts'
+
 type ProviderLang = 'zh' | 'en'
 
 /** 中文厂商显示名 → 英文显示名；未收录的中文名不在表内，原样返回。 */
@@ -89,12 +92,14 @@ function hostOf(origin: string): string {
  * @returns 未知路由桶返回 undefined（渲染层用 locale 文案兜底）。
  */
 export function channelDisplayName(siteKey: string, lang: ProviderLang = 'zh'): string | undefined {
+  siteKey = safeSiteKey(siteKey)
   if (siteKey.startsWith('site:')) {
     const origin = siteKey.slice('site:'.length)
     const builtin = CHANNEL_NAMES[origin]
     if (builtin !== undefined) return lang === 'en' ? CHANNEL_NAMES_EN[builtin] ?? builtin : builtin
     return hostOf(origin)
   }
+  if (siteKey.startsWith('unresolved:')) return siteKey.slice('unresolved:'.length)
   if (siteKey.startsWith('direct:')) {
     const provider = siteKey.slice('direct:'.length)
     // 内置官方直连（不经 llm-pi-ai 网关，路由表里没有它的配置行）统一显示官方名，
@@ -108,6 +113,19 @@ export function channelDisplayName(siteKey: string, lang: ProviderLang = 'zh'): 
     return `${lang === 'en' ? 'Direct' : '直连'} · ${provider}`
   }
   return undefined
+}
+
+/** Historical labels retain the full origin/route to keep different sources distinguishable. */
+export function usageChannelName(key: string, lang: ProviderLang, status: HistoricalChannelStatus | undefined, t: (key: UsageBillingKey) => string): string {
+  key = safeSiteKey(key)
+  if (key === 'unknown') return t('channelUnknown')
+  const state = status?.[key] ?? (key.startsWith('unresolved:') ? 'unverified' : undefined)
+  if (state === 'missing' || state === 'unverified') {
+    const identity = key.slice(key.indexOf(':') + 1)
+    const label = key.startsWith('direct:') ? `${lang === 'en' ? 'Direct' : '直连'} · ${identity}` : identity
+    return `${t(state === 'missing' ? 'missingChannelTag' : 'unverifiedChannelTag')} · ${label}`
+  }
+  return channelDisplayName(key, lang) ?? t('channelUnknown')
 }
 
 /** direct 桶显示名的前缀（中英）——与上面 direct 分支的拼装保持一致。 */

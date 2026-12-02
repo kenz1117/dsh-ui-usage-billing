@@ -58,6 +58,10 @@ export type UsageBillingKey =
   | 'directTag'
   | 'relayTag'
   | 'unknownTag'
+  | 'missingChannelTag'
+  | 'unverifiedChannelTag'
+  | 'channelUsageTooltip'
+  | 'costUnavailable'
   | 'unknownChannelHint'
   | 'planCountUnit'
   | 'actual'
@@ -183,6 +187,8 @@ export type UsageBillingKey =
   | 'userPricesHint'
   | 'userPriceSave' | 'priceSaved'
   | 'userPriceEditIdentity'
+  | 'priceFromConfig' | 'priceNotConfigured' | 'priceConfigUnknown' | 'priceFromHistory' | 'priceSearchCount' | 'priceSearchHint' | 'priceSearchRate' | 'priceOptionsHint'
+  | 'priceCatalogToggle' | 'pricePickerUsed' | 'pricePickerEmpty' | 'priceSourceNoSite' | 'priceMissingScopeHint' | 'priceEditModelWide'
   | 'pricePicker' | 'priceModelsPartial' | 'priceModelsPending' | 'priceModelDefault' | 'priceIncomplete' | 'priceUnpriced'
   | 'userPriceModel'
   | 'userPriceSource'
@@ -537,7 +543,11 @@ export const zh: Record<UsageBillingKey, string> = {
   'directTag': '直连',
   'relayTag': '中转',
   'unknownTag': '未知',
-  'unknownChannelHint': '通道未在插件配置中注册，支出主体无法核实，费用不计入口径，仅统计用量。',
+  'costUnavailable': '费用不可确认',
+  'missingChannelTag': '当前配置中无此渠道',
+  'unverifiedChannelTag': '通道清单不可用',
+  'channelUsageTooltip': '{name} · {calls} 次调用 · {tokens} token · {cost}',
+  'unknownChannelHint': '支出主体无法核实，仅统计用量。',
   'planCountUnit': '套餐',
   'actual': '实际',
   'pricing': '模型单价表',
@@ -660,8 +670,16 @@ export const zh: Record<UsageBillingKey, string> = {
   'userPricesHint': '为未收录或变价模型填入实付单价，总览与日趋势按此重估；模型可用下拉候选（目录键或模型 id）；来源留空=该模型默认价，填入中转站域名=仅该来源的同名模型用此价（协议可省）；低谷价三栏填后按峰/谷混合估算，留空=平档',
   'userPriceSave': '保存', 'priceSaved': '已保存',
   'userPriceEditIdentity': '编辑模型和来源',
+  'priceFromConfig': '已配置', 'priceNotConfigured': '未配置', 'priceConfigUnknown': '配置状态待确认', 'priceFromHistory': '有调用记录',
+  'priceSearchCount': 'DeepSeek 联网搜索 {searches}/{calls} 次',
+  'priceSearchHint': 'DSH 的联网搜索也会记入模型历史。搜索日志没有 Token 用量，费用按请求次数估算。',
+  'priceSearchRate': '当前设置为每次 ¥{rate}，历史估算按当时的设置。',
+  'priceOptionsHint': '带通道或站点的选项按该来源判断配置状态。目录中的模型默认价按任一来源判断。来源留空时，单价适用于该模型没有单独设价的来源。',
+  'priceCatalogToggle': '包含价格目录模型', 'pricePickerUsed': '选择已配置或已用模型', 'pricePickerEmpty': '暂无可选模型，可手动添加',
   'pricePicker': '选择已配置、已用或目录模型', 'priceModelsPartial': '部分模型配置读取失败，将自动重试。', 'priceModelsPending': '正在读取模型配置…',
-  'priceModelDefault': '模型默认价', 'priceIncomplete': '此行未保存。请填写模型和非负单价（免费填 0，低谷价可整组留空），并检查模型与来源是否重复。', 'priceUnpriced': '未定价',
+  'priceMissingScopeHint': '这条历史记录没有站点地址，无法单独补价。模型通用价会影响其他来源。', 'priceEditModelWide': '编辑此模型的通用价',
+  'priceSourceNoSite': '无站点地址',
+  'priceModelDefault': '模型默认价', 'priceIncomplete': '此行未保存。请填写模型和非负单价（免费填 0，低谷价可整组留空），并检查模型与来源是否重复。', 'priceUnpriced': '目录无价',
   'userPriceModel': '模型',
   'userPriceSource': '来源（中转站域名）',
   'userPriceSourceHint': '留空=默认价，或 https://api.中转站.com',
@@ -1017,7 +1035,11 @@ export const en: Record<UsageBillingKey, string> = {
   'directTag': 'Direct',
   'relayTag': 'Relay',
   'unknownTag': 'Unknown',
-  'unknownChannelHint': 'Channel is not registered in the plugin config; the spending party cannot be verified, so cost stays out of the totals while usage is still counted.',
+  'costUnavailable': 'Cost unavailable',
+  'missingChannelTag': 'Channel absent from current configuration',
+  'unverifiedChannelTag': 'Channel registry unavailable',
+  'channelUsageTooltip': '{name} · {calls} calls · {tokens} tokens · {cost}',
+  'unknownChannelHint': 'Usage is counted. The payer cannot be verified, so the cost is unavailable.',
   'planCountUnit': 'plan(s)',
   'actual': 'Actual',
   'pricing': 'Model pricing',
@@ -1140,8 +1162,16 @@ export const en: Record<UsageBillingKey, string> = {
   'userPricesHint': 'Enter actual per-1M-token prices; main views are re-costed. Pick a model key from the dropdown candidates. Leave source empty for the model default, or enter a relay origin (protocol optional) to price only that source. Fill all three off-peak fields for peak/off-peak estimation; leave them empty for flat pricing.',
   'userPriceSave': 'Save', 'priceSaved': 'Saved',
   'userPriceEditIdentity': 'Edit model and source',
+  'priceFromConfig': 'Configured', 'priceNotConfigured': 'Not configured', 'priceConfigUnknown': 'Configuration status unknown', 'priceFromHistory': 'Previously called',
+  'priceSearchCount': 'DeepSeek web search on {searches}/{calls} calls',
+  'priceSearchHint': 'DSH web searches appear in model history. Search requests have no recorded token usage and their cost is estimated per call.',
+  'priceSearchRate': 'The current estimate is ¥{rate} per call. History uses the rate recorded at the time.',
+  'priceOptionsHint': 'A channel or site shows configuration for that source. A catalog model default shows whether any source has that model. A price saved without a source applies wherever the model has no source-specific rate.',
+  'priceCatalogToggle': 'Include price catalog models', 'pricePickerUsed': 'Choose a configured or used model', 'pricePickerEmpty': 'No models available. Add one manually.',
   'pricePicker': 'Choose a configured, used or catalog model', 'priceModelsPartial': 'Some configured models could not be loaded. Retrying automatically.', 'priceModelsPending': 'Loading configured models…',
-  'priceModelDefault': 'Model default', 'priceIncomplete': 'Row not saved. Enter a model and nonnegative rates (0 for free), complete or clear the off-peak band, and check for a duplicate model and source.', 'priceUnpriced': 'Unpriced',
+  'priceMissingScopeHint': 'No site was recorded for this channel. A model-wide price will apply to other sources.', 'priceEditModelWide': 'Edit model-wide price',
+  'priceSourceNoSite': 'No recorded site',
+  'priceModelDefault': 'Model default', 'priceIncomplete': 'Row not saved. Enter a model and nonnegative rates (0 for free), complete or clear the off-peak band, and check for a duplicate model and source.', 'priceUnpriced': 'No catalog price',
   'userPriceModel': 'Model',
   'userPriceSource': 'Source (relay origin)',
   'userPriceSourceHint': 'Empty = default; e.g. https://api.relay.com',
