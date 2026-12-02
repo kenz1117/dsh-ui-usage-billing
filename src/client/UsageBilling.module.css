@@ -4606,6 +4606,11 @@ span.bandDot { cursor: default; }
 
 .settingsLayout { display: block; }
 
+/* 弹窗的一级栏目位于滚动区外，让设置导航从紧挨栏目的位置开始吸顶。 */
+.dashboardModal .dashboardBody:has(> .tabPanel > .settingsLayout) {
+  padding-top: 0;
+}
+
 .settingsNav {
   position: sticky;
   top: 0;
@@ -4616,7 +4621,7 @@ span.bandDot { cursor: default; }
   padding: 4px 0 10px;
   margin-bottom: 12px;
   border-bottom: 1px solid var(--ds-border);
-  background: var(--dsb);
+  background: var(--dsw-alias-bg-layer-2);
 }
 
 .settingsNavItem {

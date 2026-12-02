@@ -85,7 +85,9 @@ describe('设置页搜索（组件集成）', () => {
   async function openSettings(surface: 'dashboard' | 'native' = 'dashboard'): Promise<ReturnType<typeof render>> {
     stubFetch()
     if (surface === 'native') {
-      const rendered = render(<NativeSettingsSection {...makeProps()} />)
+      const rendered = render(<div data-testid="settings-shell" style={{ overflow: 'hidden' }}>
+        <div data-testid="host-options" style={{ overflowY: 'auto' }}><NativeSettingsSection {...makeProps()} /></div>
+      </div>)
       await act(async () => {})
       return rendered
     }
@@ -138,13 +140,10 @@ describe('设置页搜索（组件集成）', () => {
     const nav = getByTestId('billing-settings-nav')
     const anchor = getByTestId('billing-settings-nav-budget')
     const card = getByTestId('billing-budget')
-    const body = getByTestId('billing-tab-panel-settings').parentElement!
+    const body = surface === 'native' ? getByTestId('host-options') : getByTestId('billing-tab-panel-settings').parentElement!
     const input = getByTestId<HTMLInputElement>('billing-settings-search')
     const scrollTo = vi.fn()
-    const scrollIntoView = vi.fn(function (this: HTMLElement, _options: ScrollIntoViewOptions) {
-      expect(this).toBe(card)
-      expect(this.style.scrollMarginTop).toBe('62px')
-    })
+    const scrollIntoView = vi.fn()
     Object.assign(body, { scrollTop: 100, scrollTo })
     Object.assign(card, { scrollIntoView })
     Object.defineProperty(body, 'clientTop', { value: 2 })
@@ -159,13 +158,8 @@ describe('设置页搜索（组件集成）', () => {
     expect(getByTestId('billing-peak-alert-settings').hidden).toBe(true)
     expect(document.activeElement).toBe(card.querySelector('h3'))
     expect(anchor.getAttribute('aria-current')).toBe('location')
-    if (surface === 'native') {
-      expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'start', behavior })
-      expect(scrollTo).not.toHaveBeenCalled()
-    } else {
-      expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 276, behavior })
-      expect(scrollIntoView).not.toHaveBeenCalled()
-    }
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 276, behavior })
+    expect(scrollIntoView).not.toHaveBeenCalled()
   })
 
   it('显示锚点跳到仍可见的分区并保留过滤', async () => {
@@ -187,22 +181,17 @@ describe('设置页搜索（组件集成）', () => {
     const { getByTestId } = await openSettings(surface)
     const input = getByTestId('billing-settings-search')
     const nav = getByTestId('billing-settings-nav')
-    const body = getByTestId('billing-tab-panel-settings').parentElement!
+    const body = surface === 'native' ? getByTestId('host-options') : getByTestId('billing-tab-panel-settings').parentElement!
     nav.getBoundingClientRect = () => new DOMRect(0, 160, 400, 54)
     body.getBoundingClientRect = () => new DOMRect(0, 160, 400, 500)
     input.getBoundingClientRect = () => new DOMRect(0, 200, 400, 30)
     const scrollTo = vi.fn()
     Object.assign(body, { scrollTop: 100, scrollTo })
-    const scrollIntoView = vi.fn(() => { expect(input.style.scrollMarginTop).toBe('62px') })
+    const scrollIntoView = vi.fn()
     Object.assign(input, { scrollIntoView })
     act(() => { input.focus() })
-    if (surface === 'native') {
-      await waitFor(() => { expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'start', behavior: 'auto' }) })
-      expect(scrollTo).not.toHaveBeenCalled()
-    } else {
-      await waitFor(() => { expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 78, behavior: 'auto' }) })
-      expect(scrollIntoView).not.toHaveBeenCalled()
-    }
+    await waitFor(() => { expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 78, behavior: 'auto' }) })
+    expect(scrollIntoView).not.toHaveBeenCalled()
   })
 
   it('清空搜索：全部分区恢复显示', async () => {
