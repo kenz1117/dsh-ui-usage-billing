@@ -130,12 +130,12 @@
 
 ## 🚀 快速开始
 
-当前维护 DSH `0.1.2-alpha.1` ~ `0.2.3-alpha.3` 的一份代码。正式版与预览版共享同一兼容矩阵：正式版使用 npm `latest`，预览版使用 `alpha`。当前 `latest` 指向 `1.8.12` 正式版（= `1.8.11` 全部条目 + 独立峰谷时段 / 补价候选与来源价口径 / 悬浮卡可归属余额 / 登录钱包独立行 / 设置页吸顶导航）；`alpha` 指向 `1.8.3-alpha.18`（内容 = `1.8.12` + issue #141 宿主内置 DeepSeek 通道按通道 id 归属钱包 + issue #143 低谷队列候选为空时按根因分层提示），下一轮预览从 `1.8.3-alpha.19` 起。
+当前维护 DSH `0.1.2-alpha.1` ~ `0.2.3-alpha.3` 的一份代码。正式版与预览版共享同一兼容矩阵：正式版使用 npm `latest`，预览版使用 `alpha`。当前 `latest` 指向 `1.8.13` 正式版（= `1.8.12` + 已验收的 `1.8.3-alpha.17` / `.18` + PR #147 / #142 与 issue #145 / #146 的界面修复）；`alpha` 仍指向 `1.8.3-alpha.18`（其内容已由本正式版覆盖），下一轮预览从 `1.8.3-alpha.19` 起。
 
 `dsh plugin add` 需要显式 `--profile`，且建议钉具体版本号，避免包管理器的发布冷静期解析到其他版本。当前正式版安装命令：
 
 ```sh
-dsh plugin --profile web add npm:@kenz1117/dsh-ui-usage-billing@1.8.11
+dsh plugin --profile web add npm:@kenz1117/dsh-ui-usage-billing@1.8.13
 ```
 
 默认安装也可使用 `@latest`。可用 `dsh --version` 或 `npm ls -g @deepseek-ai/dsh` 确认宿主版本。
@@ -295,7 +295,7 @@ pnpm run build     # tsc -b && tsdown，产出 lib/index.js 与 lib/client.js
 
 ## 📦 发布
 
-本包为独立 npm 包，只维护一份 `main` 代码。正式版使用非预发布版本号并切 `latest`，预览版使用预发布版本号并切 `alpha`；当前 `latest` 指向 `1.8.12` 正式版，`alpha` 指向 `1.8.3-alpha.18`，详见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+本包为独立 npm 包，只维护一份 `main` 代码。正式版使用非预发布版本号并切 `latest`，预览版使用预发布版本号并切 `alpha`；当前 `latest` 指向 `1.8.13` 正式版，`alpha` 仍指向 `1.8.3-alpha.18`，详见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
 ```sh
 pnpm test && pnpm run build   # 发版前全量测试 + 构建
@@ -310,7 +310,7 @@ npm dist-tag add @kenz1117/dsh-ui-usage-billing@<版本> latest  # 正式版
 
 - **权限等级：high**：读取持久会话日志（文件）、访问多厂商官方 / 订阅 / 余额 / 定价 API（网络）、经凭据 seam 读取 `apiKeyEnv`（凭据）、写入 harness home 下的账本、快照与任务队列（持久状态）。插件自身**不含**命令执行 / Shell；仅用户显式入队时才经宿主创建会话并提交 Prompt，Agent 的工具调用仍由宿主原有权限与审批控制。
 - **更新通道：`user-reviewed`**：本插件具备文件 / 网络 / 凭据能力，DSH STORE 采用每次安装需本机人工确认的通道；安装前请复核仓库、固定 Commit、生命周期脚本与影响范围。
-- **兼容范围**：当前 `main` 的正式版与预览版共享同一兼容矩阵，适配 DSH `0.1.2-alpha.1` ~ `0.2.3-alpha.3`，共 41 项逐版本声明。当前正式版为 `1.8.12`（npm `latest`，= `1.8.11` 全部条目 + 独立峰谷时段 / 补价候选与来源价口径 / 悬浮卡可归属余额 / 登录钱包独立行 / 设置页吸顶导航），预览通道为 `1.8.3-alpha.18`（npm `alpha`，内容 = 正式版 + issue #141 宿主内置 DeepSeek 通道按通道 id 归属钱包 + issue #143 低谷队列候选为空时按根因分层提示）。发行通道与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。Node.js `^22.19.0 || >=24.0.0`。
+- **兼容范围**：当前 `main` 的正式版与预览版共享同一兼容矩阵，适配 DSH `0.1.2-alpha.1` ~ `0.2.3-alpha.3`，共 41 项逐版本声明。当前正式版为 `1.8.13`（npm `latest`，= `1.8.12` + 已验收的 `1.8.3-alpha.17` / `.18` + PR #147 / #142 与 issue #145 / #146 的界面修复），预览通道仍为 `1.8.3-alpha.18`（npm `alpha`，其内容已由本正式版覆盖）。发行通道与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。Node.js `^22.19.0 || >=24.0.0`。
 - **生命周期**：无 `preinstall` / `install` / `postinstall` / `prepare`（安装即用）。
 - **不冒用官方**：仅新增自有 entry id `ui-usage-billing`；对 `@deepseek-ai/dsh-*` 仅为 `peerDependencies` 依赖（不重复安装 / 不替换 / 不遮蔽官方组件），包名使用第三方命名空间 `@kenz1117/*`。
 - **打包产物**：运行文件 `lib/*` 与 `cordis.patch.yml` 已随固定 Commit 提交并声明在 `files`。
@@ -363,6 +363,8 @@ npm dist-tag add @kenz1117/dsh-ui-usage-billing@<版本> latest  # 正式版
 - [@yuxu4468-hash](https://github.com/yuxu4468-hash) — 中转站裸模型 id 计费补录：Grok 4.5/4.6、GPT-5.5、GPT-6.1 Sol、Claude Opus 4.7/4.8、Fable 5（PR #87），GPT 绘图模型 `gpt-image-2` / `gpt-image-2.5-sunburst`（PR #88）
 - [@JinruiWang](https://github.com/JinruiWang) — workbuddy adapter 通道计价与「折叠早于实时价目表」双口径修复：已知通道名单、惰性补折三门（账本 / cache 命中 / 增量游标）与 stable-stamp 复现测试（issue #90）
 - [@gitfangj](https://github.com/gitfangj) — `sync.sh` 在 macOS 缺省 bash 3.2 下的花括号变量兼容修复
+- [@Calorios](https://github.com/Calorios) — 独立峰谷时段、补价候选与来源价、悬浮卡余额归属、登录钱包与设置页吸顶导航（PR #134 ~ #138），设置导航的面板底色与滚动容器修正（PR #142）
+- [@python-rust](https://github.com/python-rust) — 仪表盘弹窗被宿主 Modal 默认样式压窄的层叠修复（issue #146、PR #147）
 
 </details>
 

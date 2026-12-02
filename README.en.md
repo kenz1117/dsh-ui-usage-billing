@@ -131,12 +131,12 @@ Settings are stored in `DSH_HOME/.dsh-usage-peak-schedule.json`, configurable vi
 
 ## 🚀 Quick start
 
-One codebase currently supports DSH `0.1.2-alpha.1` through `0.2.3-alpha.3`. Stable and preview releases share the same compatibility matrix: stable releases use npm `latest`, while previews use `alpha`. npm `latest` currently points to the stable `1.8.12` release (everything in `1.8.11` plus per-source peak/valley schedules, pricing-picker candidates and source prices, attributable floating-card balances, a separate sign-in wallet row, and a sticky settings nav); `alpha` points to `1.8.3-alpha.18` (content = `1.8.12` plus issue #141 — the host built-in DeepSeek channels are attributed by their own route ids — plus issue #143 — an empty off-peak candidate list is explained by cause), and the next preview starts at `1.8.3-alpha.19`.
+One codebase currently supports DSH `0.1.2-alpha.1` through `0.2.3-alpha.3`. Stable and preview releases share the same compatibility matrix: stable releases use npm `latest`, while previews use `alpha`. npm `latest` currently points to stable `1.8.13` (everything in `1.8.12`, the verified `1.8.3-alpha.17` / `.18` previews, PR #147 / #142, and the issue #145 / #146 UI fixes); `alpha` remains at `1.8.3-alpha.18`, whose content is covered by this stable release, and the next preview starts at `1.8.3-alpha.19`.
 
 `dsh plugin add` requires an explicit `--profile`. Pinning an exact version is recommended so a package manager's release cooldown cannot resolve a different version. Install the current stable release with:
 
 ```sh
-dsh plugin --profile web add npm:@kenz1117/dsh-ui-usage-billing@1.8.11
+dsh plugin --profile web add npm:@kenz1117/dsh-ui-usage-billing@1.8.13
 ```
 
 Default installations can also use `@latest`. Check the host with `dsh --version` or `npm ls -g @deepseek-ai/dsh`.
@@ -276,7 +276,7 @@ For on-machine debugging: `dsh plugin --profile web add "link:<absolute path to 
 
 ## 📦 Release
 
-This standalone npm package maintains one `main` codebase. Stable releases use non-prerelease versions and npm `latest`; previews use prerelease versions and npm `alpha`. npm `latest` currently points to the stable `1.8.12` release, while `alpha` points to `1.8.3-alpha.18`; see [COMPATIBILITY.md](COMPATIBILITY.md).
+This standalone npm package maintains one `main` codebase. Stable releases use non-prerelease versions and npm `latest`; previews use prerelease versions and npm `alpha`. npm `latest` currently points to stable `1.8.13`, while `alpha` remains at `1.8.3-alpha.18`; see [COMPATIBILITY.md](COMPATIBILITY.md).
 
 ```sh
 pnpm test && pnpm run build   # full tests + build before release
@@ -291,7 +291,7 @@ The host discovers the browser side automatically via the `dsh.client` declarati
 
 - **Permission level: high**: reads durable Session logs, calls vendor / subscription / balance / pricing APIs, reads `apiKeyEnv` through the credentials seam, and writes the ledger, snapshots and task queue under the harness home. The plugin itself has **no** command-execution / shell capability; only explicit enqueueing creates a host Session and submits a Prompt, while Agent tools remain governed by the host's existing permissions and approvals.
 - **Update channel: `user-reviewed`**: with file / network / credential capabilities, DSH STORE requires local manual confirmation on every install; review the repo, pinned commit, lifecycle scripts, and impact scope before installing.
-- **Compatibility**: stable and preview releases from the current `main` share one matrix covering DSH `0.1.2-alpha.1` through `0.2.3-alpha.3`, with 41 per-version declarations. The current stable release is `1.8.12` (npm `latest`; everything in `1.8.11` plus per-source peak/valley schedules, pricing-picker candidates and source prices, attributable floating-card balances, a separate sign-in wallet row, and a sticky settings nav); the preview channel is `1.8.3-alpha.18` (npm `alpha`; content = the stable release plus issue #141 — the host built-in DeepSeek channels are attributed by their own route ids — plus issue #143 — an empty off-peak candidate list is explained by cause). Release channels and monitoring are documented in [COMPATIBILITY.md](COMPATIBILITY.md). Node.js `^22.19.0 || >=24.0.0`.
+- **Compatibility**: stable and preview releases from the current `main` share one matrix covering DSH `0.1.2-alpha.1` through `0.2.3-alpha.3`, with 41 per-version declarations. The current stable release is `1.8.13` (npm `latest`; `1.8.12`, the verified `1.8.3-alpha.17` / `.18` previews, PR #147 / #142, and the issue #145 / #146 UI fixes); the preview channel remains `1.8.3-alpha.18` (npm `alpha`), whose content is covered by this stable release. Release channels and monitoring are documented in [COMPATIBILITY.md](COMPATIBILITY.md). Node.js `^22.19.0 || >=24.0.0`.
 - **Lifecycle**: no `preinstall` / `install` / `postinstall` / `prepare` (ready on install).
 - **No impersonation**: adds only its own entry id `ui-usage-billing`; `@deepseek-ai/dsh-*` packages are `peerDependencies` only (no reinstall / replace / shadowing of official components); the package uses the third-party namespace `@kenz1117/*`.
 - **Build artifacts**: runtime files `lib/*` and `cordis.patch.yml` are committed at the pinned commit and declared in `files`.
@@ -343,6 +343,8 @@ Boundaries: the tool reads only this plugin's own aggregates — never Session b
 - [@yuxu4468-hash](https://github.com/yuxu4468-hash) — cataloging for bare relay-exposed model ids: Grok 4.5/4.6, GPT-5.5, GPT-6.1 Sol, Claude Opus 4.7/4.8 and Fable 5 (PR #87), plus the GPT image models `gpt-image-2` / `gpt-image-2.5-sunburst` (PR #88)
 - [@JinruiWang](https://github.com/JinruiWang) — workbuddy adapter channel pricing and the fold-before-live-catalog dual-caliber fix: the known-channel list, three lazy-reprice gates (ledger, cache hit, incremental cursor) and the stable-stamp reproduction test (issue #90)
 - [@gitfangj](https://github.com/gitfangj) — `sync.sh` brace-variable compatibility under the macOS default bash 3.2
+- [@Calorios](https://github.com/Calorios) — per-source peak/valley schedules, pricing-picker candidates and source prices, attributable floating-card balances, the sign-in wallet row and sticky settings navigation (PR #134 ~ #138), plus the settings-navigation surface and scroll-container fixes (PR #142)
+- [@python-rust](https://github.com/python-rust) — the cascade fix for the dashboard modal being narrowed by the host Modal's default styles (issue #146, PR #147)
 
 </details>
 
