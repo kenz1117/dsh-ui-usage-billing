@@ -826,8 +826,14 @@ body {
 
 /* ── Dashboard modal ────────────────────────────────────────────────── */
 
-/* 实底弹窗：强描边 + --ds-shadow-2，向设计「modal」的干净浅底卡片看齐（radius-16）。 */
-.dashboardModal {
+/* 实底弹窗：强描边 + --ds-shadow-2，向设计「modal」的干净浅底卡片看齐（radius-16）。
+   类名重复一次把特异性抬到 (0,2,0)：宿主 Modal 的对话框默认样式（`width:min(380px,100%)`、
+   `border:0`、`radius-panel`、`elevation-prominent`、`modalEnter`）同样是**单类**规则，而宿主
+   自己的模块样式总是在插件注入的样式之后进 `<head>`（web 启动先起插件条目，之后才
+   `uiRenderer.mount()` → `DocumentStyles.mount()` 追加宿主样式），同特异性下宿主那套会把这里
+   整块压回去——弹窗退化成 380px 宽、无描边、无本插件入场动画（issue #146）。重复类名只抬
+   特异性、不改声明，与注入顺序解耦。 */
+.dashboardModal.dashboardModal {
   width: min(760px, calc(100vw - 48px));
   /* 固定高度（不是 max-height）：切 Tab 时弹窗大小不变，避免高度随内容跳动。 */
   height: min(760px, 88vh);
