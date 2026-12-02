@@ -298,8 +298,10 @@ body {
   }
 
   /* v1.5 扩展：dashboard 弹窗入场 / Tab 切换 / 数据更新闪烁全部静止。
-     原版只覆盖 sidebar trigger，弹窗内动画对前庭敏感用户依然触发。 */
-  .dashboardModal { animation: none; }
+     原版只覆盖 sidebar trigger，弹窗内动画对前庭敏感用户依然触发。
+     issue #146 的基础弹窗规则是双类 (0,2,0)，这里必须再高一级；否则媒体查询
+     命中后仍会被后面的 dashboardIn 160ms 压回去（PR #147 复核实测）。 */
+  .dashboardModal.dashboardModal.dashboardModal { animation: none; }
   .tabPanel { animation: none; }
   .peakAlertPop { animation: none; }
   .kpiTile,
@@ -2545,6 +2547,9 @@ body {
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
+  /* issue #145：窄视口让搜索控件换到下一行，不把标题与输入框一起挤压。 */
+  flex-wrap: wrap;
+  row-gap: 6px;
 }
 
 .ubCardTitle {
@@ -2553,6 +2558,10 @@ body {
   line-height: 18px;
   font-weight: 600;
   color: var(--ds-t-1);
+}
+
+.ubCardHead .ubCardTitle {
+  white-space: nowrap;
 }
 
 .ubCardSub {
@@ -2616,6 +2625,7 @@ body {
   margin-left: auto;
   align-self: center;
   width: 200px;
+  min-width: 0;
   max-width: 45%;
   padding: 5px 9px;
   border: 1px solid var(--ds-border);
@@ -2650,6 +2660,16 @@ span.bandDot { cursor: default; }
 .ubTable th,
 .ubTable td:first-child {
   white-space: normal;
+}
+
+/* issue #145：表头不能被压成逐字竖排；模型列保留可读的最小宽度，
+   其余列超出时在 .ubTablewrapPricing 内横向滚动，而不是被视觉裁切。 */
+.ubTable thead th {
+  white-space: nowrap;
+}
+
+.ubTablewrapPricing .ubTable td:first-child {
+  min-width: 150px;
 }
 
 .ubTable tbody tr:last-child td { border-bottom: 0; }
