@@ -57,7 +57,7 @@ function registerRefreshRoute(ctx: Context, deps: PricingDeps): void {
           res.end(JSON.stringify({ error: 'method not allowed' }))
           return
         }
-        if (!isLoopbackOrigin(req.headers.origin)) {
+        if (!isLoopbackOrigin(req.headers.origin, deps.trustedHosts)) {
           res.writeHead(403, { 'content-type': 'application/json; charset=utf-8' })
           res.end(JSON.stringify({ error: 'forbidden: loopback only' }))
           return

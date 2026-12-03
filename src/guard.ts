@@ -68,16 +68,27 @@ export function isLoopbackHost(req: IncomingMessage, trustedHosts: ReadonlySet<s
   return name !== '' && trustedHosts.has(name)
 }
 
-/** 校验 Origin 头是否回环（写操作用，防止跨站表单/fetch 改写设置）。Origin 缺失
+/** 校验 Origin 头是否可信（写操作用，防止跨站表单/fetch 改写设置）。Origin 缺失
  *  （curl 或同源 fetch 不带）视为放行，交给下方的 Content-Type 校验兜底；Origin 存在
- *  但主机非回环则拒绝——跨站脚本发起的写请求必带攻击者域名的 Origin。 */
-export function isLoopbackOrigin(origin: string | undefined): boolean {
+ *  但主机既非回环、也不在 trustedHosts 里则拒绝——跨站脚本发起的写请求必带攻击者
+ *  域名的 Origin。
+ *
+ *  反向代理场景：浏览器把页面自身的地址写进 Origin（`https://dash.example.com`）。
+ *  Host 头因为同一域名被 trustedHosts 放行，Origin 却是同一个非回环域名——只认回环
+ *  字面量会让「已显式信任的主机」在写操作上必然 403（读操作正常），表现为面板能
+ *  打开、点任何保存/入队都报 `forbidden: loopback only`。因此 Origin 与 Host 共用
+ *  同一份 trustedHosts：用户显式信任某个主机，就等于接受该主机的同源写请求。
+ * @param origin - 原始 Origin 头（可能缺失）。
+ * @param trustedHosts - 已归一化的可信主机名集合，与 {@link isLoopbackHost} 同口径。
+ */
+export function isLoopbackOrigin(origin: string | undefined, trustedHosts: ReadonlySet<string> = new Set()): boolean {
   if (origin === undefined || origin === '') return true
   try {
     // WHATWG URL 的 hostname 对 IPv6 保留方括号（`[::1]`）：先去括号再比对。
     const raw = new URL(origin).hostname
     const host = raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1) : raw
-    return host === 'localhost' || host === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+    if (host === 'localhost' || host === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true
+    return host !== '' && trustedHosts.has(host.toLowerCase())
   } catch {
     return false
   }
