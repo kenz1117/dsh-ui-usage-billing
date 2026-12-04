@@ -50,7 +50,7 @@ export function registerUsageToolRoute(ctx: Context, deps: UsageToolDeps): void 
         // 抛 ERR_HTTP_HEADERS_SENT，宿主直接断连——跨站攻击请求得到的是
         // connection reset 而非可诊断的 403。GET 只读不涉 CSRF，无需这些校验。
         if (req.method === 'POST') {
-          if (!isLoopbackOrigin(req.headers.origin)) {
+          if (!isLoopbackOrigin(req.headers.origin, deps.trustedHosts)) {
             res.writeHead(403, { 'content-type': 'application/json; charset=utf-8' })
             res.end(JSON.stringify({ error: 'forbidden: loopback only' }))
             return

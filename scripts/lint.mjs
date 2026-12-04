@@ -492,9 +492,143 @@ function checkComposerSeatFontGuard() {
 }
 checkComposerSeatFontGuard()
 
+/**
+ * 守卫 13（issue #148）：侧栏入口的四档形态契约。
+ *
+ * 背景：报告者实测「侧栏底部只剩一颗 36×36 仪表图标，设置里选完整卡片也换不回来」
+ * ——形态 A 的自动收窄是硬约束，用户没有出口。修复后分四档：
+ * `auto`（默认，按座位容量）/ `full`（无条件宽卡）/ `compact`（图标钮）/ `hidden`。
+ *
+ * 契约（jsdom 不做布局、无法单测覆盖形态判定，故在源码层把契约钉死）：
+ * 1. 四档都在，且**默认档是 `auto`**；
+ * 2. `resolveTriggerForm` 必须**先**短路 `full` → 宽卡、`compact` → 图标钮，
+ *    再走容量判断——顺序反了就会把用户的显式选择吞掉（这正是 issue #148 的病灶）；
+ * 3. 容量公式的四个常量不得漂移（141 / 16 / 112 / 4，社区约定 §20 的容量公式）；
+ * 4. 已存的 `full` 必须原样保留（新语义下即「强制宽卡」），其余一律回退 `auto`。
+ */
+function checkFooterFormModesGuard() {
+  const settings = readFileSync('src/client/usage-billing-settings.ts', 'utf8')
+  const lane = readFileSync('src/client/footer-lane.ts', 'utf8')
+
+  const modeType = /export type BillingCardMode = ([^\n]+)/.exec(settings)
+  if (modeType === null) {
+    VIOLATIONS.push('src/client/usage-billing-settings.ts  侧栏形态四档：找不到 BillingCardMode 定义')
+    return
+  }
+  for (const mode of ['auto', 'full', 'compact', 'hidden']) {
+    if (!modeType[1].includes(`'${mode}'`)) {
+      VIOLATIONS.push(`src/client/usage-billing-settings.ts  侧栏形态四档：BillingCardMode 缺少 '${mode}' 档`)
+    }
+  }
+  if (!/DEFAULT_BILLING_CARD_PREFS[^\n]*mode:\s*'auto'/.test(settings)) {
+    VIOLATIONS.push("src/client/usage-billing-settings.ts  侧栏形态四档：默认档必须是 'auto'（issue #148：默认按座位容量，强制宽卡是显式选择）")
+  }
+  if (!/prefs\.mode === 'full'[^;]*\?\s*prefs\.mode\s*:\s*'auto'/.test(settings)) {
+    VIOLATIONS.push("src/client/usage-billing-settings.ts  侧栏形态四档：已存的 'full' 必须原样保留，其余回退 'auto'")
+  }
+
+  const resolve = /export function resolveTriggerForm\([\s\S]*?\n}/.exec(lane)
+  if (resolve === null) {
+    VIOLATIONS.push('src/client/footer-lane.ts  侧栏形态四档：找不到 resolveTriggerForm')
+    return
+  }
+  const body = resolve[0]
+  const fullAt = body.indexOf("mode === 'full'")
+  const compactAt = body.indexOf("mode === 'compact'")
+  const capacityAt = body.indexOf('fitsWideCard(')
+  if (fullAt < 0 || compactAt < 0 || capacityAt < 0) {
+    VIOLATIONS.push("src/client/footer-lane.ts  侧栏形态四档：resolveTriggerForm 必须同时处理 'full' / 'compact' 与容量判断")
+  } else {
+    if (fullAt > capacityAt || compactAt > capacityAt) {
+      VIOLATIONS.push("src/client/footer-lane.ts  侧栏形态四档：'full' / 'compact' 必须在容量判断**之前**短路——否则用户的显式选择会被自动收窄吞掉（issue #148）")
+    }
+    if (!/mode === 'full'[\s\S]{0,40}return 'card'/.test(body)) {
+      VIOLATIONS.push("src/client/footer-lane.ts  侧栏形态四档：'full' 必须直接返回宽卡")
+    }
+    if (!/mode === 'compact'[\s\S]{0,40}return 'icon'/.test(body)) {
+      VIOLATIONS.push("src/client/footer-lane.ts  侧栏形态四档：'compact' 必须直接返回图标钮")
+    }
+  }
+  for (const [name, value] of [['CARD_MIN_FIT_WIDTH', '141'], ['ROW_PADDING', '16'], ['NEIGHBOR_SLOT_WIDTH', '112'], ['NEIGHBOR_GAP', '4']]) {
+    if (!new RegExp(`const ${name} = ${value}\\b`).test(lane)) {
+      VIOLATIONS.push(`src/client/footer-lane.ts  侧栏形态四档：容量公式常量 ${name} 必须是 ${value}（社区约定 §20 的容量公式）`)
+    }
+  }
+  console.log('[lint] 侧栏形态四档：auto 默认 / full 强制宽卡 / compact 图标钮 / hidden 隐藏，短路顺序正确')
+}
+checkFooterFormModesGuard()
+
+/**
+ * 守卫 14（issue #143）：低谷队列的按来源判档与「省什么」分列。
+ *
+ * 背景：报告者实测发现订阅通道（`dsh-opencode-go`）的模型目录带峰谷倍率，
+ * 且插件的「按模型配峰谷时段」已经能配这些模型——但队列硬过滤官方路由、
+ * 且用全局 `tierAt` 判档，用户配了、计费认了、队列不认。
+ *
+ * 契约（jsdom 覆盖不到「同一时刻不同来源不同档位」，故在源码层钉死）：
+ * 1. 队列判档必须走**按来源**的 `tierOf`（`src/task-queue-band.ts`），
+ *    不得回退成全局 `tierAt`——那会让所有任务一起等；
+ * 2. 候选扩展必须要求**用户为该来源 × 模型配了时段**（`hasPeakRule`），
+ *    不能只凭「这是个订阅路由」放行（插件的订阅名单认不出插件注册通道）；
+ * 3. 「省什么」分三档（cash / quota / schedule），且**共用一份映射**
+ *    （`queue-eligibility.ts` 的 `savingKey`）——面板与文案不许各写一套；
+ * 4. 面板的档位横幅必须按**所选模型**显示，不许用全局档位。
+ */
+function checkQueueBandGuard() {
+  const queue = readFileSync('src/task-queue.ts', 'utf8')
+  const band = readFileSync('src/task-queue-band.ts', 'utf8')
+  const eligibility = readFileSync('src/client/queue-eligibility.ts', 'utf8')
+  const panel = readFileSync('src/client/TaskQueuePanel.tsx', 'utf8')
+
+  // 1. 判档走按来源的 tierOf，不回退全局 tierAt。
+  if (!/tierOf\(\{/.test(queue) || !/this\.tierOfTask\(/.test(queue)) {
+    VIOLATIONS.push('src/task-queue.ts  低谷队列按来源判档：必须用 task-queue-band.ts 的 tierOf（按来源 × 模型），不得回退全局 tierAt')
+  }
+  const claimNext = /private async claimNext\(\)[\s\S]*?\n  }/.exec(queue)
+  if (claimNext === null) {
+    VIOLATIONS.push('src/task-queue.ts  低谷队列按来源判档：找不到 claimNext')
+  } else if (!/tierOfTask\(candidate\.provider, candidate\.model/.test(claimNext[0])) {
+    VIOLATIONS.push('src/task-queue.ts  低谷队列按来源判档：claimNext 必须按**候选任务自己的**来源判档（全局闸门会让所有任务一起等）')
+  }
+  if (!/export function tierOf\(/.test(band) || !/customTier\(at, effectiveRule\(/.test(band)) {
+    VIOLATIONS.push('src/task-queue-band.ts  低谷队列按来源判档：必须用 effectiveRule + customTier（与计费路径同源）')
+  }
+
+  // 2. 候选扩展要求用户配了时段。
+  if (!/private hasPeakRule\(/.test(queue) || !/this\.hasPeakRule\(channel!\.source/.test(queue)) {
+    VIOLATIONS.push("src/task-queue.ts  低谷队列按来源判档：非官方来源必须要求用户为该来源 × 模型配了峰谷时段（hasPeakRule）才进候选")
+  }
+  if (!/scheduleKey\(source, catalogKey\)/.test(queue)) {
+    VIOLATIONS.push('src/task-queue.ts  低谷队列按来源判档：规则查找键必须与峰谷设置页一致（scheduleKey(source, 目录键)）')
+  }
+
+  // 3. 「省什么」三档 + 共用一份映射。
+  const savingKey = /export function savingKey\([\s\S]*?\n}/.exec(eligibility)
+  if (savingKey === null) {
+    VIOLATIONS.push('src/client/queue-eligibility.ts  低谷队列「省什么」：必须导出 savingKey（面板与文案共用一份映射，不许各写一套）')
+  } else {
+    for (const kind of ['cash', 'quota', 'schedule']) {
+      if (!savingKey[0].includes(`'${kind}'`)) {
+        VIOLATIONS.push(`src/client/queue-eligibility.ts  低谷队列「省什么」：savingKey 必须覆盖 '${kind}' 档（认不出的通道只声明「按你配置的时段排程」，不猜省的是钱还是额度）`)
+      }
+    }
+  }
+  if (!/savingKey\(model\.saving\)/.test(panel) || !/savingKey\(selectedModel\.saving\)/.test(panel)) {
+    VIOLATIONS.push('src/client/TaskQueuePanel.tsx  低谷队列「省什么」：候选下拉与档位横幅都必须走 queue-eligibility.ts 的 savingKey')
+  }
+
+  // 4. 横幅按所选模型显示。
+  if (!/selectedModel\?\.tier \?\? snapshot\.tier/.test(panel)) {
+    VIOLATIONS.push('src/client/TaskQueuePanel.tsx  低谷队列按来源判档：档位横幅必须按**所选模型**显示，不许用全局档位（不同来源可同时不同档）')
+  }
+
+  console.log('[lint] 低谷队列按来源判档：按来源 × 模型判档 / 候选要求已配时段 / 「省什么」三档共用映射 / 横幅按所选模型')
+}
+checkQueueBandGuard()
+
 if (VIOLATIONS.length > 0) {
   console.error(`[lint] ${VIOLATIONS.length} 项纪律违规：`)
   for (const v of VIOLATIONS) console.error(`  ${v}`)
   process.exit(1)
 }
-console.log('[lint] 纪律守卫全绿（类型 / 日志 / 空 catch 注释 / CSS parity / 令牌 parity / 字体纪律 / 面板压缩防线 / 费率表 sticky 表头 / 座位浮层 portal / 全局属性与动效作用域 / 通道名可读 / 座位字体）')
+console.log('[lint] 纪律守卫全绿（类型 / 日志 / 空 catch 注释 / CSS parity / 令牌 parity / 字体纪律 / 面板压缩防线 / 费率表 sticky 表头 / 座位浮层 portal / 全局属性与动效作用域 / 通道名可读 / 座位字体 / 侧栏形态四档 / 低谷队列按来源判档）')

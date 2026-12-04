@@ -14,21 +14,42 @@
  * - 数同排的可见占位者（展开 display:contents 的子项，排除自己与不可见元素）；
  * - 读行的 `flex-direction`（`column` = 纵向栈）。
  *
- * 判定（§25 方案 A：卡片型占用者有邻居时降级为按钮形态）：
- * - 横向行且有邻居 → 收成 36×36 图标钮（此时禁止 `width:100%`）；
- * - 纵向座位 → 只有「放不下宽卡」的窄座才收成图标钮；**整行宽座**（第三方
- *   皮肤显式给出的宽座，客人被拉满整行、宽卡放得下）保留宽卡（issue #140）；
- * - 其余（独占一行 / 测不到行）→ 保持宽卡。
+ * 判定分四档（issue #148；前两档沿用社区约定 §25 方案 A）：
+ * - `full`（用户显式选择）：**无条件宽卡**，不做邻居 / 容量判断——用户的显式
+ *   意图优先于自动收窄；代价（同槽邻居被挤压）由触发卡悬停提示写明；
+ * - `compact`：无条件 36×36 图标钮；
+ * - `auto`（默认）：按**座位容量**决定（社区约定 §20 的容量公式）——横向行用
+ *   「行宽 − 容器内边距 − 邻居占位」算出留给宽卡的空间，放得下出宽卡、放不下
+ *   收成图标钮；纵向座位仍按 §25.6：「整行宽座」保留宽卡，窄竖条收成图标钮
+ *   （issue #140）。
+ *
+ * 宽度测不到时（未布局 / 座位不可见）**fail-closed 先收窄**，等 `ResizeObserver`
+ * 拿到真实尺寸再切回宽卡——宁可短暂多一个图标钮，也不要先把邻居挤出面板。
  *
  * 本模块只做测量与判定，不碰宿主容器（不得注入 `flex-wrap` /
  * `flex-direction` / `order`，见 §25 硬规则 2）。
  */
+
+import type { BillingCardMode } from './usage-billing-settings.ts'
 
 /**
  * 宽卡仍能显示主金额的最小座位宽度（= 卡面 `≤140px` 档容器查询的断点：
  * 窄于此只剩仪表图标）。窄于此的座位放不下宽卡，纵向时按 §25.6 收成图标钮。
  */
 const CARD_MIN_READABLE_WIDTH = 140
+
+/**
+ * 宽卡「放得下」的最小宽度：卡面在 `≤140px` 时容器查询只剩仪表图标，所以卡宽
+ * 必须**严格大于** 140px 才算放得下（141 取严格大于，与容器查询断点对齐）。
+ */
+const CARD_MIN_FIT_WIDTH = 141
+
+/** 座位行容器的左右内边距（容量公式里的固定开销）。 */
+const ROW_PADDING = 16
+
+/** 同槽每个邻居占用的宽度（社区约定 §20 的容量公式：占位 112px + 间距 4px）。 */
+const NEIGHBOR_SLOT_WIDTH = 112
+const NEIGHBOR_GAP = 4
 
 /** 同槽占位事实。 */
 export interface FooterLaneFacts {
@@ -151,11 +172,49 @@ export function measureFooterLane(self: HTMLElement): FooterLaneFacts {
 }
 
 /**
- * 由占位事实判定触发卡形态（社区约定 §25 方案 A）。
+ * 横向座位放不放得下宽卡（社区约定 §20 的容量公式）。
+ *
+ * `available = 行宽 − 容器内边距 − 邻居数 × (占位 112 + 间距 4)`，
+ * `available ≥ 141` 才放得下宽卡（卡面在 ≤140px 时只剩仪表图标）。
+ * 等价于「行宽 ≥ 157 + 邻居数 × 116」：0 邻居 → 157px、1 邻居 → 273px、
+ * 2 邻居 → 389px、3 邻居 → 505px。
+ *
+ * 宽度测不到（未布局 / 座位不可见）时 **fail-closed 返回 false**：宁可先收成
+ * 图标钮，也不要先把邻居挤出面板；`ResizeObserver` 拿到真实尺寸后会重算并切回。
+ * 刻意不用 `offsetParent` 判可见性——`position:fixed` 的行 `offsetParent` 为
+ * null，但它是**有**布局盒的（宽度可测），不该被误判成测不到。
+ *
  * @param facts - 同槽占位事实。
+ * @returns 放得下宽卡返回 true。
+ */
+export function fitsWideCard(facts: FooterLaneFacts): boolean {
+  const row = facts.row
+  if (row === null) return true
+  const width = row.getBoundingClientRect().width
+  if (!width) return false
+  const available = width - ROW_PADDING - facts.neighbors * (NEIGHBOR_SLOT_WIDTH + NEIGHBOR_GAP)
+  return available >= CARD_MIN_FIT_WIDTH
+}
+
+/**
+ * 由占位事实 + 用户选择的形态档判定触发卡形态。
+ *
+ * - `full`：**无条件宽卡**——用户的显式意图优先于自动收窄（issue #148）；
+ *   代价（同槽邻居被挤压）由调用方用 `facts.neighbors` 写进悬停提示；
+ * - `compact`：无条件图标钮；
+ * - `auto`（默认）：按座位容量判断——横向行用 §20 容量公式，纵向座位沿用
+ *   §25.6（「整行宽座」保留宽卡，窄竖条收成图标钮）；
+ * - `hidden`：入口整体不渲染，形态判定无意义（调用方提前返回 null），这里按
+ *   `auto` 处理。
+ *
+ * @param facts - 同槽占位事实。
+ * @param mode - 侧栏入口形态档。
  * @returns `icon` = 收成 36×36 图标钮；`card` = 保持宽卡。
  */
-export function resolveTriggerForm(facts: FooterLaneFacts): TriggerForm {
+export function resolveTriggerForm(facts: FooterLaneFacts, mode: BillingCardMode): TriggerForm {
+  // 用户显式选的形态优先：强制宽卡不做任何邻居 / 容量判断。
+  if (mode === 'full') return 'card'
+  if (mode === 'compact') return 'icon'
   // 测不到行：没有行就没有横向挤占问题，保持宽卡（与旧行为一致）。
   if (facts.row === null) return 'card'
   // 纵向座位（手机端侧栏浮层 / 皮肤改写的竖座）：宽卡占满整行会把同列的
@@ -163,8 +222,16 @@ export function resolveTriggerForm(facts: FooterLaneFacts): TriggerForm {
   // 放得下宽卡，收窄只会白丢信息（issue #140 现象二）——只有放不下的窄座
   // 才按 §25.6 收成图标钮。
   if (facts.stacked) return facts.wideSeat ? 'card' : 'icon'
-  // 横向行内有邻居：宽卡不得占满，否则把邻居推出面板外（§25 硬规则 1）。
-  return facts.neighbors > 0 ? 'icon' : 'card'
+  // 横向行：按容量公式决定放不放得下宽卡。
+  return fitsWideCard(facts) ? 'card' : 'icon'
+}
+
+/** 同槽占位状态：形态 + 邻居数（邻居数用于「强制宽卡挤压了几个」的提示）。 */
+export interface FooterLaneState {
+  /** 触发卡形态（宽卡 / 图标钮）。 */
+  form: TriggerForm
+  /** 同行可见占位者数量（不含自己）。 */
+  neighbors: number
 }
 
 /**
@@ -175,16 +242,20 @@ export function resolveTriggerForm(facts: FooterLaneFacts): TriggerForm {
  * 只在**形态真的变了**时回调，避免自触发成环。
  *
  * @param self - 本插件在行内的元素。
- * @param onForm - 形态变化回调。
+ * @param mode - 侧栏入口形态档（`full` / `compact` 会在判定里直接短路）。
+ * @param onState - 形态 / 邻居数变化回调。
  * @returns 观察句柄。
  */
-export function watchFooterLane(self: HTMLElement, onForm: (form: TriggerForm) => void): FooterLaneWatch {
-  let last: TriggerForm | undefined
+export function watchFooterLane(self: HTMLElement, mode: BillingCardMode, onState: (state: FooterLaneState) => void): FooterLaneWatch {
+  let last: string | undefined
   const report = (): void => {
-    const form = resolveTriggerForm(measureFooterLane(self))
-    if (form === last) return
-    last = form
-    onForm(form)
+    const facts = measureFooterLane(self)
+    const form = resolveTriggerForm(facts, mode)
+    // 邻居数也进比较键：形态不变但邻居数变了（有人来 / 走了），挤压提示要跟着变。
+    const key = `${form}:${facts.neighbors}`
+    if (key === last) return
+    last = key
+    onState({ form, neighbors: facts.neighbors })
   }
   const row = findFooterRow(self)
   const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => report()) : undefined

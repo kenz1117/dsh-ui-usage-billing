@@ -30,7 +30,7 @@ export function registerPeakScheduleRoute(ctx: Context, deps: PeakScheduleDeps):
         if (!guardLoopback(req, res, deps.trustedHosts)) return
         let raw: unknown
         if (req.method === 'POST') {
-          if (!isLoopbackOrigin(req.headers.origin)) return reply(res, 403, { error: 'forbidden: loopback only', message: '仅限本机请求' })
+          if (!isLoopbackOrigin(req.headers.origin, deps.trustedHosts)) return reply(res, 403, { error: 'forbidden: loopback only', message: '仅限本机请求' })
           const mediaType = req.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase()
           if (mediaType !== 'application/json') return reply(res, 415, { error: 'unsupported content-type', message: '请使用 application/json' })
 

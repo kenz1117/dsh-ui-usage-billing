@@ -12,7 +12,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyBuiltinCatalog } from '../src/client/pricing.ts'
 import { BUILTIN_MODEL_CATALOG, BUILTIN_MODEL_KEY_ALIASES } from '../src/builtin-catalog.ts'
-import { TaskQueueEngine, type TaskQueueControllerFace, type TaskQueueWorkspaceContext } from '../src/task-queue.ts'
+import { TaskQueueEngine, type TaskQueueControllerFace, type TaskQueueEngineOptions, type TaskQueueWorkspaceContext } from '../src/task-queue.ts'
+import { scheduleKey, type PeakSchedule } from '../src/peak-schedule.ts'
 
 applyBuiltinCatalog(BUILTIN_MODEL_CATALOG, BUILTIN_MODEL_KEY_ALIASES)
 
@@ -131,6 +132,8 @@ function makeEngine(
   now: () => number,
   ownerId?: string,
   workspaceContext?: TaskQueueWorkspaceContext,
+  /** 额外选项（issue #143：按来源判档的接缝）。 */
+  extra?: Partial<TaskQueueEngineOptions>,
 ): TaskQueueEngine {
   let id = 0
   const engine = new TaskQueueEngine({
@@ -142,6 +145,7 @@ function makeEngine(
     createId: () => `id-${++id}`,
     ...(ownerId === undefined ? {} : { ownerId }),
     pollMs: 5,
+    ...extra,
   })
   engines.push(engine)
   return engine
@@ -151,10 +155,12 @@ async function enqueue(
   engine: TaskQueueEngine,
   prompt = 'harmless task',
   source: { sourceSessionId?: string; reuseSource?: boolean } = {},
+  target: { provider?: string; model?: string } = {},
 ): Promise<void> {
   await engine.enqueue({
     prompt, cwd: workspace, provider: 'deepseek-official', model: 'deepseek-flash',
     ...source,
+    ...target,
   })
 }
 
@@ -518,6 +524,157 @@ describe('TaskQueueEngine safety and persistence', () => {
     await expect(engine.enqueueMany([])).rejects.toThrow('at least one task')
     await expect(engine.enqueueMany(Array.from({ length: 51 }, () => task))).rejects.toMatchObject({ status: 409 })
     expect((await engine.snapshot()).tasks).toEqual([])
+  })
+})
+
+/**
+ * 按来源判档（issue #143）。
+ *
+ * 契约：候选按**来源**扩展——官方按量通道恒定合格；其它来源**用户为该来源 ×
+ * 模型配了峰谷时段**才进候选（那是用户「声明这个来源有分时规则」的显式动作，
+ * 与峰谷设置页同源）；启动闸门按**任务自己的来源**判定，不同来源同一时刻可以
+ * 处于不同档位。
+ */
+describe('TaskQueueEngine per-source band (issue #143)', () => {
+  /** 订阅路由的模型目录（报告者的现场：`dsh-opencode-go` 暴露 flash / pro）。 */
+  function subscriptionController(): TaskQueueControllerFace {
+    const { controller } = fakeController()
+    vi.mocked(controller.modelCatalog).mockResolvedValue({
+      default: { provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' },
+      groups: [
+        {
+          id: 'dsh-opencode-go',
+          name: 'OpenCode Go',
+          models: [{ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash' }],
+        },
+      ],
+    })
+    return controller
+  }
+
+  const routeChannel = (route: string): { source: string; saving: 'cash' | 'quota' | 'schedule' } | undefined => {
+    if (route === 'deepseek-official') return { source: 'direct:deepseek-official', saving: 'cash' }
+    if (route === 'dsh-opencode-go') return { source: 'direct:dsh-opencode-go', saving: 'schedule' }
+    return undefined
+  }
+
+  /** 用户在峰谷设置里为该来源配的时段（报告者的现场：flash 与 pro 都配了）。 */
+  const userSchedule = (): PeakSchedule => ({
+    version: 2,
+    models: {
+      [scheduleKey('direct:dsh-opencode-go', 'flash')]: { windows: [540, 725, 840, 1085] },
+      [scheduleKey('direct:dsh-opencode-go', 'pro')]: { windows: [540, 725, 840, 1085] },
+    },
+  })
+
+  it('用户配了峰谷时段的来源进候选；官方通道标注「省现金」；未配的不进', async () => {
+    const { controller } = fakeController()
+    vi.mocked(controller.modelCatalog).mockResolvedValue({
+      default: { provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' },
+      groups: [
+        { id: 'deepseek-official', name: 'DeepSeek', models: [{ id: 'deepseek-flash', name: 'DeepSeek Chat' }] },
+        { id: 'dsh-opencode-go', name: 'OpenCode Go', models: [{ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash' }] },
+        { id: 'discount-relay', name: 'Discount Relay', models: [{ id: 'deepseek-flash', name: 'via relay' }] },
+      ],
+    })
+    const engine = makeEngine(controller, () => OFF_PEAK, undefined, undefined, {
+      resolveRouteChannel: routeChannel,
+      resolvePeakSchedule: userSchedule,
+    })
+    engine.start()
+
+    const snapshot = await engine.snapshot(true)
+    expect(snapshot.models.map(model => [model.provider, model.saving])).toEqual([
+      ['deepseek-official', 'cash'],
+      // 插件认不出该通道的计费性质 → 只声明「按你配置的时段排程」，不猜省什么。
+      ['dsh-opencode-go', 'schedule'],
+    ])
+    // 中转站仍然 fail closed（没配时段，也无官方峰谷价）。
+    expect(snapshot.models.some(model => model.provider === 'discount-relay')).toBe(false)
+    expect(snapshot.blockedReason).toBeUndefined()
+  })
+
+  it('没有通道解析器时其它路由仍不进候选（缺能力即降级，老宿主行为不变）', async () => {
+    const controller = subscriptionController()
+    const engine = makeEngine(controller, () => OFF_PEAK)
+    engine.start()
+
+    const snapshot = await engine.snapshot(true)
+    expect(snapshot.models).toEqual([])
+    expect(snapshot.blockedReason).toBe('no-official-route')
+  })
+
+  it('有订阅通道但用户没给它的模型配峰谷时段时，根因与「没有通道」分开说', async () => {
+    const { controller } = fakeController()
+    vi.mocked(controller.modelCatalog).mockResolvedValue({
+      default: { provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' },
+      groups: [{ id: 'dsh-opencode-go', name: 'OpenCode Go', models: [{ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash' }] }],
+    })
+    // 有通道解析器、但 schedule 为空 → 用户没配时段。
+    const engine = makeEngine(controller, () => OFF_PEAK, undefined, undefined, { resolveRouteChannel: routeChannel })
+    engine.start()
+
+    const snapshot = await engine.snapshot(true)
+    expect(snapshot.models).toEqual([])
+    expect(snapshot.blockedReason).toBe('no-scheduled-model')
+  })
+
+  it('启动闸门按任务自己的来源判定：官方通道此刻是峰、订阅通道此刻是谷时，订阅任务先跑', async () => {
+    // 官方窗口 09:00–12:00 是峰；订阅通道配成 00:00–06:00（此时是谷）。
+    const schedule: PeakSchedule = {
+      version: 2,
+      models: { [scheduleKey('direct:dsh-opencode-go', 'flash')]: { windows: [0, 360] } },
+    }
+    const { controller, prompts } = fakeController()
+    vi.mocked(controller.modelCatalog).mockResolvedValue({
+      default: { provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' },
+      groups: [
+        { id: 'deepseek-official', name: 'DeepSeek', models: [{ id: 'deepseek-flash', name: 'DeepSeek Chat' }] },
+        { id: 'dsh-opencode-go', name: 'OpenCode Go', models: [{ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash' }] },
+      ],
+    })
+    const engine = makeEngine(controller, () => PEAK, undefined, undefined, {
+      resolveRouteChannel: routeChannel,
+      resolvePeakSchedule: () => schedule,
+    })
+    engine.start()
+
+    // 先入队官方通道的任务（此刻是峰 → 不该跑），再入队订阅通道的任务（此刻是谷 → 该跑）。
+    await enqueue(engine, 'official task', { provider: 'deepseek-official', model: 'deepseek-flash' })
+    await enqueue(engine, 'subscription task', { provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' })
+
+    await vi.waitFor(async () => {
+      const tasks = (await engine.snapshot()).tasks
+      expect(tasks.find(task => task.prompt === 'subscription task')?.status).toBe('completed')
+    })
+    // 官方通道那个仍在排队：它的来源此刻是峰。
+    const tasks = (await engine.snapshot()).tasks
+    expect(tasks.find(task => task.prompt === 'official task')?.status).toBe('queued')
+    expect(prompts).toHaveLength(1)
+  })
+
+  it('档位按来源分列下发：同一快照里不同候选可以处于不同档位', async () => {
+    const schedule: PeakSchedule = {
+      version: 2,
+      models: { [scheduleKey('direct:dsh-opencode-go', 'flash')]: { windows: [0, 360] } },
+    }
+    const { controller } = fakeController()
+    vi.mocked(controller.modelCatalog).mockResolvedValue({
+      default: { provider: 'deepseek-official', model: 'deepseek-flash' },
+      groups: [
+        { id: 'deepseek-official', name: 'DeepSeek', models: [{ id: 'deepseek-flash', name: 'DeepSeek Chat' }] },
+        { id: 'dsh-opencode-go', name: 'OpenCode Go', models: [{ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash' }] },
+      ],
+    })
+    const engine = makeEngine(controller, () => PEAK, undefined, undefined, {
+      resolveRouteChannel: routeChannel,
+      resolvePeakSchedule: () => schedule,
+    })
+    engine.start()
+
+    const snapshot = await engine.snapshot(true)
+    expect(snapshot.models.find(model => model.provider === 'deepseek-official')?.tier).toBe('peak')
+    expect(snapshot.models.find(model => model.provider === 'dsh-opencode-go')?.tier).toBe('offPeak')
   })
 })
 

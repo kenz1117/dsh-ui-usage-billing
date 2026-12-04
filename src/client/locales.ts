@@ -149,8 +149,11 @@ export type UsageBillingKey =
   | 'displayPlacementHint'
   | 'displayPlacementFallback'
   | 'cardMode'
+  | 'cardModeAuto'
+  | 'cardModeAutoHint'
   | 'cardModeFull'
   | 'cardModeFullHint'
+  | 'cardModeFullSqueezeHint'
   | 'cardModeCompact'
   | 'cardModeHidden'
   | 'cardModeHiddenHint'
@@ -420,6 +423,9 @@ export type UsageBillingKey =
   | 'queueSubtitle'
   | 'queueUntilPeak'
   | 'queueUntilOffPeak'
+  | 'queueSavingCash'
+  | 'queueSavingQuota'
+  | 'queueSavingSchedule'
   | 'queueUnsupportedTitle'
   | 'queueUnsupportedBody'
   | 'queueSafety'
@@ -435,6 +441,7 @@ export type UsageBillingKey =
   | 'queueNoWorkspace'
   | 'queueNoOfficialRoute'
   | 'queueNoOfficialModel'
+  | 'queueNoScheduledModel'
   | 'queuePromptLabel'
   | 'queuePromptPlaceholder'
   | 'queuePrivacy'
@@ -633,8 +640,11 @@ export const zh: Record<UsageBillingKey, string> = {
   'displayPlacementHint': '左侧入口打开宿主主面板；底部入口仍打开独立弹窗。位置与完整卡片、紧凑图标、完全隐藏互不影响。',
   'displayPlacementFallback': '当前宿主没有左侧主面板所需的插槽，已保留底侧边栏入口；左侧选项在支持的宿主上可用。',
   'cardMode': '侧栏入口',
-  'cardModeFull': '完整卡片',
-  'cardModeFullHint': '空间允许时显示完整卡片；同槽有其它入口或座位过窄时会自动收为图标，点击仍可查看完整仪表盘。',
+  'cardModeAuto': '自动（按空间）',
+  'cardModeAutoHint': '按座位容量自动决定形态：放得下就显示完整卡片，同槽有其它入口或座位过窄时收为图标钮，点击仍可查看完整仪表盘。',
+  'cardModeFull': '完整卡片（强制）',
+  'cardModeFullHint': '始终显示完整卡片，不做空间判断；同槽有其它入口时会挤压它们（触发卡悬停提示会写明挤了几个），可随时切回「自动」。',
+  'cardModeFullSqueezeHint': '当前为强制宽卡，已挤压同槽邻居 {count} 个，可切到「自动」',
   'cardModeCompact': '紧凑图标',
   'cardModeHidden': '完全隐藏',
   'cardModeHiddenHint': '恢复显示：打开宿主设置 → 用量与费用 → 完整卡片；也可通过 /usage 或「打开用量计费仪表盘」快捷键直接打开仪表盘后恢复。',
@@ -919,9 +929,12 @@ export const zh: Record<UsageBillingKey, string> = {
   'agentsSubagent': '子智能体',
   'agentsRoot': '对话',
   'tabQueue': '队列',
-  'queueSubtitle': '非紧急任务只在 DeepSeek 官方低谷启动，按入队顺序串行执行',
+  'queueSubtitle': '非紧急任务只在所选通道的低谷启动，按入队顺序串行执行',
   'queueUntilPeak': '距高峰',
   'queueUntilOffPeak': '距低谷',
+  'queueSavingCash': '低谷省现金',
+  'queueSavingQuota': '低谷省额度',
+  'queueSavingSchedule': '按你配置的时段排程',
   'queueUnsupportedTitle': '当前宿主不支持任务队列',
   'queueUnsupportedBody': '任务队列需要新版宿主的会话创建、Prompt 提交与结果订阅能力。当前宿主会保持只读降级；用量、费用和峰谷提醒不受影响，也不会创建只排队却无法执行的任务。',
   'queueSafety': '安全边界：任务开始后即使进入高峰也会继续，不会强行暂停；失败或结果无法确认时不自动重试。',
@@ -932,11 +945,12 @@ export const zh: Record<UsageBillingKey, string> = {
   'queueFallbackReason': '已改为新建会话：{reason}',
   'queueReuseModelNote': '沿用来源会话当前模型',
   'queueWorkspace': '工作区',
-  'queueModel': '官方峰谷模型',
-  'queueNoOptions': '队列当前无法配置：请确认宿主已登记工作区，并已提供 DeepSeek 官方峰谷模型。',
+  'queueModel': '峰谷模型',
+  'queueNoOptions': '队列当前无法配置：请确认宿主已登记工作区，并已提供带峰谷价的模型。',
   'queueNoWorkspace': '未发现宿主登记的工作区：低谷队列要在工作区下创建会话。请在宿主里打开一个项目目录，让它进入工作区列表。',
-  'queueNoOfficialRoute': '未检测到宿主内置的 DeepSeek 官方通道（deepseek-official），因此没有可用的官方峰谷模型。请在宿主「模型设置」里配置 DeepSeek 官方 API Key 通道后重试；订阅通道与中转站不提供官方峰谷价，不适用低谷队列。',
+  'queueNoOfficialRoute': '未检测到可用的峰谷通道：既没有宿主内置的 DeepSeek 官方按量通道（deepseek-official），也没有带峰谷倍率的订阅通道。请在宿主「模型设置」里配置 DeepSeek 官方 API Key 通道，或配置一个带峰谷倍率的订阅通道后重试；中转站不提供峰谷价，不适用低谷队列。',
   'queueNoOfficialModel': '宿主已提供 DeepSeek 官方通道，但其中没有带官方峰谷价的模型，低谷队列因此没有候选。请在宿主模型设置里确认该通道暴露了哪些模型。',
+  'queueNoScheduledModel': '检测到订阅通道，但其中的模型都没有峰谷价（订阅通道的低谷需要模型目录里有分时倍率），因此没有候选。请在该通道的模型清单里确认暴露了哪些模型。',
   'queuePromptLabel': '任务 Prompt',
   'queuePromptPlaceholder': '描述一个非紧急、可无人值守完成的任务。入队即授权宿主在下一低谷执行。',
   'queuePrivacy': '队列文件仅当前用户可读；执行后 Prompt 也会进入宿主会话日志（复用来源会话时进入那个会话）。请勿填入密码或密钥。',
@@ -972,7 +986,7 @@ export const zh: Record<UsageBillingKey, string> = {
   'quickQueueBusy': '当前草稿正在提交，请稍后再入队',
   'quickQueueAttachments': '含附件或引用的草稿暂不支持入队，请改用纯文本',
   'quickQueueContext': '无法读取当前工作区或模型，请在新版宿主中重试',
-  'quickQueueModelNotEligible': '当前会话模型 {model} 不是官方峰谷模型（订阅 / 中转通道没有官方峰谷价），无法入队。请切换到官方候选模型后再入队：{candidates}',
+  'quickQueueModelNotEligible': '当前会话模型 {model} 不是峰谷模型（中转通道没有峰谷价；订阅通道需要模型目录里有分时倍率），无法入队。请切换到候选模型后再入队：{candidates}',
   'quickQueueWorkspaceUnknown': '当前会话目录不在宿主的工作区列表里，低谷队列无法在这里创建任务。请在宿主里打开该目录对应的项目，或换一个已登记的工作区。',
   'quickQueueDraftChanged': '已入队；草稿已变化，未清空',
   'quickQueueUnsupported': '当前宿主不支持草稿入队，请升级宿主',
@@ -1125,8 +1139,11 @@ export const en: Record<UsageBillingKey, string> = {
   'displayPlacementHint': 'The left entry opens the host main panel; the bottom entry opens the standalone modal. Location is independent of full card, compact icon, and hidden modes.',
   'displayPlacementFallback': 'This host lacks the slots required by the left main panel, so the bottom sidebar entry remains available. Left-side options are enabled on supported hosts.',
   'cardMode': 'Sidebar entry',
-  'cardModeFull': 'Full card',
-  'cardModeFullHint': 'Shows the full card when space allows. Other occupants or a narrow seat collapse it to an icon automatically; click it to open the complete dashboard.',
+  'cardModeAuto': 'Auto (fit to space)',
+  'cardModeAutoHint': 'Picks the form by seat capacity: shows the full card when it fits, and collapses to an icon button when other occupants share the slot or the seat is too narrow; click still opens the complete dashboard.',
+  'cardModeFull': 'Full card (forced)',
+  'cardModeFullHint': 'Always shows the full card with no space check; it will squeeze the other occupants of the same slot (the trigger tooltip says how many). Switch back to Auto at any time.',
+  'cardModeFullSqueezeHint': 'Forced full card: squeezing {count} occupant(s) in the same slot — switch to Auto.',
   'cardModeCompact': 'Compact icon',
   'cardModeHidden': 'Hidden',
   'cardModeHiddenHint': 'Restore: open native Settings → Usage & billing → Full card, or open the dashboard with /usage or the Open usage billing dashboard shortcut and return to Settings.',
@@ -1411,9 +1428,12 @@ export const en: Record<UsageBillingKey, string> = {
   'agentsSubagent': 'sub-agent',
   'agentsRoot': 'conversation',
   'tabQueue': 'Queue',
-  'queueSubtitle': 'Non-urgent tasks start only during DeepSeek official off-peak hours, one at a time',
+  'queueSubtitle': 'Non-urgent tasks start only during the selected channel’s off-peak hours, one at a time',
   'queueUntilPeak': 'Peak in',
   'queueUntilOffPeak': 'Off-peak in',
+  'queueSavingCash': 'Off-peak saves cash',
+  'queueSavingQuota': 'Off-peak saves quota',
+  'queueSavingSchedule': 'Scheduled by your configured windows',
   'queueUnsupportedTitle': 'This host does not support the task queue',
   'queueUnsupportedBody': 'The queue requires Session creation, Prompt admission and result streaming from a newer host. This host stays in read-only fallback: usage, billing and band alerts keep working, and no non-executing placeholder tasks are created.',
   'queueSafety': 'Safety: an admitted task continues if peak pricing begins; it is never forcibly paused. Failures and unknown outcomes never auto-retry.',
@@ -1424,11 +1444,12 @@ export const en: Record<UsageBillingKey, string> = {
   'queueFallbackReason': 'Switched to a new Session: {reason}',
   'queueReuseModelNote': 'Uses the source Session’s current model',
   'queueWorkspace': 'Workspace',
-  'queueModel': 'Official time-of-day model',
-  'queueNoOptions': 'The queue cannot be configured right now: check that the host registered a workspace and exposes a DeepSeek official time-of-day model.',
+  'queueModel': 'Time-of-day model',
+  'queueNoOptions': 'The queue cannot be configured right now: check that the host registered a workspace and exposes a model with time-of-day pricing.',
   'queueNoWorkspace': 'No host workspace is registered: the off-peak queue creates its Sessions inside a workspace. Open a project directory in the host so it enters the workspace list.',
-  'queueNoOfficialRoute': 'No built-in DeepSeek official route (deepseek-official) is available, so there is no official time-of-day model. Configure a DeepSeek official API key route in the host’s model settings and retry; subscription and relay routes carry no official off-peak pricing and are not eligible.',
+  'queueNoOfficialRoute': 'No eligible time-of-day channel is available: neither a built-in DeepSeek official metered route (deepseek-official) nor a subscription route with a peak multiplier was detected. Configure a DeepSeek official API key route, or a subscription route that carries a peak multiplier, in the host’s model settings and retry; relay routes carry no off-peak pricing and are not eligible.',
   'queueNoOfficialModel': 'The host provides a DeepSeek official route, but none of its models carry official time-of-day pricing, so the queue has no candidates. Check which models that route exposes in the host’s model settings.',
+  'queueNoScheduledModel': 'A subscription route was detected, but none of its models carry time-of-day pricing (subscription off-peak needs a peak multiplier in the model catalog), so there are no candidates. Check which models that route exposes.',
   'queuePromptLabel': 'Task Prompt',
   'queuePromptPlaceholder': 'Describe a non-urgent task that can run unattended. Enqueuing authorizes the host to run it at the next off-peak window.',
   'queuePrivacy': 'The queue file is owner-only; executed Prompts also enter host Session logs (the source Session when it is reused). Do not enter passwords or secrets.',
@@ -1464,7 +1485,7 @@ export const en: Record<UsageBillingKey, string> = {
   'quickQueueBusy': 'This draft is being submitted; try enqueueing later',
   'quickQueueAttachments': 'Drafts with attachments or references cannot be queued; use plain text',
   'quickQueueContext': 'Cannot read the current workspace or model; retry on a newer host',
-  'quickQueueModelNotEligible': 'The current Session model {model} is not an official time-of-day model (subscription and relay routes carry no official off-peak pricing), so it cannot be queued. Switch to an official candidate and enqueue again: {candidates}',
+  'quickQueueModelNotEligible': 'The current Session model {model} is not a time-of-day model (relay routes carry no off-peak pricing; subscription routes need a peak multiplier in the model catalog), so it cannot be queued. Switch to a candidate model and enqueue again: {candidates}',
   'quickQueueWorkspaceUnknown': 'The current Session directory is not in the host’s workspace list, so the off-peak queue cannot create a task there. Open that directory as a project in the host, or pick a registered workspace.',
   'quickQueueDraftChanged': 'Enqueued; the draft changed, so it was not cleared',
   'quickQueueUnsupported': 'This host does not support draft enqueueing; upgrade the host',

@@ -32,7 +32,7 @@ export function registerTaskQueueRoute(ctx: Context, deps: TaskQueueRouteDeps): 
         return
       }
       if (req.method === 'POST') {
-        if (!isLoopbackOrigin(req.headers.origin)) {
+        if (!isLoopbackOrigin(req.headers.origin, deps.trustedHosts)) {
           send(res, 403, { error: 'forbidden: loopback only' })
           return
         }

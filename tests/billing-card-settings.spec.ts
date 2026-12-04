@@ -20,18 +20,24 @@ import {
 beforeEach(() => { localStorage.clear() })
 
 describe('计费卡显示偏好', () => {
-  it('老偏好没有 mode 字段时保持完整卡片', () => {
+  it('老偏好没有 mode 字段时按自动档处理（issue #148：默认档改为 auto）', () => {
     localStorage.setItem(BILLING_CARD_STORAGE_KEY, JSON.stringify({ metric: 'tokens', span: 'month', showDelta: false }))
 
-    expect(loadBillingCardPrefs()).toEqual({ mode: 'full', metric: 'tokens', span: 'month', showDelta: false })
-    expect(DEFAULT_BILLING_CARD_PREFS.mode).toBe('full')
+    expect(loadBillingCardPrefs()).toEqual({ mode: 'auto', metric: 'tokens', span: 'month', showDelta: false })
+    expect(DEFAULT_BILLING_CARD_PREFS.mode).toBe('auto')
   })
 
-  it('非法 mode 回退完整卡片，三档合法值均可持久化', () => {
-    localStorage.setItem(BILLING_CARD_STORAGE_KEY, JSON.stringify({ mode: 'bogus' }))
-    expect(loadBillingCardPrefs().mode).toBe('full')
+  it('老用户存的 full 保持 full（新语义下即「强制宽卡」，issue #148）', () => {
+    localStorage.setItem(BILLING_CARD_STORAGE_KEY, JSON.stringify({ mode: 'full' }))
 
-    for (const mode of ['full', 'compact', 'hidden'] as const) {
+    expect(loadBillingCardPrefs().mode).toBe('full')
+  })
+
+  it('非法 mode 回退自动档，四档合法值均可持久化', () => {
+    localStorage.setItem(BILLING_CARD_STORAGE_KEY, JSON.stringify({ mode: 'bogus' }))
+    expect(loadBillingCardPrefs().mode).toBe('auto')
+
+    for (const mode of ['auto', 'full', 'compact', 'hidden'] as const) {
       saveBillingCardPrefs({ mode, metric: 'money', span: 'day', showDelta: true })
       expect(loadBillingCardPrefs().mode).toBe(mode)
     }
@@ -42,6 +48,7 @@ describe('计费卡显示偏好', () => {
     expect(resolveBillingCardMode('hidden', true)).toBe('hidden')
     expect(resolveBillingCardMode('compact', false)).toBe('compact')
     expect(resolveBillingCardMode('full', false)).toBe('full')
+    expect(resolveBillingCardMode('auto', false)).toBe('auto')
   })
 })
 

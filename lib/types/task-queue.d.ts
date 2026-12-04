@@ -7,6 +7,8 @@
  * from submitting the same task. Prompts are persisted with mode 0600.
  */
 import type { SessionController } from '@deepseek-ai/dsh-api-session-controller';
+import { type RouteChannel } from './task-queue-band.ts';
+import { type PeakSchedule } from './peak-schedule.ts';
 import type { TaskQueueInput, TaskQueueSnapshot, TaskQueueSummary, TaskQueueWorkspace } from './task-queue-shared.ts';
 export type TaskQueueController = Pick<SessionController, 'create' | 'selectModel' | 'prompt' | 'follow' | 'modelCatalog'>;
 /**
@@ -37,6 +39,18 @@ export interface TaskQueueEngineOptions {
     readonly getWorkspaces: () => readonly TaskQueueWorkspace[];
     /** 工作区上下文（可选）：缺席 → 不归组、复用路径不可用。 */
     readonly getWorkspaceContext?: () => TaskQueueWorkspaceContext | undefined;
+    /**
+     * 路由 → 通道属性（可选能力，issue #143）：来源桶与「省现金还是省额度」。
+     *
+     * 缺席 → 只认官方按量通道（旧的单档口径），订阅通道不进候选。
+     * 存在时按它给出的来源桶查用户配置的模型级峰谷规则，逐任务判档。
+     */
+    readonly resolveRouteChannel?: (route: string) => RouteChannel | undefined;
+    /**
+     * 用户配置的模型级峰谷规则（可选能力，issue #143）：按 `scheduleKey(source, model)`
+     * 查。缺席 → 只用各来源的默认窗口。
+     */
+    readonly resolvePeakSchedule?: () => PeakSchedule;
     readonly now?: () => number;
     readonly createId?: () => string;
     readonly ownerId?: string;
@@ -57,19 +71,75 @@ export declare class TaskQueueEngine {
     private taskAbort;
     private stopped;
     private pumping;
+    /**
+     * 模型目录缓存（issue #143）。
+     *
+     * 只缓存**目录事实**（候选清单与根因），**不缓存档位**——档位随时间变化，
+     * 缓存 60 秒会让面板显示过期的「距高峰还有 N 分钟」。每次快照现算档位。
+     */
     private modelCache;
     constructor(options: TaskQueueEngineOptions);
     start(): void;
     stop(): void;
     snapshot(refreshModels?: boolean): Promise<TaskQueueSnapshot>;
     summary(): Promise<TaskQueueSummary>;
+    /** 官方全局档位（无候选时的兜底口径，与旧行为逐字一致）。 */
+    private officialBand;
+    /**
+     * 档位按**默认候选模型**判定（issue #143）。
+     *
+     * 候选为空 → 回落到官方全局档位（没有可判的来源）；默认模型不在候选内
+     * （宿主默认路由未配峰谷价）→ 用第一个候选。摘要接口不探测模型目录，
+     * 因此复用已缓存的候选；缓存为空时同样回落到官方全局档位。
+     */
+    private bandOf;
     enqueue(input: TaskQueueInput): Promise<void>;
     /** Validate the whole batch before one locked append: no partially admitted import. */
     enqueueMany(inputs: readonly TaskQueueInput[]): Promise<void>;
     remove(id: string): Promise<void>;
     clearFinished(): Promise<void>;
     private modelOptions;
+    /** 缓存的目录事实 + 现算的档位 → 快照用的候选清单。 */
+    private modelOptionsOf;
+    /**
+     * 候选模型 + 它当前所处的档位（issue #143）。
+     *
+     * 档位按**该候选自己的来源**判定——不同来源可能同一时刻处于不同档位，
+     * 逐候选给出，界面才能对所选模型说准话。
+     */
+    private decorateModel;
+    /**
+     * 用户是否为该来源 × 模型配了峰谷时段（issue #143）。
+     *
+     * 这是**用户显式声明「这个来源有峰谷分时」**的信号——与峰谷设置页同一份
+     * 数据。订阅通道（如 `dsh-opencode-go`）的倍率表在厂商侧，插件无从探测；
+     * 用户配了时段就说明他知道这个通道的分时规则，队列据此放行并按它排程。
+     *
+     * 注意判定键与峰谷设置页一致：`scheduleKey(source, 目录键)`——用**目录键**
+     * （`resolveCatalogKey` 归一后）而非宿主原始模型 id，否则同一个模型在两处
+     * 会对不上（#125 的同类坑）。
+     */
+    private hasPeakRule;
+    /**
+     * 某条路由 × 某个模型此刻处于哪一档（issue #143：按来源判档）。
+     *
+     * 用户为该来源 × 模型配了时段就用它；没配时官方来源走全局窗口（含中国
+     * 节假日），订阅来源走厂商倍率窗口（不含中国节假日——订阅厂商的倍率表里
+     * 没有这一项）。
+     */
+    private tierOfTask;
+    /** 某条路由 × 某个模型距下一次档位切换还有多久。 */
+    private nextSwitchMsOfTask;
     private pump;
+    /**
+     * 领取下一个可执行的任务（issue #143：按来源判档）。
+     *
+     * 档位闸门落在**任务自己**的来源 × 模型上，而不是全局单一窗口——不同来源
+     * 可能同一时刻处于不同档位（订阅通道的倍率窗口与官方窗口不一定重合），
+     * 逐任务判定才能让「现在能跑的那一路」先跑。全局闸门会让所有任务一起等。
+     *
+     * FIFO 语义保持不变：按入队顺序找**第一个**当前处于低谷的任务。
+     */
     private claimNext;
     private recoverExpired;
     private execute;

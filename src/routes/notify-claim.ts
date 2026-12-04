@@ -45,7 +45,7 @@ export function registerNotifyClaimRoute(ctx: Context, deps: NotifyClaimDeps): v
           return
         }
         // 跨站写保护与 usage-tool 同口径：Origin 必须回环 + Content-Type 必须 JSON。
-        if (!isLoopbackOrigin(req.headers.origin)
+        if (!isLoopbackOrigin(req.headers.origin, deps.trustedHosts)
           || !(req.headers['content-type'] ?? '').toLowerCase().includes('application/json')) {
           res.writeHead(403, { 'content-type': 'application/json; charset=utf-8' })
           res.end(JSON.stringify({ error: 'forbidden: loopback only' }))
