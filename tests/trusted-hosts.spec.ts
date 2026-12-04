@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { guardLoopback, normalizeTrustedHosts } from '../src/index.ts'
+import { guardLoopback, isLoopbackOrigin, normalizeTrustedHosts } from '../src/index.ts'
 
 /** 最小 IncomingMessage 替身：只有守卫读取的三个字段。 */
 function req(host: string | undefined, peer = '127.0.0.1', method = 'GET'): IncomingMessage {
@@ -111,5 +111,31 @@ describe('guardLoopback', () => {
   it('allows a listed IPv6 host through the allowlist', () => {
     const allow = normalizeTrustedHosts(['[fd00::1]'])
     expect(guardLoopback(req('[fd00::1]:3080', '127.0.0.1'), res().res, allow)).toBe(true)
+  })
+})
+
+
+describe('isLoopbackOrigin + trustedHosts (反代写操作)', () => {
+  const allow = normalizeTrustedHosts(['dash.example.com:8443', 'LLM.Example.com'])
+
+  it('默认参数只认回环字面量，与历史行为一致', () => {
+    expect(isLoopbackOrigin(undefined)).toBe(true)
+    expect(isLoopbackOrigin('')).toBe(true)
+    expect(isLoopbackOrigin('http://127.0.0.1:3080')).toBe(true)
+    expect(isLoopbackOrigin('http://[::1]:3080')).toBe(true)
+    expect(isLoopbackOrigin('http://localhost:3080')).toBe(true)
+    expect(isLoopbackOrigin('https://dash.example.com')).toBe(false)
+    expect(isLoopbackOrigin('http://127.0.0.1.evil.com')).toBe(false)
+  })
+
+  it('列入 trustedHosts 的主机放行：反代下浏览器同源写请求的 Origin 就是面板域名', () => {
+    expect(isLoopbackOrigin('https://dash.example.com', allow)).toBe(true)
+    expect(isLoopbackOrigin('https://LLM.example.com:8443', allow)).toBe(true)
+  })
+
+  it('未列入的主机仍然拒绝，含后缀伪装', () => {
+    expect(isLoopbackOrigin('https://evil.com', allow)).toBe(false)
+    expect(isLoopbackOrigin('https://dash.example.com.evil.com', allow)).toBe(false)
+    expect(isLoopbackOrigin('http://127.0.0.1.evil.com', allow)).toBe(false)
   })
 })
