@@ -59,14 +59,22 @@ export declare function resolveBillingDisplayPlacement(placement: BillingDisplay
 export type BillingCardMetric = 'money' | 'tokens';
 /** 计费卡主数字的统计范围（单值卡面，issue #47 反馈）。 */
 export type BillingCardSpan = 'day' | 'week' | 'month';
-/** 侧栏入口显示模式：完整卡片 / 紧凑图标 / 完全隐藏（issue #108）。 */
-export type BillingCardMode = 'full' | 'compact' | 'hidden';
+/**
+ * 侧栏入口显示模式（issue #108 / #148）：
+ * - `auto`：按座位容量自动决定形态——放得下完整卡片就显示卡片，放不下收为图标钮（**默认**）；
+ * - `full`：**无条件**显示完整卡片，不做邻居/容量判断（同槽邻居会被挤压，触发卡悬停提示写明挤了几个）；
+ * - `compact`：36×36 图标钮；
+ * - `hidden`：不渲染（宿主没有恢复入口时降级为 `compact`）。
+ *
+ * `full` 是用户的显式意图，优先于「有邻居就收窄」的自动策略（issue #148）。
+ */
+export type BillingCardMode = 'auto' | 'full' | 'compact' | 'hidden';
 /**
  * 计费卡显示偏好：侧栏入口模式 + 卡面主数字与迷你柱的计价视角 + 主数字统计范围。
  * 纯 client 偏好，存 localStorage（不依赖 node 半区接口/设置 schema）。
  */
 export interface BillingCardPrefs {
-    /** 侧栏入口模式（默认完整卡片；老偏好缺字段时保持原体验）。 */
+    /** 侧栏入口模式（默认 `auto`：按座位容量自动决定；老偏好缺字段时按自动处理）。 */
     mode: BillingCardMode;
     /** 主指标：花费金额（CNY/USD 按币种）/ Token 消耗。 */
     metric: BillingCardMetric;
@@ -75,7 +83,7 @@ export interface BillingCardPrefs {
     /** 是否显示「今日环比」涨跌徽章（默认显示；issue #93：部分用户觉得红色横条太醒目）。 */
     showDelta: boolean;
 }
-/** 默认计费卡偏好：完整卡片 + 花费金额 + 今日口径 + 显示环比徽章。 */
+/** 默认计费卡偏好：自动形态 + 花费金额 + 今日口径 + 显示环比徽章。 */
 export declare const DEFAULT_BILLING_CARD_PREFS: BillingCardPrefs;
 /** localStorage key（与 budget store 的 `dsh.ui-usage-billing.*` 命名空间一致）。 */
 export declare const BILLING_CARD_STORAGE_KEY = "dsh.ui-usage-billing.card";

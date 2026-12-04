@@ -21,7 +21,7 @@ function stubEmptyFetch(): void {
   }), { status: 200, headers: { 'content-type': 'application/json' } })) as unknown as typeof fetch)
 }
 
-function storeMode(mode: 'full' | 'compact' | 'hidden'): void {
+function storeMode(mode: 'auto' | 'full' | 'compact' | 'hidden'): void {
   localStorage.setItem(BILLING_CARD_STORAGE_KEY, JSON.stringify({ mode, metric: 'money', span: 'day', showDelta: true }))
 }
 
@@ -115,7 +115,7 @@ describe('侧栏入口三档显示', () => {
     expect(getByTestId('billing-card-mode-fallback').textContent).toContain('避免仪表盘无法打开')
   })
 
-  it('设置页三档切换即时生效并写入 localStorage', async () => {
+  it('设置页四档切换即时生效并写入 localStorage', async () => {
     storeMode('full')
     const { props } = makeProps(true)
     const { getByTestId, queryByTestId } = render(<UsageBilling {...props} />)
@@ -130,7 +130,7 @@ describe('侧栏入口三档显示', () => {
     const entryMode = floatSetting.getByTestId('billing-card-mode')
     expect(cardSetting.queryByTestId('billing-card-mode')).toBeNull()
     expect(entryMode.compareDocumentPosition(floatSetting.getByTestId('billing-float-mode')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(getByTestId('billing-card-mode-full-hint').textContent).toContain('空间允许')
+    expect(getByTestId('billing-card-mode-full-hint').textContent).toContain('始终显示完整卡片')
 
     fireEvent.click(getByTestId('billing-card-mode-compact'))
     expect(queryByTestId('billing-card-mode-full-hint')).toBeNull()
@@ -146,8 +146,13 @@ describe('侧栏入口三档显示', () => {
 
     fireEvent.click(getByTestId('billing-card-mode-full'))
     expect(getByTestId('billing-trigger')).toBeTruthy()
-    expect(getByTestId('billing-card-mode-full-hint').textContent).toContain('空间允许')
+    expect(getByTestId('billing-card-mode-full-hint').textContent).toContain('始终显示完整卡片')
     expect(JSON.parse(localStorage.getItem(BILLING_CARD_STORAGE_KEY) ?? '{}').mode).toBe('full')
+
+    // 切回「自动」：默认档，按座位容量决定形态（issue #148）
+    fireEvent.click(getByTestId('billing-card-mode-auto'))
+    expect(getByTestId('billing-card-mode-auto-hint').textContent).toContain('按座位容量自动决定形态')
+    expect(JSON.parse(localStorage.getItem(BILLING_CARD_STORAGE_KEY) ?? '{}').mode).toBe('auto')
   })
 
   it('展示位置三档即时切换，左侧独占时 /usage 仍可打开弹窗', async () => {

@@ -145,8 +145,11 @@ export type UsageBillingKey =
   | 'displayPlacementHint'
   | 'displayPlacementFallback'
   | 'cardMode'
+  | 'cardModeAuto'
+  | 'cardModeAutoHint'
   | 'cardModeFull'
   | 'cardModeFullHint'
+  | 'cardModeFullSqueezeHint'
   | 'cardModeCompact'
   | 'cardModeHidden'
   | 'cardModeHiddenHint'
@@ -623,8 +626,11 @@ export const zh: Record<UsageBillingKey, string> = {
   'displayPlacementHint': '左侧入口打开宿主主面板；底部入口仍打开独立弹窗。位置与完整卡片、紧凑图标、完全隐藏互不影响。',
   'displayPlacementFallback': '当前宿主没有左侧主面板所需的插槽，已保留底侧边栏入口；左侧选项在支持的宿主上可用。',
   'cardMode': '侧栏入口',
-  'cardModeFull': '完整卡片',
-  'cardModeFullHint': '空间允许时显示完整卡片；同槽有其它入口或座位过窄时会自动收为图标，点击仍可查看完整仪表盘。',
+  'cardModeAuto': '自动（按空间）',
+  'cardModeAutoHint': '按座位容量自动决定形态：放得下就显示完整卡片，同槽有其它入口或座位过窄时收为图标钮，点击仍可查看完整仪表盘。',
+  'cardModeFull': '完整卡片（强制）',
+  'cardModeFullHint': '始终显示完整卡片，不做空间判断；同槽有其它入口时会挤压它们（触发卡悬停提示会写明挤了几个），可随时切回「自动」。',
+  'cardModeFullSqueezeHint': '当前为强制宽卡，已挤压同槽邻居 {count} 个，可切到「自动」',
   'cardModeCompact': '紧凑图标',
   'cardModeHidden': '完全隐藏',
   'cardModeHiddenHint': '恢复显示：打开宿主设置 → 用量与费用 → 完整卡片；也可通过 /usage 或「打开用量计费仪表盘」快捷键直接打开仪表盘后恢复。',
@@ -1103,8 +1109,11 @@ export const en: Record<UsageBillingKey, string> = {
   'displayPlacementHint': 'The left entry opens the host main panel; the bottom entry opens the standalone modal. Location is independent of full card, compact icon, and hidden modes.',
   'displayPlacementFallback': 'This host lacks the slots required by the left main panel, so the bottom sidebar entry remains available. Left-side options are enabled on supported hosts.',
   'cardMode': 'Sidebar entry',
-  'cardModeFull': 'Full card',
-  'cardModeFullHint': 'Shows the full card when space allows. Other occupants or a narrow seat collapse it to an icon automatically; click it to open the complete dashboard.',
+  'cardModeAuto': 'Auto (fit to space)',
+  'cardModeAutoHint': 'Picks the form by seat capacity: shows the full card when it fits, and collapses to an icon button when other occupants share the slot or the seat is too narrow; click still opens the complete dashboard.',
+  'cardModeFull': 'Full card (forced)',
+  'cardModeFullHint': 'Always shows the full card with no space check; it will squeeze the other occupants of the same slot (the trigger tooltip says how many). Switch back to Auto at any time.',
+  'cardModeFullSqueezeHint': 'Forced full card: squeezing {count} occupant(s) in the same slot — switch to Auto.',
   'cardModeCompact': 'Compact icon',
   'cardModeHidden': 'Hidden',
   'cardModeHiddenHint': 'Restore: open native Settings → Usage & billing → Full card, or open the dashboard with /usage or the Open usage billing dashboard shortcut and return to Settings.',

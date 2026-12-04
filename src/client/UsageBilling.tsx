@@ -108,7 +108,7 @@ import type { BillingLanguage } from './usage-billing-settings.ts'
 import { localizeRowLabel } from './label-display.ts'
 import { filterRateRows } from './rate-search.ts'
 import { localizeProviderName, channelDisplayName, directChannelRoute } from './provider-display.ts'
-import { watchFooterLane, type TriggerForm } from './footer-lane.ts'
+import { watchFooterLane, type FooterLaneState } from './footer-lane.ts'
 import { tierInfoOf } from './plan-knowledge.ts'
 import { computePeakAlert, loadPeakAlertConfig, mergeQueuePeakAlert, refreshQueuePeakAlert, savePeakAlertConfig, type PeakAlertConfig, type PeakAlertHit } from './peak-alert.ts'
 import { PeakAlertBanner } from './PeakAlertBanner.tsx'
@@ -321,16 +321,18 @@ function UsageBillingTrigger(
   }, [])
   const [popOpen, setPopOpen] = useState(false)
   const [popPos, setPopPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 })
-  // 同槽占位形态（社区约定 §25 方案 A）：宿主不向占位者暴露同槽邻居信息，
-  // 按 §20.4 的测量算法从 DOM 反推——同槽有别的插件、或宿主是纵向栈时，
-  // 宽卡不能占满（会把邻居推出面板外），收成 36×36 图标钮。
-  const [laneForm, setLaneForm] = useState<TriggerForm>('card')
+  // 同槽占位形态（社区约定 §25 方案 A + issue #148 的四档）：宿主不向占位者暴露
+  // 同槽邻居信息，按 §20.4 的测量算法从 DOM 反推——`auto` 档按座位容量决定出宽卡
+  // 还是图标钮；`full` 档（用户显式选择）无条件宽卡。
+  const [lane, setLane] = useState<FooterLaneState>({ form: 'card', neighbors: 0 })
+  const laneForm = lane.form
   useLayoutEffect(() => {
     // 用 layout effect：首帧就把形态定下来，避免宽卡先把邻居挤出面板再回缩。
     if (wrapNode === null) return
-    const watch = watchFooterLane(wrapNode, setLaneForm)
+    // 形态档进依赖：用户切「自动 / 强制宽卡」后要立刻重判，不能等下一次 resize。
+    const watch = watchFooterLane(wrapNode, cardPrefs.mode, setLane)
     return () => watch.dispose()
-  }, [wrapNode])
+  }, [wrapNode, cardPrefs.mode])
   // 浮窗 pointer-events:none 无法点击切换；多张订阅卡时每 1.5s 自动轮播。
   // 只在浮窗打开时轮播：此前常开后台标签页也每 1.5s 重渲染一次触发卡。
   useEffect(() => {
@@ -409,13 +411,24 @@ function UsageBillingTrigger(
   )
 
   // 触发卡 title：取数失败时附上失败标记，鼠标悬停即可看到（issue #119）。
-  // 形态 A 自动收窄也要说明原因；显式选择「紧凑图标」时不把责任归给邻居（issue #148）。
-  const autoCompactHint = wide && cardPrefs.mode === 'full' && laneForm === 'icon' ? ` · ${t('cardModeFullHint')}` : ''
-  const triggerTitle = `${t('title')} · ${money(cardPrefs.span === 'day' ? todayCost : cardPrefs.span === 'week' ? weekCost : monthCost)}${statsError === undefined ? '' : ` · ${t('statsLoadFailed')}`}${autoCompactHint}`
+  // 形态说明也要写进 title（issue #148）：`auto` 档被自动收窄时说明原因；
+  // `full` 档强挤同槽邻居时写明挤了几个、可切到「自动」。显式选「紧凑图标」
+  // 时不把责任归给邻居。
+  const laneHint = wide
+    ? cardPrefs.mode === 'auto' && laneForm === 'icon'
+      ? ` · ${t('cardModeAutoHint')}`
+      : cardPrefs.mode === 'full' && lane.neighbors > 0
+        ? ` · ${t('cardModeFullSqueezeHint', { count: lane.neighbors })}`
+        : ''
+    : ''
+  const triggerTitle = `${t('title')} · ${money(cardPrefs.span === 'day' ? todayCost : cardPrefs.span === 'week' ? weekCost : monthCost)}${statsError === undefined ? '' : ` · ${t('statsLoadFailed')}`}${laneHint}`
 
   // 完全隐藏只移除视觉入口，面板与后台统计继续挂载；无 /usage 时父组件已降级。
   if (cardPrefs.mode === 'hidden') return null
 
+  // `auto` 档的形态由座位容量判定（laneForm）：放得下 → 宽卡，放不下 → 共享态
+  // （`.triggerWrapShared` 把卡压成 36×36 图标钮，DOM 结构不变）；`compact` 档
+  // 无条件图标钮；`full` 档无条件宽卡（判定里直接短路，laneForm 恒为 card）。
   if (!wide || cardPrefs.mode === 'compact') {
     return (
       <button
@@ -3201,6 +3214,7 @@ function BillingDashboard({
                         <span className={css.ctlLabel}>{t('cardMode')}</span>
                         <div className={css.ctlGroup} data-testid="billing-card-mode">
                           {([
+                            ['auto', 'cardModeAuto'],
                             ['full', 'cardModeFull'],
                             ['compact', 'cardModeCompact'],
                             ['hidden', 'cardModeHidden'],
@@ -3220,6 +3234,9 @@ function BillingDashboard({
                           ))}
                         </div>
                       </div>
+                      {cardPrefs.mode === 'auto' && (
+                        <p className={css.setCardDesc} data-testid="billing-card-mode-auto-hint">{t('cardModeAutoHint')}</p>
+                      )}
                       {cardPrefs.mode === 'full' && (
                         <p className={css.setCardDesc} data-testid="billing-card-mode-full-hint">{t('cardModeFullHint')}</p>
                       )}

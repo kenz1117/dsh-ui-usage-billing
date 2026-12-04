@@ -492,9 +492,75 @@ function checkComposerSeatFontGuard() {
 }
 checkComposerSeatFontGuard()
 
+/**
+ * 守卫 13（issue #148）：侧栏入口的四档形态契约。
+ *
+ * 背景：报告者实测「侧栏底部只剩一颗 36×36 仪表图标，设置里选完整卡片也换不回来」
+ * ——形态 A 的自动收窄是硬约束，用户没有出口。修复后分四档：
+ * `auto`（默认，按座位容量）/ `full`（无条件宽卡）/ `compact`（图标钮）/ `hidden`。
+ *
+ * 契约（jsdom 不做布局、无法单测覆盖形态判定，故在源码层把契约钉死）：
+ * 1. 四档都在，且**默认档是 `auto`**；
+ * 2. `resolveTriggerForm` 必须**先**短路 `full` → 宽卡、`compact` → 图标钮，
+ *    再走容量判断——顺序反了就会把用户的显式选择吞掉（这正是 issue #148 的病灶）；
+ * 3. 容量公式的四个常量不得漂移（141 / 16 / 112 / 4，社区约定 §20 的容量公式）；
+ * 4. 已存的 `full` 必须原样保留（新语义下即「强制宽卡」），其余一律回退 `auto`。
+ */
+function checkFooterFormModesGuard() {
+  const settings = readFileSync('src/client/usage-billing-settings.ts', 'utf8')
+  const lane = readFileSync('src/client/footer-lane.ts', 'utf8')
+
+  const modeType = /export type BillingCardMode = ([^\n]+)/.exec(settings)
+  if (modeType === null) {
+    VIOLATIONS.push('src/client/usage-billing-settings.ts  侧栏形态四档：找不到 BillingCardMode 定义')
+    return
+  }
+  for (const mode of ['auto', 'full', 'compact', 'hidden']) {
+    if (!modeType[1].includes(`'${mode}'`)) {
+      VIOLATIONS.push(`src/client/usage-billing-settings.ts  侧栏形态四档：BillingCardMode 缺少 '${mode}' 档`)
+    }
+  }
+  if (!/DEFAULT_BILLING_CARD_PREFS[^\n]*mode:\s*'auto'/.test(settings)) {
+    VIOLATIONS.push("src/client/usage-billing-settings.ts  侧栏形态四档：默认档必须是 'auto'（issue #148：默认按座位容量，强制宽卡是显式选择）")
+  }
+  if (!/prefs\.mode === 'full'[^;]*\?\s*prefs\.mode\s*:\s*'auto'/.test(settings)) {
+    VIOLATIONS.push("src/client/usage-billing-settings.ts  侧栏形态四档：已存的 'full' 必须原样保留，其余回退 'auto'")
+  }
+
+  const resolve = /export function resolveTriggerForm\([\s\S]*?\n}/.exec(lane)
+  if (resolve === null) {
+    VIOLATIONS.push('src/client/footer-lane.ts  侧栏形态四档：找不到 resolveTriggerForm')
+    return
+  }
+  const body = resolve[0]
+  const fullAt = body.indexOf("mode === 'full'")
+  const compactAt = body.indexOf("mode === 'compact'")
+  const capacityAt = body.indexOf('fitsWideCard(')
+  if (fullAt < 0 || compactAt < 0 || capacityAt < 0) {
+    VIOLATIONS.push("src/client/footer-lane.ts  侧栏形态四档：resolveTriggerForm 必须同时处理 'full' / 'compact' 与容量判断")
+  } else {
+    if (fullAt > capacityAt || compactAt > capacityAt) {
+      VIOLATIONS.push("src/client/footer-lane.ts  侧栏形态四档：'full' / 'compact' 必须在容量判断**之前**短路——否则用户的显式选择会被自动收窄吞掉（issue #148）")
+    }
+    if (!/mode === 'full'[\s\S]{0,40}return 'card'/.test(body)) {
+      VIOLATIONS.push("src/client/footer-lane.ts  侧栏形态四档：'full' 必须直接返回宽卡")
+    }
+    if (!/mode === 'compact'[\s\S]{0,40}return 'icon'/.test(body)) {
+      VIOLATIONS.push("src/client/footer-lane.ts  侧栏形态四档：'compact' 必须直接返回图标钮")
+    }
+  }
+  for (const [name, value] of [['CARD_MIN_FIT_WIDTH', '141'], ['ROW_PADDING', '16'], ['NEIGHBOR_SLOT_WIDTH', '112'], ['NEIGHBOR_GAP', '4']]) {
+    if (!new RegExp(`const ${name} = ${value}\\b`).test(lane)) {
+      VIOLATIONS.push(`src/client/footer-lane.ts  侧栏形态四档：容量公式常量 ${name} 必须是 ${value}（社区约定 §20 的容量公式）`)
+    }
+  }
+  console.log('[lint] 侧栏形态四档：auto 默认 / full 强制宽卡 / compact 图标钮 / hidden 隐藏，短路顺序正确')
+}
+checkFooterFormModesGuard()
+
 if (VIOLATIONS.length > 0) {
   console.error(`[lint] ${VIOLATIONS.length} 项纪律违规：`)
   for (const v of VIOLATIONS) console.error(`  ${v}`)
   process.exit(1)
 }
-console.log('[lint] 纪律守卫全绿（类型 / 日志 / 空 catch 注释 / CSS parity / 令牌 parity / 字体纪律 / 面板压缩防线 / 费率表 sticky 表头 / 座位浮层 portal / 全局属性与动效作用域 / 通道名可读 / 座位字体）')
+console.log('[lint] 纪律守卫全绿（类型 / 日志 / 空 catch 注释 / CSS parity / 令牌 parity / 字体纪律 / 面板压缩防线 / 费率表 sticky 表头 / 座位浮层 portal / 全局属性与动效作用域 / 通道名可读 / 座位字体 / 侧栏形态四档）')
