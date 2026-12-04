@@ -110,7 +110,7 @@ type SiteKeyParts = {
     kind: 'unknown';
     route?: string;
 };
-export type HistoricalChannelStatus = Record<string, 'missing' | 'unverified'>;
+export type HistoricalChannelStatus = Record<string, 'missing' | 'unverified' | 'broken'>;
 export declare function siteKeyParts(siteKey: string): SiteKeyParts;
 /** Canonicalize historical bucket keys before exposing legacy snapshots or folds. */
 export declare function safeSiteKey(key: string): string;

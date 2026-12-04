@@ -13,6 +13,8 @@ type Cell = SearchCostFields & {
     cacheMiss: number;
 };
 export declare function hasTokenUsage(cell: Cell): boolean;
-export declare function storedNonTokenCost(cell: Cell, historicalRate?: number): number | null;
+/** A rate is evidence only when recovered from this ledger row's fingerprint.
+ * Aggregated snapshots can instead prove a mixed cell's fee by its stored subtotal. */
+export declare function storedNonTokenCost(cell: Cell, rowRate?: number): number | null;
 export {};
 //# sourceMappingURL=search-cost.d.ts.map

@@ -12,6 +12,7 @@
 
 - 自定义单价候选区分模型配置状态、历史调用与目录来源，并保留联网搜索的按次费用。历史渠道继续展示可核实的用量，设置中可按来源、模型和日期单独估算中转分组的充值成本。
 - Pricing candidates distinguish configuration status, call history and catalog entries. Token-price overrides preserve search request fees. Historical channels retain attributable usage, and dated relay tariffs estimate recharge costs separately by source and model.
+- 构建体积（相对 `1.8.3-alpha.21`）：`lib/client.js` 从 418,822 增至 447,675 字节（+28,853，距本仓 500 KiB 强线余 64,325 字节），`lib/index.js` 从 455,226 增至 470,065 字节（+14,839）。
 
 ### v1.8.3-alpha.21（2026-12-04）
 

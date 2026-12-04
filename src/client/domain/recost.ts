@@ -72,10 +72,9 @@ export function recostWithUserPrices(stats: UsageStats): UsageStats {
       const applyPrice = (price: typeof defaultPrice, usage: typeof cell, estimatedSource = false): number => {
         if (!usage.calls || !hasTokenUsage(usage)) return usage.cost
         if (!price) { stillUnpriced.add(key); return usage.cost }
-        // Old reports echoed the host rate; stale ledger rows may have been
-        // folded at other rates. Never guess a split or count that cost twice.
-        const historicalRate = stats.staleLedgerSessions ? undefined : stats.searchCallEstimateCny
-        const fee = storedNonTokenCost(usage, historicalRate)
+        // The host resolves ledger rates per row before adding fees to this cell.
+        // The snapshot's configured rate cannot establish an old cell's subtotal.
+        const fee = storedNonTokenCost(usage)
         subtractFromEstimate(key, usage)
         if (fee === null) { stillUnpriced.add(key); return usage.cost }
         repriced.add(key)

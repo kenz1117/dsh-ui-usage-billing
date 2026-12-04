@@ -7,6 +7,7 @@
  * 供 JSX 渲染层在做语言切换时调用。
  */
 import { type HistoricalChannelStatus } from '../pricing-shared.ts';
+import type { ProviderChannelKind } from './domain/types.ts';
 import type { UsageBillingKey } from './locales.ts';
 type ProviderLang = 'zh' | 'en';
 /**
@@ -24,6 +25,30 @@ export declare function localizeProviderName(name: string, lang: ProviderLang): 
  * @returns 未知路由桶返回 undefined（渲染层用 locale 文案兜底）。
  */
 export declare function channelDisplayName(siteKey: string, lang?: ProviderLang): string | undefined;
+export declare const channelTag: {
+    readonly direct: "directTag";
+    readonly site: "relayTag";
+    readonly unknown: "unknownTag";
+    readonly missing: "missingChannelTag";
+    readonly unverified: "unverifiedChannelTag";
+    readonly broken: "brokenChannelTag";
+};
+export declare function channelKindOf(key: string, status?: HistoricalChannelStatus): Exclude<ProviderChannelKind, 'vendor'>;
+export declare const channelHints: Partial<Record<ProviderChannelKind, UsageBillingKey>>;
+export declare const historicalKind: (kind: ProviderChannelKind) => boolean;
+type CostCell = {
+    calls: number;
+    cost: number;
+    plan?: boolean;
+    planCalls?: number;
+    zeroCostCalls?: number;
+    searchCalls?: number;
+    searchCostCny?: number | null;
+};
+/** Only evidence recorded for these calls can establish a zero on a historical channel. */
+export declare function provenZero(cell: CostCell, modelPlan?: boolean): boolean;
+export declare function incompleteChannelCost(kind: ProviderChannelKind, cell: CostCell, modelPlan?: boolean): boolean;
+export declare function channelCostText(cost: number, incomplete: boolean, money: (amount: number) => string, t: (key: UsageBillingKey) => string): string;
 /** Historical labels retain the full origin/route to keep different sources distinguishable. */
 export declare function usageChannelName(key: string, lang: ProviderLang, status: HistoricalChannelStatus | undefined, t: (key: UsageBillingKey) => string): string;
 /**

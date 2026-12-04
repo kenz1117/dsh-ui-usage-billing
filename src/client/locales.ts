@@ -60,6 +60,12 @@ export type UsageBillingKey =
   | 'unknownTag'
   | 'missingChannelTag'
   | 'unverifiedChannelTag'
+  | 'brokenChannelTag'
+  | 'missingChannelHint'
+  | 'unverifiedChannelHint'
+  | 'brokenChannelHint'
+  | 'costPartial'
+  | 'snapshotSourceIncompleteNotice'
   | 'channelUsageTooltip'
   | 'costUnavailable'
   | 'unknownChannelHint'
@@ -551,10 +557,16 @@ export const zh: Record<UsageBillingKey, string> = {
   'relayTag': '中转',
   'unknownTag': '未知',
   'costUnavailable': '费用不可确认',
+  'costPartial': '部分费用不可确认',
+  'brokenChannelTag': '通道端点无效',
+  'brokenChannelHint': '请检查该通道的 baseURL，补全 http:// 或 https:// 和主机名。历史用量与已记录费用保留，钱包归属待确认。',
+  'missingChannelHint': '当前配置中没有这条历史通道。已记录费用保留，可在通道设置中核对来源。',
+  'unverifiedChannelHint': '暂时无法核实通道清单。已记录费用保留，请在提供商服务恢复后刷新。',
+  'snapshotSourceIncompleteNotice': '快照中的部分通道明细损坏，已保留汇总金额。请刷新重试。',
   'missingChannelTag': '当前配置中无此渠道',
   'unverifiedChannelTag': '通道清单不可用',
   'channelUsageTooltip': '{name} · {calls} 次调用 · {tokens} token · {cost}',
-  'unknownChannelHint': '支出主体无法核实，仅统计用量。',
+  'unknownChannelHint': '支出主体无法核实。已记录费用保留，缺少计价依据的用量单独标明。',
   'planCountUnit': '套餐',
   'actual': '实际',
   'pricing': '模型单价表',
@@ -1050,10 +1062,16 @@ export const en: Record<UsageBillingKey, string> = {
   'relayTag': 'Relay',
   'unknownTag': 'Unknown',
   'costUnavailable': 'Cost unavailable',
+  'costPartial': 'Some costs unavailable',
+  'brokenChannelTag': 'Invalid channel endpoint',
+  'brokenChannelHint': 'Check the channel baseURL for an http:// or https:// scheme and host. Historical usage and recorded costs are retained. Wallet ownership is unconfirmed.',
+  'missingChannelHint': 'This historical channel is absent from the current configuration. Its recorded costs are retained. Check your provider settings to verify the source.',
+  'unverifiedChannelHint': 'The channel inventory could not be verified. Recorded costs are retained. Refresh once the provider service is available.',
+  'snapshotSourceIncompleteNotice': 'Some channel details in this snapshot are damaged. Totals are retained. Refresh to retry.',
   'missingChannelTag': 'Channel absent from current configuration',
   'unverifiedChannelTag': 'Channel registry unavailable',
   'channelUsageTooltip': '{name} · {calls} calls · {tokens} tokens · {cost}',
-  'unknownChannelHint': 'Usage is counted. The payer cannot be verified, so the cost is unavailable.',
+  'unknownChannelHint': 'The payer cannot be verified. Recorded charges are retained and usage without pricing evidence is marked.',
   'planCountUnit': 'plan(s)',
   'actual': 'Actual',
   'pricing': 'Model pricing',

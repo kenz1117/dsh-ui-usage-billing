@@ -122,7 +122,12 @@ export function safeSiteOrigin(value: string): string {
 
 /** Keep human-readable route IDs, including non-Latin names, but never endpoints or key material. */
 export function safeRouteId(value: string): string {
-  return typeof value === 'string' && /^[\p{L}\p{N}_.-]{1,160}$/u.test(value) && !/^(?:sk-|sk_|AIza|gh[pousr]_|AKIA|eyJ[\w-]*\.)/i.test(value) ? value : ''
+  // A numeric suffix is common in route names (中转/1). Arbitrary paths, URL
+  // syntax and credential-like segments must never become public labels.
+  if (typeof value !== 'string' || value.length > 160 || value !== value.trim()) return ''
+  if (/^(?:\.{1,2}\/|(?:bearer|basic) )/i.test(value)) return ''
+  if (!/^[\p{L}\p{N}_.+ -]+(?:\/\d+)?$/u.test(value)) return ''
+  return /(?:^|[ +._-])(?:sk[-_]|AIza|gh[pousr]_|AKIA|eyJ[\w-]*\.)/i.test(value) ? '' : value
 }
 
 export function siteBucketKey(ref: SiteRef): string {
@@ -135,7 +140,7 @@ export function siteBucketKey(ref: SiteRef): string {
 }
 
 type SiteKeyParts = { kind: 'site'; origin: string } | { kind: 'direct'; route: string } | { kind: 'unknown'; route?: string }
-export type HistoricalChannelStatus = Record<string, 'missing' | 'unverified'>
+export type HistoricalChannelStatus = Record<string, 'missing' | 'unverified' | 'broken'>
 
 export function siteKeyParts(siteKey: string): SiteKeyParts {
   const colon = siteKey.indexOf(':')

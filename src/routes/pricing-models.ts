@@ -84,9 +84,13 @@ export async function configuredPricingModels(ctx: Context): Promise<PricingMode
       return models
     }
     const declared = parse(profile?.models === undefined ? [] : profile.models)
-    if (declared.length || !registry) return declared
+    if (declared.length) return declared
+    const source = origin ? `site:${origin}` : `direct:${route}`
+    if (!registry) { unlistedSources.add(source); return [] }
     try {
-      return parse(await discover(registry, route))
+      const models = parse(await discover(registry, route))
+      if (!models.length) unlistedSources.add(source)
+      return models
     } catch (error) {
       // NO_ADAPTER is a normal configured-but-unregistered route. Older hosts
       // may expose just the registration error message instead of its machine code.

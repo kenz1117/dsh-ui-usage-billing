@@ -11,6 +11,7 @@
  * handle is injected, so the fold is unit-testable without a host.
  */
 
+import { createHash } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { storedNonTokenCost, type SearchCostFields } from './search-cost.ts'
 import { indexPeakHistory } from './peak-schedule-history.ts'
@@ -118,6 +119,7 @@ export function officialChannelOf(
   ref: SiteRef,
   officialProviderIds?: ReadonlySet<string>,
 ): boolean {
+  if (ref.kind === 'unknown' || ref.kind === 'direct' && !safeRouteId(provider)) return false
   if (officialProviderIds !== undefined) return officialProviderIds.has(provider)
   if (ref.kind === 'site') return ref.origin === OFFICIAL_DEEPSEEK_ORIGIN
   return isOfficialProvider(provider)
@@ -170,7 +172,7 @@ export function siteRefOf(
   routes: Readonly<Record<string, ProviderRouteView>>,
   opts: { subscription?: boolean } = {},
 ): SiteRef {
-  if (!safeRouteId(provider)) return { kind: 'unknown', provider: '' }
+  if (!provider) return { kind: 'unknown', provider: '' }
   const view = Object.hasOwn(routes, provider) ? routes[provider] : undefined
   if (view !== undefined) {
     if (view.baseURL !== undefined) {
@@ -193,6 +195,8 @@ function historicalChannelStatus(keys: Iterable<string>, routes: Readonly<Record
     const parts = siteKeyParts(key)
     if (parts.kind === 'site') {
       if (!origins.has(parts.origin)) status[key] = settingsReadable ? 'missing' : 'unverified'
+    } else if (parts.route && Object.hasOwn(routes, parts.route) && routes[parts.route]?.baseURL !== undefined && !siteOriginOf(routes[parts.route]!.baseURL!)) {
+      status[key] = 'broken'
     } else if (parts.route && (parts.kind === 'direct' && routes[parts.route]?.baseURL !== undefined || !Object.hasOwn(routes, parts.route))) {
       // The host's built-in DeepSeek routes can operate without a provider registration.
       if (parts.kind === 'direct' && ['deepseek', DEEPSEEK_PLATFORM_ROUTE, DEEPSEEK_LOGIN_ROUTE].includes(parts.route) && !Object.hasOwn(routes, parts.route)) continue
@@ -301,6 +305,8 @@ export const DEFAULT_MAX_CACHE_SESSIONS = 400
 
 /** One model's aggregated usage plus estimated cost in CNY. */
 export interface ModelUsage extends SearchCostFields {
+  /** Metered calls priced at exactly zero by the catalog in effect at event time. */
+  zeroCostCalls?: number
   /** Unpriced day/model/site cells only. Excludes free calls and separates account tokens. */
   pendingPrice?: { scheduled?: Required<TokenUsageBuckets>; native?: Required<TokenUsageBuckets> }
   calls: number
@@ -371,6 +377,7 @@ export function foldUsage(acc: ModelUsage, usage: TokenUsage, key: string, subsc
   // 费用按本次调用增量累加（计价是线性的）：同一桶内混入订阅/未知调用时，
   // 后面免费调用不再把整个桶的 cost 覆盖成 0。时段按本次调用的实际时刻精确判定。
   if (pricedCost !== undefined) {
+    if (pricedCost === 0) acc.zeroCostCalls = (acc.zeroCostCalls ?? 0) + 1
     acc.cost += pricedCost
     if (official) acc.officialCost += pricedCost
     return
@@ -383,6 +390,7 @@ export function foldUsage(acc: ModelUsage, usage: TokenUsage, key: string, subsc
       cacheWrite,
       output: usage.outputTokens,
     }, timeMs)
+    if (thisCost === 0) acc.zeroCostCalls = (acc.zeroCostCalls ?? 0) + 1
     acc.cost += thisCost
     if (official) acc.officialCost += thisCost
   }
@@ -409,7 +417,7 @@ interface CallFoldContext {
   official: boolean
   /** 通道归组键（`site:` / `direct:` / `unknown`）。 */
   siteBucket: string
-  /** 未知通道（配置外 provider）：支出主体不可核实，费用记 0（issue #82）。 */
+  pricingSource?: string | undefined
   schedule?: ReturnType<typeof indexPeakHistory> | undefined
   protectedAccount?: boolean
   unverifiedChannel: boolean
@@ -441,7 +449,7 @@ function foldModelCall(ctx: CallFoldContext): { entry: ModelEntry | undefined; c
   // 与计价共用同一次查找，不额外增加热路径成本。
   const entry = modelOf(modelKey)
   // 本条调用的费用：一次计价全程复用（逐桶重算会让最热路径付出 N 倍常数）。
-  const override = priced && !ctx.protectedAccount ? scheduleTier(ctx.schedule, siteBucket, entry, modelKey, timeMs) : undefined
+  const override = priced && !ctx.protectedAccount ? scheduleTier(ctx.schedule, ctx.pricingSource ?? siteBucket, entry, modelKey, timeMs) : undefined
   const thisCost = priced ? computeCostAt(entry, {
     input: (usage.cacheReadTokens ?? 0) + usage.inputTokens + (usage.cacheWriteTokens ?? 0),
     cacheHit: usage.cacheReadTokens ?? 0,
@@ -1134,6 +1142,10 @@ export interface UsageLedgerSession {
    * 更早写入的行（配置不参与复用判定）；与当前指纹不一致的行不复用、全量重折。
    */
   fingerprint?: string
+  /** Last seq covered by the row, to avoid applying old endpoint evidence to later calls. */
+  lastSeq?: number
+  /** Prior endpoint used only to recover pricing of an already-folded log prefix. */
+  brokenPricing?: BrokenPricing
   /** Schedule prefix through this fold's latest event. */
   scheduleFingerprint?: string
   /**
@@ -1295,7 +1307,8 @@ export function mergeUsageLedgerDocuments(document: UsageLedgerDocument, existin
 // 输入价 125%）按其官方单价计。两者都改变费用总额，bump 让日志仍在的会话
 // 全量重折补齐；日志已删的行按「历史定格」留在旧口径。
 // 25：保留未知通道上报的 provider id，日志仍在时可重建逐来源用量。
-export const FOLD_VERSION = 25
+// 26: configured routes remain billable even when a public label or endpoint is unavailable.
+export const FOLD_VERSION = 26
 
 /** 账本里拒读记录的条数上限：防异常环境（大量损坏日志）把账本撑爆；
  *  超限按 Map 插入序保留前 N 条（最早发现的先留，stamp 失效的自然被清理让位）。 */
@@ -1610,12 +1623,11 @@ function reconcileLedgerFold(fold: SessionFold, officialProviderIds: ReadonlySet
       if (consistent && siteCells) {
         for (const [site, siteCell] of siteCells) {
           const siteRepriced = emptyPrice()
-          if (siteKeyParts(site).kind === 'unknown') continue
           if (siteCell.pendingPrice) {
             const { scheduled, native } = siteCell.pendingPrice
             if (scheduled) addPrice(siteRepriced, priceLedgerTokens(entry, scheduled, day, schedule, site))
             if (native) addPrice(siteRepriced, priceLedgerTokens(entry, native, day))
-          } else if (!siteCell.cost && !siteCell.plan && !(fold.planSiteCalls.get(planSiteKey(day, rawKey, site)) ??
+          } else if (siteKeyParts(site).kind !== 'unknown' && !siteCell.cost && !siteCell.plan && !(fold.planSiteCalls.get(planSiteKey(day, rawKey, site)) ??
               (fold.planSiteCalls.size === 0 ? fold.planCalls.get(rawKey) : 0))) {
             // Legacy mixed subscription cells have no billable token breakdown.
             addPrice(siteRepriced, priceLedgerTokens(entry, siteCell, day, schedule, safeLegacySource(site) ? site : undefined))
@@ -1869,6 +1881,8 @@ function turnState(turns: Map<number, TurnState>, turn: number): TurnState {
  * （跨进程不序列化——重启后的会话退回全量重折，语义保守正确）。
  */
 interface FoldMachine {
+  unverifiedChannel: boolean
+  provider?: string
   protectedAccount?: boolean
   key: string
   subscription: boolean
@@ -1884,6 +1898,7 @@ interface FoldMachine {
 function freshMachine(): FoldMachine {
   return {
     key: 'other',
+    unverifiedChannel: true,
     subscription: false,
     official: false,
     siteBucket: 'unknown',
@@ -1943,13 +1958,21 @@ function foldInto(
   seedLength: number,
   routeAliases: Readonly<Record<string, string>> = {},
   schedule?: ReturnType<typeof indexPeakHistory>,
+  brokenPricing?: BrokenPricing,
 ): void {
+  function priorSource(provider: string | undefined, event: { seq?: number; time: number }) {
+    if (!brokenPricing || provider === undefined || event.seq === undefined) return undefined
+    const prior = brokenPricing[fingerprintRoute(provider)]
+    return prior && event.seq <= prior.throughSeq && event.time <= prior.throughTime ? prior.source : undefined
+  }
   // 归因状态在进出时与 machine 同步：循环体保持与全量折叠完全相同的写法。
   let protectedAccount = machine.protectedAccount ?? false
   let key = machine.key
   let subscription = machine.subscription
   let official = machine.official
   let siteBucket = machine.siteBucket
+  let activeProvider = machine.provider
+  let unverifiedChannel = machine.unverifiedChannel
   const turns = machine.turns
   const steps = machine.steps
   let lastOpenStepKey = machine.lastOpenStepKey
@@ -2014,6 +2037,8 @@ function foldInto(
       official = officialChannelOf(provider, siteRef, officialProviderIds)
       // 中转站归组：按当前路由映射到站点/直连/未知路由。
       siteBucket = siteBucketKey(siteRef)
+      activeProvider = provider
+      unverifiedChannel = siteRef.kind === 'unknown' && !Object.hasOwn(routes, provider)
       // request/header 是该 step 的 TTFT 起点；归属到最近打开的 step（无独立请求头的
       // 工具续写步骤保持 undefined，以 step/start 起算估算）。
       if (lastOpenStepKey !== undefined) {
@@ -2094,7 +2119,8 @@ function foldInto(
         subscription: compactionSubscription,
         official: compactionOfficial,
         siteBucket: compactionSiteBucket,
-        unverifiedChannel: siteRef.kind === 'unknown',
+        pricingSource: priorSource(provider, event),
+        unverifiedChannel: siteRef.kind === 'unknown' && !Object.hasOwn(routes, provider),
         timeMs: event.time,
         day: dayStamp(event.time),
       })
@@ -2118,6 +2144,8 @@ function foldInto(
       const siteRef = siteRefOf(provider, routes, { subscription })
       official = officialChannelOf(provider, siteRef, officialProviderIds)
       siteBucket = siteBucketKey(siteRef)
+      activeProvider = provider
+      unverifiedChannel = siteRef.kind === 'unknown' && !Object.hasOwn(routes, provider)
     }
     // 归属到本条 message 的权威模型，token 按缓存分桶累加。
     // 时段按本次调用的实际时刻（event.time）精确判定，不再按固定比例混合。
@@ -2125,7 +2153,6 @@ function foldInto(
     const day = dayStamp(event.time)
     // 本条消息折叠进 7 个桶 + 每轮明细，各桶费用完全相同：一次计价全程复用
     // （此前逐桶重算 computeCostAt/modelOf，折叠最热路径付出 9 倍计价常数）。
-    const unverifiedChannel = siteKeyParts(siteBucket).kind === 'unknown'
     const { entry, cost: thisCost, override, catalogPriced } = foldModelCall({
       fold,
       usage,
@@ -2133,6 +2160,7 @@ function foldInto(
       subscription,
       official,
       siteBucket,
+      pricingSource: priorSource(activeProvider, event),
       schedule,
       protectedAccount,
       unverifiedChannel,
@@ -2149,7 +2177,7 @@ function foldInto(
       } else state.unpricedSource = source
     } else if (state.unpricedSource !== undefined) state.unpricedSource = null
     state.model = modelKey
-    if (protectedAccount || subscription || unverifiedChannel) delete state.scheduleSource
+    if (protectedAccount || subscription || siteKeyParts(siteBucket).kind === 'unknown') delete state.scheduleSource
     else state.scheduleSource = siteBucket
     if (override === undefined) delete state.scheduleTier
     else state.scheduleTier = override
@@ -2179,6 +2207,8 @@ function foldInto(
   machine.subscription = subscription
   machine.official = official
   machine.siteBucket = siteBucket
+  machine.unverifiedChannel = unverifiedChannel
+  if (activeProvider !== undefined) machine.provider = activeProvider
   machine.lastOpenStepKey = lastOpenStepKey
 }
 
@@ -2262,6 +2292,47 @@ function perfSampleOf(state: StepPerf, model: string, outputTokens: number, endT
   }
 }
 
+// Non-displayable identity still participates in cache invalidation, without
+// serializing a URL, key or separator into the historical fingerprint.
+function fingerprintRoute(route: string): string {
+  return safeRouteId(route) || '~' + createHash('sha256').update(route).digest('hex')
+}
+
+type BrokenPricing = Record<string, { source: string; throughSeq: number; throughTime: number }>
+
+/** Only a previously folded prefix can inherit a broken route's prior pricing source.
+ * The old endpoint is never used for display, official-channel or wallet attribution. */
+function priorBrokenPricing(
+  routes: Readonly<Record<string, ProviderRouteView>>,
+  previous: { fingerprint?: string; lastSeq?: number; brokenPricing?: BrokenPricing; fold: { lastActive: number; bySite: Map<string, ModelUsage> | Record<string, ModelUsage> } } | undefined,
+  unchangedLastSeq: number | undefined,
+): BrokenPricing | undefined {
+  if (!previous) return undefined
+  const parts = previous.fingerprint?.split('|')
+  if (parts?.length !== 7) return undefined
+  const origins = new Map(parts[6]!.split(',').map(pair => pair.split('=') as [string, string]))
+  const direct = new Set(parts[5]!.split(','))
+  const throughSeq = previous.lastSeq ?? unchangedLastSeq
+  const result: BrokenPricing = Object.create(null)
+  for (const [id, view] of Object.entries(routes)) {
+    if (view.baseURL === undefined || safeSiteOrigin(view.baseURL)) continue
+    const key = fingerprintRoute(id)
+    const retained = previous.brokenPricing?.[key]
+    if (retained && safeSiteKey(retained.source) === retained.source && Number.isSafeInteger(retained.throughSeq)) {
+      result[key] = retained
+      continue
+    }
+    if (throughSeq === undefined) continue
+    const origin = safeSiteOrigin(origins.get(key) ?? '')
+    const source = origin ? `site:${origin}` : !origins.has(key) && direct.has(key) && safeRouteId(id) ? `direct:${id}` : undefined
+    if (!source) continue
+    const sites = previous.fold.bySite
+    const cell = sites instanceof Map ? sites.get(source) : sites[source]
+    if (cell?.cost) result[key] = { source, throughSeq, throughTime: previous.fold.lastActive }
+  }
+  return Object.keys(result).length ? result : undefined
+}
+
 /** Accumulate one ModelUsage into another (merge step of the incremental aggregator). */
 function mergeUsageInto(acc: ModelUsage, cell: ModelUsage): void {
   acc.calls += cell.calls
@@ -2272,6 +2343,7 @@ function mergeUsageInto(acc: ModelUsage, cell: ModelUsage): void {
   acc.cacheMiss += cell.cacheMiss
   // 旧快照无 cacheWrite 维度：只在来源确实携带时才落字段（保持缺省语义）。
   if (cell.cacheWrite !== undefined) acc.cacheWrite = (acc.cacheWrite ?? 0) + cell.cacheWrite
+  if (cell.zeroCostCalls !== undefined) acc.zeroCostCalls = (acc.zeroCostCalls ?? 0) + cell.zeroCostCalls
   acc.cost += cell.cost
   acc.officialCalls += cell.officialCalls
   acc.officialCost += cell.officialCost
@@ -2500,7 +2572,7 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
   const maxCacheSessions = options.maxCacheSessions ?? DEFAULT_MAX_CACHE_SESSIONS
   // 内存 cache 条目：fold 是 Map/Set 重表示；machine + lastSeq 是增量折叠游标
   // （issue #30），仅本进程内有效——ledger 恢复的行不带 machine，退回全量重折。
-  const cache = new Map<string, { stamp: string | null; fold: SessionFold; machine?: FoldMachine; lastSeq?: number; fingerprint: string; scheduleFingerprint: string | undefined }>()
+  const cache = new Map<string, { stamp: string | null; fold: SessionFold; machine?: FoldMachine; lastSeq?: number; brokenPricing?: BrokenPricing; fingerprint: string; scheduleFingerprint: string | undefined }>()
   // Durable rows stay JSON-safe in memory. The LRU above still bounds the
   // heavier Map/Set representation used for active-session incremental folds.
   const ledger = new Map<string, UsageLedgerSession>()
@@ -2582,13 +2654,13 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
   const routeOriginsOf = (routes: Readonly<Record<string, ProviderRouteView>>): Readonly<Record<string, string>> => {
     const origins: Record<string, string> = Object.create(null)
     for (const [route, view] of Object.entries(routes)) {
-      if (safeRouteId(route) && view.baseURL !== undefined) origins[route] = safeSiteOrigin(view.baseURL) || 'invalid'
+      if (view.baseURL !== undefined) origins[fingerprintRoute(route)] = safeSiteOrigin(view.baseURL) || 'invalid'
     }
     return origins
   }
   const foldFingerprintOf = (registered: ReadonlySet<string>, routes: Readonly<Record<string, ProviderRouteView>>): string =>
     configFingerprint(subscriptionMatcher, officialProviderIds, routeAliases, searchEstimate, options.modelKeyAliases,
-      new Set([...registered, ...Object.keys(routes).filter(id => routes[id]?.baseURL === undefined)].filter(safeRouteId)), routeOriginsOf(routes))
+      new Set([...registered, ...Object.keys(routes).filter(id => routes[id]?.baseURL === undefined)].map(fingerprintRoute)), routeOriginsOf(routes))
   // 初值不带注册表（每轮聚合开始前刷新）：创建时刻不为指纹多读一次服务。
   let foldFingerprint = foldFingerprintOf(new Set(), {})
   // 全量重折的分片大小：把超长事件数组切成有限内存片（纯切片上界，不再承担
@@ -2615,7 +2687,7 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
     fold.unpricedModels.some(key => isPriced(key))
 
   /** 把一份（全量或增量）折叠结果登记进 durable ledger；内容无变化时不落盘。 */
-  const recordLedger = (id: string, cwd: string | undefined, stamp: string | null, fold: SessionFold, subOf: string | undefined, scheduleFingerprint: string | undefined): void => {
+  const recordLedger = (id: string, cwd: string | undefined, stamp: string | null, fold: SessionFold, subOf: string | undefined, scheduleFingerprint: string | undefined, lastSeq?: number, brokenPricing?: BrokenPricing): void => {
     if (options.ledger === undefined) return
     const entry: UsageLedgerSession = {
       id,
@@ -2623,6 +2695,8 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
       ...(subOf === undefined ? {} : { subOf }),
       ...(stamp === null ? {} : { stamp }),
       foldVersion: FOLD_VERSION,
+      ...(lastSeq === undefined ? {} : { lastSeq }),
+      ...(brokenPricing && { brokenPricing }),
       fingerprint: foldFingerprint,
       ...(scheduleFingerprint === undefined ? {} : { scheduleFingerprint }),
       foldedAt: Date.now(),
@@ -2640,6 +2714,7 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
       || row.foldVersion !== entry.foldVersion
       || row.fingerprint !== entry.fingerprint
       || row.scheduleFingerprint !== entry.scheduleFingerprint
+      || row.lastSeq !== entry.lastSeq
       || (stamp === null && JSON.stringify(row.fold) !== JSON.stringify(entry.fold))
       || (stamp !== null && foldNeedsReprice(row.fold))
     if (changed) {
@@ -2890,7 +2965,7 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
             folds.push({ id, ...(cwd === undefined ? {} : { cwd }), ...(subOf === undefined ? {} : { subOf }), fold: previous.fold })
             included.add(id)
             previous.scheduleFingerprint = schedule?.fingerprint(previous.fold.lastActive)
-            recordLedger(id, cwd, stamp, previous.fold, subOf, previous.scheduleFingerprint)
+            recordLedger(id, cwd, stamp, previous.fold, subOf, previous.scheduleFingerprint, previous.lastSeq, previous.brokenPricing)
             continue
           }
           // 全量重折（首次 / 缓存淘汰 / 日志重写）：分片折叠并周期性让出事件循环，
@@ -2903,10 +2978,12 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
           // durable 边界：日志事件是外部 JSON，foldInto 内做运行时收窄。
           // fork 血缘边界取存储元数据的 inheritedEventCount（resume 保持原 fork
           // 切割，不会误杀历史段）。
+          const last = events.at(-1)
+          const brokenPricing = priorBrokenPricing(roundRoutes, ledgerRow ?? previous, stamp !== null && stamp === ledgerRow?.stamp ? last?.seq : undefined)
           const fold = freshFold()
           const machine = freshMachine()
           for (let start = 0; start < events.length; start += FOLD_CHUNK_EVENTS) {
-            foldInto(fold, machine, events.slice(start, start + FOLD_CHUNK_EVENTS), subscriptionMatcher, officialProviderIds, roundRoutes, searchEstimate, inheritedEventCount, routeAliases, schedule)
+            foldInto(fold, machine, events.slice(start, start + FOLD_CHUNK_EVENTS), subscriptionMatcher, officialProviderIds, roundRoutes, searchEstimate, inheritedEventCount, routeAliases, schedule, brokenPricing)
             if (Number.isFinite(fold.lastActive)) latestFoldedEvent = Math.max(latestFoldedEvent, fold.lastActive)
             // 墙钟让出（FOLD_SLICE_MS）：FOLD_CHUNK_EVENTS 只负责把超长事件数组
             // 切成有限内存片，让出节拍由片间累计耗时决定——单片再小、连折多片
@@ -2917,11 +2994,10 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
             }
           }
           refreshTurns(fold, machine)
-          const last = events[events.length - 1] as { seq?: number } | undefined
-          cache.set(id, { stamp, fold, machine, ...(last !== undefined && typeof last.seq === 'number' ? { lastSeq: last.seq } : {}), fingerprint: foldFingerprint, scheduleFingerprint: schedule?.fingerprint(fold.lastActive) })
+          cache.set(id, { stamp, fold, machine, ...(brokenPricing && { brokenPricing }), ...(last !== undefined && typeof last.seq === 'number' ? { lastSeq: last.seq } : {}), fingerprint: foldFingerprint, scheduleFingerprint: schedule?.fingerprint(fold.lastActive) })
           folds.push({ id, ...(cwd === undefined ? {} : { cwd }), ...(subOf === undefined ? {} : { subOf }), fold })
           included.add(id)
-          recordLedger(id, cwd, stamp, fold, subOf, schedule?.fingerprint(fold.lastActive))
+          recordLedger(id, cwd, stamp, fold, subOf, schedule?.fingerprint(fold.lastActive), last?.seq, brokenPricing)
         } catch (error) {
           skipped.push(id)
           const format = isFormatUnsupportedError(error)

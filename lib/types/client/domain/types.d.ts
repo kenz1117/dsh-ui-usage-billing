@@ -107,6 +107,7 @@ export interface ModelRow {
     cacheHitRate: number;
     estimated: number;
     actual?: number;
+    costIncomplete?: boolean;
     /** Billed through a subscription plan (no per-token cost). */
     plan: boolean;
     /** 真实 model id 不在计费目录（落回「其他」）：费用未估算，标注反馈。 */
@@ -119,7 +120,7 @@ export interface ModelRow {
     officialCost: number;
 }
 /** 组的入口种类：组头徽章用（direct=直连路由、site=中转站点、unknown=未知入口、vendor=纯订阅/余额组）。 */
-export type ProviderChannelKind = 'direct' | 'site' | 'unknown' | 'missing' | 'unverified' | 'vendor';
+export type ProviderChannelKind = 'direct' | 'site' | 'unknown' | 'missing' | 'unverified' | 'broken' | 'vendor';
 /**
  * 按厂商聚合的计费组：模型用量 + 订阅额度 + 厂商余额。
  * 余额与健康点只挂在厂商组头部（同厂商只显示一次），不再随每行重复。
@@ -179,6 +180,7 @@ export interface UsageStats {
      * 避免把旧值（如重命名前的会话标题）当成最新值读。
      */
     staleSnapshot?: boolean;
+    snapshotSourceIncomplete?: boolean;
     /**
      * 会话列表整体读不到时的降级原因（issue #119）：本档数字全部出自持久账本
      * （可能是空）。面板据此显示「读取失败」，而不是把空账本当成「没有用量」。
@@ -271,6 +273,8 @@ export interface UsageStats {
         plan?: boolean;
         /** 混合格中可确认的订阅调用次数（费用仅来自非订阅调用）。 */
         planCalls?: number;
+        /** Metered calls with an event-time price of zero. */
+        zeroCostCalls?: number;
     }>>>;
     /**
      * 峰谷分桶（全量逐调用真实判档）：1.0.8 起服务端按调用时刻精确归桶，

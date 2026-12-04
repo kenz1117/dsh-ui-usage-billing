@@ -35,6 +35,22 @@ describe('pricing picker discovery', () => {
     expect(JSON.stringify(result)).not.toContain('SECRET')
   })
 
+  it('keeps empty inventories source-local and safely discovers unusual route IDs', async () => {
+    const providers = { '中转/1': { baseURL: 'https://u:SECRET@relay.test/v1?token=SECRET' }, 'Board + 2': {}, '中转 2': {} }
+    const registered = [...Object.keys(providers), '../1', 'Bearer SECRET', 'https://user:SECRET@host', 'sk-SECRET'].map(id => ({ id }))
+    const listModels = vi.fn(async (id: string) => id === '中转 2' ? [{ id: 'flash' }] : [])
+    const doc = await configuredPricingModels({ settings: { describe: () => [{ ns: 'llm-pi-ai', value: { providers } }] }, get: () => ({ listProviders: () => registered, listModels }) } as never)
+    expect(listModels.mock.calls.flat().sort()).toEqual(Object.keys(providers).sort())
+    expect(doc.models[0]).toMatchObject({ key: 'flash', route: '中转 2' })
+    expect(doc.unlistedSources).toEqual(['direct:Board + 2', 'site:https://relay.test'])
+    expect(JSON.stringify(doc)).not.toMatch(/SECRET|user:|\.\.\//)
+    const healthy = await configuredPricingModels({ settings: { describe: () => [{ ns: 'llm-pi-ai', value: { providers } }] }, get: () => ({ listProviders: () => [], listModels }) } as never)
+    expect(healthy.partial).toBe(false)
+    const sites = { 'site:https://relay.test': { calls: 1 }, 'direct:Board + 2': { calls: 1 }, 'direct:removed': { calls: 1 } }
+    const options = priceOptions({ ...healthy, pending: false, stale: false }, { byDayModelsSite: { day: { flash: sites } }, byModel: {} } as never)
+    expect(Object.fromEntries(options.map(o => [o.site, o.configStatus]))).toMatchObject({ 'site:https://relay.test': 'unknown', 'direct:Board + 2': 'unknown', 'direct:removed': 'unconfigured' })
+  })
+
   it('keeps the configured ID and includes the host-resolved usage key for aliases', async () => {
     applyUserModelAliases({ 'my-inference-deployment': 'flash' })
     try {

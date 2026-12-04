@@ -126,25 +126,25 @@ const REGISTERED_CHANNEL_EVENTS = [
 ] as unknown as SessionEvent[]
 
 /** 插件注册通道的持久化替身：单会话、单次 commandcode 调用。 */
-const registeredChannelPersistenceDouble = {
+const registeredChannelPersistenceDouble = (events = REGISTERED_CHANNEL_EVENTS) => ({
   name: 'test-billing-persistence',
   apply(ctx: Context): void {
     ctx.provide('sessionPersistence', {
       list: async () => [{ id: 's1' as SessionId }],
-      readFrom: async () => ({ meta: { id: 's1' as SessionId }, events: REGISTERED_CHANNEL_EVENTS }),
+      readFrom: async () => ({ meta: { id: 's1' as SessionId }, events }),
     } as unknown as SessionPersistence)
   },
-}
+})
 
 /** llm 服务替身：扮演宿主注册表——已注册 adapter 的路由清单（issue #91 的读取来源）。 */
-const llmRegistryDouble = {
+const llmRegistryDouble = (ids = ['commandcode', 'deepseek']) => ({
   name: 'test-billing-llm',
   apply(ctx: Context): void {
     ctx.provide('llm', {
-      listProviders: () => [{ id: 'commandcode', name: 'Command Code' }, { id: 'deepseek', name: 'DeepSeek' }],
+      listProviders: () => ids.map(id => ({ id })),
     })
   },
-}
+})
 
 /** credentials 能力替身：任何引用都解析不到（余额走 unconfigured，不触网）。 */
 const credentialsDouble = {
@@ -169,11 +169,11 @@ const resolvedCredentialsDouble = {
 
 /** settings 能力替身：无任何命名空间（订阅 key 解析得到空值 → 不触网）。
  *  提供最小 `register`，让 node 半区注册 usage_stats 命名空间时不崩（默认关闭）。 */
-const settingsDouble = {
+const settingsDouble = (providers?: Record<string, unknown>) => ({
   name: 'test-billing-settings',
   apply(ctx: Context): void {
     ctx.provide('settings', {
-      describe: () => [],
+      describe: () => providers ? [{ ns: 'llm-pi-ai', value: { providers } }] : [],
       register: (_ns: unknown, _schema: unknown, options?: { base?: Record<string, unknown> }) => ({
         get: () => ({ enableUsageStatsTool: (options?.base?.enableUsageStatsTool as boolean | undefined) ?? false }),
         watch: () => () => {},
@@ -182,7 +182,7 @@ const settingsDouble = {
       }),
     } as unknown as SettingsProvider)
   },
-}
+})
 
 /** settings 能力替身（新世代，issue #80）：模拟宿主 0.1.7+ 的 SettingsForms——
  *  register 已移除、只剩 describe/update 表单面；update 记录调用供断言写回寻址。
@@ -225,6 +225,9 @@ async function loadCompositionWith(options: {
   onUpdate?: (ns: string, patch: Record<string, unknown>) => void
   /** 换用「插件注册通道」的会话日志替身（issue #91）。 */
   registeredChannel?: boolean
+  channelEvents?: SessionEvent[]
+  registryIds?: string[]
+  profiles?: Record<string, unknown>
   /** 是否提供扮演宿主 llm 注册表的 `llm` 服务（缺省不提供＝旧宿主/服务缺失）。 */
   llmRegistry?: boolean
   /** credentials 替身：'unresolved'（默认，余额走 unconfigured）/ 'resolved'（可解析）。 */
@@ -285,17 +288,17 @@ async function loadCompositionWith(options: {
         : options.corrupt
           ? corruptPersistenceDouble
           : options.registeredChannel === true
-            ? registeredChannelPersistenceDouble
+            ? registeredChannelPersistenceDouble(options.channelEvents)
             : persistenceDouble,
     ],
-    ...(options.llmRegistry === true ? [['virtual:test-billing-llm', llmRegistryDouble] as const] : []),
+    ...(options.llmRegistry === true ? [['virtual:test-billing-llm', llmRegistryDouble(options.registryIds)] as const] : []),
     ['virtual:test-billing-credentials', options.credentials === 'resolved' ? resolvedCredentialsDouble : credentialsDouble],
     ...(options.accountBalance === undefined ? [] : [['virtual:test-billing-deepseek-account', {
       apply(ctx: Context): void { ctx.provide('deepseekAccount', { getBalance: options.accountBalance }) },
     }] as const]),
     ...(options.settings === 'live'
       ? [['virtual:test-billing-settings-live', liveSettingsDouble(options.onUpdate ?? (() => {}))] as const]
-      : [['virtual:test-billing-settings', settingsDouble] as const]),
+      : [['virtual:test-billing-settings', settingsDouble(options.profiles)] as const]),
     ['@kenz1117/dsh-ui-usage-billing', UsageBilling],
   ])
   context.loader.internal = {
@@ -702,6 +705,20 @@ describe('plugin-registered adapter channels (issue #91)', () => {
     expect(channel?.cost).toBeCloseTo(1.024, 6)
     expect(doc.bySite.unknown).toBeUndefined()
     expect(doc.byModel.flash).toMatchObject({ calls: 1 })
+  })
+
+  it('reads exact settings and registry IDs and isolates a malformed endpoint', async () => {
+    const ids = ['openai+compat', 'my relay', '中转/1', 'deepseek-relay', 'removed', 'sk-SECRET']
+    const channelEvents = ids.map((provider, seq) => ({ type: 'compaction/summary', seq, time: OFF_PEAK_MS,
+      data: { provider, model: 'flash', usage: { inputTokens: 1_000_000, outputTokens: 0 } } })) as unknown as SessionEvent[]
+    const loaded = await loadCompositionWith({ registeredChannel: true, channelEvents, llmRegistry: true, registryIds: ['my relay', 'sk-SECRET'],
+      profiles: { 'openai+compat': {}, '中转/1': { baseURL: 'https://user:SECRET@relay.test/v1' }, 'deepseek-relay': { baseURL: 'relay.test/SECRET' } } })
+    const stats = await getJson(loaded.webServer.port, '/api/billing/usage-stats')
+    expect(stats.status).toBe(200)
+    expect(stats.json).toMatchObject({ bySite: { 'direct:openai+compat': { cost: 1 }, 'direct:my relay': { cost: 1 }, 'site:https://relay.test': { cost: 1 },
+      'unresolved:deepseek-relay': { cost: 1 }, 'unresolved:removed': { cost: 0 }, unknown: { cost: 1 } },
+      channelStatus: { 'unresolved:deepseek-relay': 'broken', 'unresolved:removed': 'missing' } })
+    expect(JSON.stringify(stats.json)).not.toContain('SECRET')
   })
 
   it('keeps the unknown policy and warns once when the registry cannot be read', { timeout: 60_000 }, async () => {

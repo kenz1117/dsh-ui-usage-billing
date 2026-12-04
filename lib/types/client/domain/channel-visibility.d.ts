@@ -27,6 +27,7 @@ export interface ChannelUsage {
     cacheHit: number;
     cacheMiss: number;
     cost: number;
+    costIncomplete?: boolean;
 }
 /**
  * 汇总各通道桶的用量（全量日期，按费用降序；同费用按桶 key 稳定排序）。
@@ -46,6 +47,7 @@ export interface ChannelGroup {
     /** 组内 token 合计（输入 + 输出）。 */
     tokens: number;
     cost: number;
+    costIncomplete: boolean;
 }
 /**
  * 把通道桶按显示名归并成组（同名多桶合并），按费用降序。

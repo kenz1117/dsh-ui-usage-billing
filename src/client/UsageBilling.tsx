@@ -101,13 +101,13 @@ import { pickerPrice, convertFromCny,
   formatMoney, formatPercent, formatSwitchCountdown, formatTokens, formatUnitPrice, getRateInfo, isPromoActive,
   localDayStamp, modelOf, rateChannelOf, tierAt, type CostCurrency, type TokenUsageBuckets,
 } from './pricing.ts'
-import { DEEPSEEK_PLATFORM_ROUTE, siteKeyParts, type ProviderBalance, type ReconcileNotice, type RelayQuota, type SubscriptionQuota } from '../pricing-shared.ts'
+import { DEEPSEEK_PLATFORM_ROUTE, type ProviderBalance, type ReconcileNotice, type RelayQuota, type SubscriptionQuota } from '../pricing-shared.ts'
 import { NS, zh, en, type UsageBillingKey } from './locales.ts'
 import { bandStateOf } from './band-dot.ts'
 import type { BillingLanguage } from './usage-billing-settings.ts'
 import { localizeRowLabel } from './label-display.ts'
 import { filterRateRows } from './rate-search.ts'
-import { localizeProviderName, usageChannelName, directChannelRoute } from './provider-display.ts'
+import { channelCostText, channelKindOf, channelHints, channelTag, historicalKind, incompleteChannelCost, provenZero, localizeProviderName, usageChannelName, directChannelRoute } from './provider-display.ts'
 import { watchFooterLane, type FooterLaneState } from './footer-lane.ts'
 import { tierInfoOf } from './plan-knowledge.ts'
 import { computePeakAlert, loadPeakAlertConfig, mergeQueuePeakAlert, refreshQueuePeakAlert, savePeakAlertConfig, type PeakAlertConfig, type PeakAlertHit } from './peak-alert.ts'
@@ -1178,7 +1178,7 @@ function ChannelVisibilityCell({ prefs, onPrefs, groups, t, money }: {
                 </button>
                 <span className={css.channelVisName} title={group.name}>{group.name}</span>
                 <span className={css.channelVisUsage}>
-                  {group.siteKeys.every(key => siteKeyParts(key).kind === 'unknown') ? t('costUnavailable') : money(group.cost)} · {formatTokens(group.tokens)}
+                  {channelCostText(group.cost, group.costIncomplete, money, t)} · {formatTokens(group.tokens)}
                 </span>
               </div>
             )
@@ -1821,7 +1821,7 @@ function BillingDashboard({
       const today = localDayStamp()
       siteSource = { [today]: stats.byDayModelsSite?.[today] ?? {} }
     }
-    const cells = new Map<string, Map<string, { calls: number; input: number; output: number; cacheHit: number; cacheMiss: number; cacheWrite: number; cost: number; allPlan: boolean }>>()
+    const cells = new Map<string, Map<string, { calls: number; input: number; output: number; cacheHit: number; cacheMiss: number; cacheWrite: number; cost: number; allPlan: boolean; allZero: boolean; costIncomplete: boolean }>>()
     for (const models of Object.values(siteSource ?? {})) {
       for (const [modelKey, sites] of Object.entries(models)) {
         for (const [siteKey, usage] of Object.entries(sites)) {
@@ -1830,7 +1830,7 @@ function BillingDashboard({
             bucket = new Map()
             cells.set(siteKey, bucket)
           }
-          const cell = bucket.get(modelKey) ?? { calls: 0, input: 0, output: 0, cacheHit: 0, cacheMiss: 0, cacheWrite: 0, cost: 0, allPlan: true }
+          const cell = bucket.get(modelKey) ?? { calls: 0, input: 0, output: 0, cacheHit: 0, cacheMiss: 0, cacheWrite: 0, cost: 0, allPlan: true, allZero: true, costIncomplete: false }
           cell.calls += usage.calls
           cell.input += usage.input
           cell.output += usage.output
@@ -1839,6 +1839,9 @@ function BillingDashboard({
           // 缓存写入单列计价（issue #123）：目录价预估与服务端口径一致。
           cell.cacheWrite += usage.cacheWrite ?? 0
           cell.cost += usage.cost
+          const modelPlan = stats.byModel?.[modelKey]?.plan
+          cell.allZero &&= provenZero(usage, modelPlan)
+          cell.costIncomplete ||= incompleteChannelCost(channelKindOf(siteKey, stats.channelStatus), usage, modelPlan)
           // 行 plan 按本格（通道）判定：聚合侧按三维格置位后，混通道模型在纯订阅
           // 通道的行也正确挂「订阅」徽标，不再借模型全局 plan（其它提供商的按量
           // 历史会把它压成 false）。旧快照格缺字段时回退模型全局口径。
@@ -1852,7 +1855,7 @@ function BillingDashboard({
       // 未知通道（issue #82）：数据面已不计价（支出主体无法核实），目录价预估同步
       // 归零——否则 estimated 经组头 providerCostOf 的 actual ?? estimated 兜底顶上
       // 组头，金额只是换个名目继续显示。
-      const unknownChannel = siteKeyParts(siteKey).kind === 'unknown'
+      const historical = historicalKind(channelKindOf(siteKey, stats.channelStatus))
       const rows = [...bucket.entries()]
         .filter(([, cell]) => cell.calls > 0)
         .map(([modelKey, cell], index) => {
@@ -1870,9 +1873,10 @@ function BillingDashboard({
             output: cell.output,
             cacheHitRate: cell.cacheHit + cell.cacheMiss > 0 ? (cell.cacheHit / (cell.cacheHit + cell.cacheMiss)) * 100 : 0,
             // 目录价预估：订阅通道行即「套餐内预估开销」，按量行即未重估前的目录口径。
-            estimated: unknownChannel ? 0 : computeCost(entry, { input: cell.input, cacheHit: cell.cacheHit, cacheMiss: cell.cacheMiss, cacheWrite: cell.cacheWrite, output: cell.output }),
+            estimated: historical ? 0 : computeCost(entry, { input: cell.input, cacheHit: cell.cacheHit, cacheMiss: cell.cacheMiss, cacheWrite: cell.cacheWrite, output: cell.output }),
             plan: cell.allPlan,
-            ...(cell.cost > 0 || (!unknownChannel && stats.channelStatus?.[siteKey]) ? { actual: cell.cost } : {}),
+            ...(cell.cost > 0 || cell.allZero ? { actual: cell.cost } : {}),
+            costIncomplete: cell.costIncomplete,
             uncatalogued,
             estimatedPricing: entry.estimated === true,
             officialCalls: 0,
@@ -1889,9 +1893,8 @@ function BillingDashboard({
     const kindByChannel = new Map<string, ProviderChannelKind>()
     // 显示名 → 稳定 siteKey：同名多桶合并时跟随 kind 提升同步替换（审计 S2）。
     const idByChannel = new Map<string, string>()
-    const kindOfSiteKey = (siteKey: string): ProviderChannelKind => stats.channelStatus?.[siteKey] ?? (
-      siteKey.startsWith('direct:') ? 'direct' : siteKey.startsWith('site:') ? 'site' : siteKey.startsWith('unresolved:') ? 'unverified' : 'unknown')
-    const kindRank: Record<ProviderChannelKind, number> = { direct: 2, site: 1, unknown: 0, unverified: 0, missing: 0, vendor: 0 }
+    const kindOfSiteKey = (siteKey: string) => channelKindOf(siteKey, stats.channelStatus)
+    const kindRank: Record<ProviderChannelKind, number> = { direct: 2, site: 1, unknown: 0, unverified: 3, missing: 4, broken: 5, vendor: 0 }
     for (const [siteKey, rows] of modelsByChannel) {
       const name = channelNameOf(siteKey)
       const existing = mergedByChannel.get(name)
@@ -2208,9 +2211,10 @@ function BillingDashboard({
 
         {/* 数据滞后提示（聚合超预算/失败时的回落下发）：标题栏下、Tab 区之上——
             所有页签都看得见，别让「上一次计算」的值被当成最新读（issue #103）。 */}
-        {!embeddedSettings && stats.staleSnapshot === true && (
+        {!embeddedSettings && (stats.staleSnapshot || stats.snapshotSourceIncomplete) && (
           <div className={css.staleNotice} data-testid="billing-stale-snapshot">
-            {t('staleSnapshotNotice')}
+            {stats.staleSnapshot && t('staleSnapshotNotice')}
+            {stats.snapshotSourceIncomplete && <div>{t('snapshotSourceIncompleteNotice')}</div>}
           </div>
         )}
 
@@ -3664,7 +3668,11 @@ function BillingDashboard({
                       // 点击组头切换；纯余额组无内容可展开，头部不可点、不显示箭头。
                       const collapsible = group.models.length > 0 || group.subscriptions.length > 0
                       const open = collapsible && expandedProviders.has(group.id)
-                      const costUnavailable = group.id.startsWith('ch:') && siteKeyParts(group.id.slice(3)).kind === 'unknown'
+                      const partialCost = group.models.some(row => row.costIncomplete)
+                      const groupCost = providerCostOf(group)
+                      const costUnavailable = partialCost && !groupCost
+                      const costLabel = channelCostText(groupCost, partialCost, money, t)
+                      const hint = channelHints[group.channelKind]
                       return (
                       <div key={group.id} className={css.providerGroup} data-testid="billing-provider-group">
                         {/* 厂商组头部：健康点 + 入口种类徽章 + 厂商名 + 订阅套数；费用/余额在右侧固定槽。 */}
@@ -3683,7 +3691,7 @@ function BillingDashboard({
                             }
                           } : undefined}
                         >
-                          <span className={css.providerGroupTitle}>
+                          <span className={css.providerGroupTitle} title={providerName(group.name)}>
                             <span
                               className={clsx(css.healthDot, group.dot)}
                               role="img"
@@ -3696,10 +3704,8 @@ function BillingDashboard({
                               // 未知组徽章即文案，不再重复渲染「未知路由」名字。
                               const displayName = providerName(group.name)
                               const directRest = group.channelKind === 'direct' ? directChannelRoute(displayName) : undefined
-                              const badge = group.channelKind === 'direct' ? t('directTag')
-                                : group.channelKind === 'site' ? t('relayTag')
-                                  : group.channelKind === 'unknown' ? t('unknownTag')
-                                    : undefined
+                              const badge = group.channelKind !== 'vendor' ? t(channelTag[group.channelKind]) : undefined
+                              const title = badge && historicalKind(group.channelKind) ? displayName.slice(badge.length + 3) : directRest ?? displayName
                               return (
                                 <>
                                   {badge !== undefined && (
@@ -3707,7 +3713,7 @@ function BillingDashboard({
                                       className={clsx(
                                         css.kindBadge,
                                         group.channelKind === 'site' && css.kindBadgeRelay,
-                                        group.channelKind === 'unknown' && css.kindBadgeUnknown,
+                                        historicalKind(group.channelKind) && css.kindBadgeUnknown,
                                       )}
                                       data-testid="billing-kind-badge"
                                     >
@@ -3715,7 +3721,7 @@ function BillingDashboard({
                                     </span>
                                   )}
                                   {group.channelKind !== 'unknown' && (
-                                    <span className={css.providerGroupName}>{directRest ?? displayName}</span>
+                                    <span className={css.providerGroupName}>{title}</span>
                                   )}
                                 </>
                               )
@@ -3733,7 +3739,7 @@ function BillingDashboard({
                               <span className={css.providerGroupCostLabel}>{t('cost')}</span>
                               {costUnavailable
                                 ? <span className={css.na} title={t('costUnavailable')}>—</span>
-                                : <span className={css.providerGroupCostValue}>{money(providerCostOf(group))}</span>}
+                                : <span className={css.providerGroupCostValue}>{costLabel}</span>}
                             </span>
                             {/* 套餐徽章已移至组名后：原 64px 保列位空槽一并移除，费用/余额随之右移让位标题行。 */}
                             <span className={css.walletRows}>
@@ -3785,7 +3791,7 @@ function BillingDashboard({
                                 { lbl: t('calls'), val: totals.calls.toLocaleString(), sub: '' },
                                 { lbl: t('inputTokens'), val: formatTokens(totals.input), sub: hitRate > 0 ? `${t('cacheHitRate')} ${hitRate.toFixed(0)}%` : '' },
                                 { lbl: t('outputTokens'), val: formatTokens(totals.output), sub: '' },
-                                { lbl: t('cost'), val: costUnavailable ? t('costUnavailable') : money(providerCostOf(group)), sub: group.models.length === 1 ? '' : `${group.models.length} ${t('models')}` },
+                                { lbl: t('cost'), val: costLabel, sub: group.models.length === 1 ? '' : `${group.models.length} ${t('models')}` },
                               ].map((cell, idx) => (
                                 <div key={idx} className={css.providerStatCell}>
                                   <div className={css.providerStatLbl}>{cell.lbl}</div>
@@ -3799,8 +3805,8 @@ function BillingDashboard({
                         {/* 展开明细（issue #77）：模型行与订阅卡收在组头之下，展开才渲染。 */}
                         {open && (<>
                         {/* 未知通道说明（issue #82）：组头费用显示「—」的原因。 */}
-                        {costUnavailable && (
-                          <p className={css.unknownHint} data-testid="billing-unknown-hint">{t('unknownChannelHint')}</p>
+                        {hint && (
+                          <p className={css.unknownHint} data-testid="billing-unknown-hint">{t(hint)}</p>
                         )}
                         {/* 模型用量子表：无余额列（余额已在厂商头部显示一次）。 */}
                         {group.models.length > 0 && (
@@ -3818,7 +3824,7 @@ function BillingDashboard({
                                     <td className={css.numCol}>{formatTokens(row.output)}</td>
                                     <td className={css.numCol}>{formatPercent(row.cacheHitRate)}</td>
                                     <td className={css.numCol}>
-                                      {costUnavailable ? t('costUnavailable') : row.plan
+                                      {row.costIncomplete ? channelCostText(row.actual ?? 0, true, money, t) : row.plan && !row.actual
                                         ? (
                                           /* 订阅包含胶囊：金额在前 + 「订阅」短标签在后（issue #47 反馈：
                                               「订阅包含 ≈¥0.61」太长导致胶囊换行，改为紧凑单行）。 */

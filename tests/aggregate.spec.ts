@@ -1244,7 +1244,7 @@ describe('createUsageAggregator (incremental cache)', () => {
 
     // b 的日志写过了（size 变化使失效键失配）：只重折 b。
     logs['b'] = [...logs['b']!, message(3, Date.UTC(2026, 7, 15, 6, 0, 0), USAGE)]
-    await writeFile(paths['b']!, JSON.stringify(logs['b'].length))
+    await writeFile(paths['b']!, JSON.stringify(logs['b']))
     vi.advanceTimersByTime(AGGREGATE_TTL_MS + 1000)
     const fourth = await aggregator.aggregate()
     expect(fourth.total.calls).toBe(3)
@@ -2388,6 +2388,81 @@ describe('registered adapter providers home to direct (issue #91)', () => {
       expect(replay.bySite?.['unresolved:commandcode']).toMatchObject({ calls: 1, cost: 0 })
       expect(replay.channelStatus?.['unresolved:commandcode']).toBe('missing')
     } finally { vi.useRealTimers() }
+  })
+
+  it.each(['openai+compat', 'my relay', '中转/1'])('prices %s through live settings, replay and archived ledger', async id => {
+    vi.useFakeTimers()
+    try {
+      let routes: Record<string, { baseURL?: string }> = {}
+      const ledger = fakeLedgerStore([]).store
+      const options = { ledger, resolveRoutes: () => routes, resolveRegisteredProviders: () => new Set([id]) }
+      const events = adapterLog(0, id, 'flash')
+      const aggregator = createUsageAggregator(fakePersistence({ s: events }), options)
+      const direct = await aggregator.aggregate()
+      expect(direct.bySite?.[`direct:${id}`]?.cost).toBeGreaterThan(0)
+      routes = { [id]: { baseURL: 'https://user:SECRET@relay.example:8443/v1?key=SECRET' } }
+      vi.advanceTimersByTime(AGGREGATE_TTL_MS + 1)
+      const site = await aggregator.aggregate()
+      expect(site.bySite?.['site:https://relay.example:8443']).toEqual(direct.bySite?.[`direct:${id}`])
+      routes[id]!.baseURL = 'relay.example/SECRET'
+      vi.advanceTimersByTime(AGGREGATE_TTL_MS + 1)
+      const replay = await aggregator.aggregate()
+      expect(replay.total).toEqual(site.total)
+      expect(replay.bySite?.[`unresolved:${id}`]).toEqual(site.bySite?.['site:https://relay.example:8443'])
+      expect(replay.channelStatus).toEqual({ [`unresolved:${id}`]: 'broken' })
+      expect(JSON.stringify(replay)).not.toContain('SECRET')
+      await aggregator.flush()
+      const archived = await aggregateUsage(fakePersistence({}), options)
+      expect(archived.total).toEqual(replay.total)
+      expect(archived.byDayModelsSite).toEqual(replay.byDayModelsSite)
+      expect(archived.channelStatus).toEqual(replay.channelStatus)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('preserves the prior pricing schedule for already-folded calls when the endpoint breaks', async () => {
+    const time = Date.parse('2026-11-22T01:30:00Z')
+    const usage = { inputTokens: 1_000_000, outputTokens: 1_000_000 }
+    const id = 'deepseek-relay'
+    const events = [header(0, 'flash', id), message(1, time, usage)]
+    let baseURL = 'https://relay.test/v1'
+    const ledger = fakeLedgerStore([]).store
+    const options = { ledger, resolveRoutes: () => ({ [id]: { baseURL } }), resolveRegisteredProviders: () => new Set<string>(),
+      resolvePeakHistory: () => ({ version: 3 as const, revisions: [{ effectiveFromMs: 0, changes: {
+        '["site:https://relay.test","flash"]': { windows: [0, 1440], weekendOffPeak: false },
+      } }] }) }
+    const logs = fakePersistence({ s: events })
+    expect((await aggregateUsage(logs, options)).total.cost).toBe(10)
+    baseURL = 'relay.test/SECRET'
+    const archived = await aggregateUsage(fakePersistence({}), options)
+    const replay = await aggregateUsage(logs, options)
+    expect(replay.total).toEqual(archived.total)
+    expect(replay.bySite).toMatchObject({ [`unresolved:${id}`]: { cost: 10, officialCost: 0, officialCalls: 0 } })
+    expect(sumSiteBuckets(replay.bySite!, 'relay').cost).toBe(0)
+    // Short-lived backend, restart again and append a new call at the same time:
+    // seq fences the old source. Only the first event has a proven ¥10 peak cost.
+    events.push(message(2, time, usage))
+    expect((await aggregateUsage(logs, options)).total.cost).toBe(15)
+    expect((await aggregateUsage(fakePersistence({}), options)).total.cost).toBe(15)
+  })
+
+  it('bills redacted route IDs without disclosing them or binding a wallet', async () => {
+    const ids = ['Bearer SECRET', 'sk-SECRET', '../1', 'https://SECRET@host.test/path', 'deepseek-sk-SECRET']
+    const logs = Object.fromEntries(ids.map((id, i) => [String(i), adapterLog(0, id, 'flash')]))
+    const ledger = fakeLedgerStore([])
+    const stats = await aggregateUsage(fakePersistence(logs), { ledger: ledger.store,
+      resolveChannelInventory: () => ({ routes: {}, registered: new Set(ids), settingsComplete: true, registryComplete: true }) })
+    expect(stats.bySite?.unknown).toMatchObject({ calls: ids.length, officialCalls: 0 })
+    expect(stats.bySite?.unknown?.cost).toBeGreaterThan(0)
+    expect(JSON.stringify([stats, ledger.current()])).not.toContain('SECRET')
+  })
+
+  it('distinguishes zero-token catalog cost from an unverifiable call', async () => {
+    const usage = { inputTokens: 0, outputTokens: 0 }
+    const logs = { free: [header(0, 'flash'), message(1, 1000, usage)], unavailable: [message(0, 1000, usage)] }
+    const stats = await aggregateUsage(fakePersistence(logs))
+    expect(stats.total).toMatchObject({ calls: 2, cost: 0, zeroCostCalls: 1 })
+    expect(stats.bySite?.['direct:deepseek-official']?.zeroCostCalls).toBe(1)
+    expect(stats.bySite?.unknown?.zeroCostCalls).toBeUndefined()
   })
 
   it('queries the registry at most once per aggregation round', async () => {

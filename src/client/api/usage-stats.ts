@@ -75,6 +75,7 @@ export async function loadUsageStats(): Promise<UsageStatsLoad> {
       ...(candidate.updatedAt !== undefined ? { updatedAt: candidate.updatedAt } : {}),
       // 回落下发（聚合超预算/失败）：面板据此提示「数据来自上次计算」。
       ...(candidate.staleSnapshot === true ? { staleSnapshot: true } : {}),
+      ...(candidate.snapshotSourceIncomplete === true ? { snapshotSourceIncomplete: true } : {}),
       ...(typeof candidate.budget === 'number' ? { budget: candidate.budget } : {}),
       ...(typeof candidate.lowBalanceThreshold === 'number' ? { lowBalanceThreshold: candidate.lowBalanceThreshold } : {}),
       ...(Array.isArray(candidate.bySession) ? { bySession: candidate.bySession } : {}),

@@ -21,7 +21,9 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { UsageAggregator } from '../aggregate.ts'
+import type { ModelUsage, UsageAggregator } from '../aggregate.ts'
+import { addTokens, emptyTokens, tokenFields } from '../peak-ledger.ts'
+import { hasTokenUsage, storedNonTokenCost } from '../search-cost.ts'
 import { safeSiteKey } from '../pricing-shared.ts'
 import { SessionListUnavailableError } from '../aggregate.ts'
 import type { UsageBillingConfig } from '../config.ts'
@@ -31,32 +33,84 @@ import { ANONYMOUS_ROUTE_AUTH, guardLoopback } from '../guard.ts'
  * Normalize just these source fields, coalescing collisions without losing recorded usage. */
 export function sanitizeSnapshotSources(doc: Record<string, unknown>): Record<string, unknown> {
   const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
-  function sites(value: unknown): unknown {
-    if (!record(value)) return value
-    const out: Record<string, Record<string, unknown>> = Object.create(null)
-    for (const [key, cell] of Object.entries(value)) {
-      if (!record(cell)) continue
-      const safe = safeSiteKey(key)
-      const prev = out[safe]
-      if (!prev) { out[safe] = { ...cell }; continue }
-      const planCalls = (row: Record<string, unknown>) => Number(row.plan ? row.calls : row.planCalls ?? 0)
-      const plans = planCalls(cell) + planCalls(prev)
-      for (const [field, n] of Object.entries(cell)) {
-        if (field === 'searchCostCny' && (prev[field] === null || n === null)) prev[field] = null
-        else if (typeof n === 'number') prev[field] = Number(prev[field] ?? 0) + n
+  const amount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
+  let incomplete = false
+  function sourceMap(value: unknown): Record<string, unknown> {
+    if (record(value)) return value
+    incomplete = true
+    return {}
+  }
+  function sites(value: unknown): Record<string, ModelUsage> {
+    const out: Record<string, ModelUsage> = Object.create(null)
+    for (const [key, raw] of Object.entries(sourceMap(value))) {
+      if (!record(raw) || !['calls', 'input', 'output', 'cacheHit', 'cacheMiss', 'cost'].every(field => amount(raw[field]))
+        || !['cacheWrite', 'reasoning', 'officialCalls', 'officialCost'].every(field => raw[field] === undefined || amount(raw[field]))
+        || !['planCalls', 'searchCalls', 'zeroCostCalls'].every(field => raw[field] === undefined
+          || (amount(raw[field]) && Number.isSafeInteger(raw[field]) && raw[field] <= Number(raw.calls)))
+        || (raw.plan !== undefined && typeof raw.plan !== 'boolean')) {
+        incomplete = true
+        continue // No trustworthy source split. Its host cost remains in the day/model totals.
       }
-      delete prev.plan
-      if (plans === prev.calls && plans > 0) prev.plan = true
-      if (plans > 0) prev.planCalls = plans
+      const safe = safeSiteKey(key)
+      const cell = raw as unknown as ModelUsage
+      const prev = out[safe]
+      const result = prev ?? { ...cell }
+      // Resolve each search subtotal before combining. An absent fee on a mixed
+      // legacy cell must never be filled with just its neighbour's known fee.
+      if (cell.searchCalls || cell.searchCostCny !== undefined || (cell.cost > 0 && !hasTokenUsage(cell))) {
+        const fee = storedNonTokenCost(cell)
+        result.searchCostCny = fee === null || prev?.searchCostCny === null ? null : (prev?.searchCostCny ?? 0) + fee
+      }
+      if (prev) {
+        const plans = (prev.plan ? prev.calls : prev.planCalls ?? 0) + (cell.plan ? cell.calls : cell.planCalls ?? 0)
+        for (const field of ['calls', ...tokenFields, 'cost', 'reasoning', 'officialCalls', 'officialCost', 'searchCalls', 'zeroCostCalls'] as const) {
+          const n = raw[field]
+          if (n === undefined) continue
+          if (amount(n)) result[field] = (result[field] ?? 0) + n
+          else incomplete = true
+        }
+        delete result.plan
+        if (plans === result.calls && plans > 0) result.plan = true
+        if (plans > 0) result.planCalls = plans
+      } else {
+        // Rebuild pendingPrice into owned buckets; never mutate the disk document.
+        delete result.pendingPrice
+      }
+      if (raw.pendingPrice !== undefined) {
+        const pending = result.pendingPrice ??= {}
+        const parts = sourceMap(raw.pendingPrice)
+        for (const kind of ['scheduled', 'native'] as const) {
+          const tokens = parts[kind]
+          if (tokens === undefined) continue
+          if (!record(tokens) || !tokenFields.every(field => amount(tokens[field]) || (field === 'cacheWrite' && tokens[field] === undefined))) {
+            incomplete = true
+            continue
+          }
+          addTokens(pending[kind] ??= emptyTokens(), tokens as unknown as ReturnType<typeof emptyTokens>)
+        }
+      }
+      out[safe] = result
     }
     return out
   }
   const out = { ...doc }
-  if (doc.bySite) out.bySite = sites(doc.bySite)
-  if (record(doc.byDayModelsSite)) out.byDayModelsSite = Object.fromEntries(Object.entries(doc.byDayModelsSite).map(([day, models]) =>
-    [day, record(models) ? Object.fromEntries(Object.entries(models).map(([model, cells]) => [model, sites(cells)])) : models]))
+  if (doc.bySite !== undefined) out.bySite = sites(doc.bySite)
+  if (doc.byDayModelsSite !== undefined) {
+    // An explicitly damaged grid is different from an old format without one:
+    // empty site buckets keep the client from assigning these costs to a guessed source.
+    const knownDays = record(doc.byDayModels) ? doc.byDayModels : {}
+    const grid = sourceMap(doc.byDayModelsSite)
+    const days = record(doc.byDayModelsSite) ? Object.keys(grid) : Object.keys(knownDays)
+    out.byDayModelsSite = Object.fromEntries(days.map(day => {
+      const models = sourceMap(grid[day])
+      const knownModels = knownDays[day]
+      const keys = record(grid[day]) || !record(knownModels) ? Object.keys(models) : Object.keys(knownModels)
+      return [day, Object.fromEntries(keys.map(model => [model, sites(models[model])]))]
+    }))
+  }
+  if (incomplete) out.snapshotSourceIncomplete = true
   if (record(doc.channelStatus)) out.channelStatus = Object.fromEntries(Object.entries(doc.channelStatus).flatMap(([key, status]) =>
-    status === 'missing' || status === 'unverified' ? [[safeSiteKey(key), status]] : []))
+    status === 'missing' || status === 'unverified' || status === 'broken' ? [[safeSiteKey(key), status]] : []))
   if (Array.isArray(doc.byTurn)) out.byTurn = doc.byTurn.map(row => !record(row) ? row : { ...row,
     ...(typeof row.scheduleSource === 'string' && { scheduleSource: safeSiteKey(row.scheduleSource) }),
     ...(typeof row.unpricedSource === 'string' && row.unpricedSource !== 'native' && { unpricedSource: safeSiteKey(row.unpricedSource) }),

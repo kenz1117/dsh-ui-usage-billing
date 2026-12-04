@@ -367,37 +367,34 @@ function uniqueSiteOrigins(providers: Readonly<Record<string, PiAiProviderRoute>
  * @returns `<route> → { baseURL? }`；命名空间不可读时返回空。
  */
 export function readPiAiProviderRoutes(settings: SettingsReader): Readonly<Record<string, { baseURL?: string }>> {
-  return Object.fromEntries(Object.entries(readScheduleProfiles(settings) ?? {}).map(([id, { baseURL }]) => [id, baseURL === undefined ? {} : { baseURL }]))
+  return Object.fromEntries(Object.entries(readProfileInventory(settings).routes).map(([id, { baseURL }]) => [id, baseURL === undefined ? {} : { baseURL }]))
 }
 
 function readScheduleProfiles(settings: SettingsReader): Record<string, ScheduleProfile> {
-  return readProfileInventory(settings).routes
+  // Schedule discovery may echo route IDs in labels and diagnostics.
+  return Object.fromEntries(Object.entries(readProfileInventory(settings).routes).filter(([id]) => safeRouteId(id)))
 }
 
 function readProfileInventory(settings: SettingsReader): { routes: Record<string, ScheduleProfile>; complete: boolean } {
   const routes: Record<string, ScheduleProfile> = Object.create(null)
-  let complete = true
   try {
     const pi = settings.describe({ redactSecrets: true }).find(d => d.ns === 'llm-pi-ai')?.value as { providers?: Record<string, ScheduleProfile> } | undefined
     const providers = pi?.providers
     if (!providers || typeof providers !== 'object' || Array.isArray(providers)) return { routes, complete: false }
     for (const [route, entry] of Object.entries(providers)) {
-      if (!safeRouteId(route)) { complete = false; continue }
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-        complete = false
         routes[route] = { baseURL: 'invalid' }
         continue
       }
       const baseURL = entry.baseURL === undefined || entry.baseURL === '' ? undefined
         : typeof entry.baseURL === 'string' ? safeSiteOrigin(entry.baseURL) || 'invalid' : 'invalid'
-      if (baseURL === 'invalid') complete = false
       routes[route] = {
         ...(baseURL === undefined ? {} : { baseURL }),
         ...(typeof entry.displayName === 'string' ? { displayName: entry.displayName } : {}),
         ...(Array.isArray(entry.models) ? { models: entry.models } : {}),
       }
     }
-    return { routes, complete }
+    return { routes, complete: true }
   } catch { return { routes, complete: false } }
 }
 
@@ -429,7 +426,7 @@ export function readRegisteredProviderIds(
     const ids = new Set<string>()
     let partial = false
     for (const provider of providers) {
-      if (typeof provider?.id === 'string' && safeRouteId(provider.id)) ids.add(provider.id)
+      if (typeof provider?.id === 'string' && provider.id.length > 0) ids.add(provider.id)
       else partial = true
     }
     if (ids.size === 0) return { ids, reason: 'the host llm registry returned no usable provider ids' }

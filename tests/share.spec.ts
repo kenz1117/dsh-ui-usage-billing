@@ -415,7 +415,7 @@ describe('search estimates during token repricing', () => {
   it('replaces only the mixed token subtotal at the matched source; CNY search fees survive zero, peak and off-peak prices', () => {
     const other = { ...search, calls: 1, searchCalls: 1, cost: 0.02 }
     const whole = { ...mixed, calls: 105, searchCalls: 104, cost: 7.08 }
-    const doc = stats(whole, { [site]: mixed, 'direct:deepseek': other })
+    const doc = stats(whole, { [site]: { ...mixed, searchCostCny: 2.06 }, 'direct:deepseek': other })
     try {
       for (const input of [0, 3]) {
         applyUserPrices([{ ...wide, origin, input, offPeak: { ...wide, input: input * 3 } }])
@@ -431,6 +431,22 @@ describe('search estimates during token repricing', () => {
         expect(recostWithUserPrices({ ...doc, staleLedgerSessions: 1 }).total.cost).toBeCloseTo(3 + fee, 12)
       }
       expect(recostWithUserPrices({ ...stats(search), searchCallEstimateCny: 0.5 }).total.cost).toBe(2.06)
+    } finally { applyUserPrices([]) }
+  })
+  it('reprices two recorded rates independently of one stale session and retains only the ambiguous cell at host cost', () => {
+    const modern = { ...mixed, searchCalls: 2, calls: 3, cost: 5.50, searchCostCny: 0.50 }
+    const historic = { ...modern, cost: 5.06, searchCostCny: 0.06 }
+    const legacy = { ...mixed, searchCalls: 2, calls: 3, cost: 5.16 }
+    const whole = { ...mixed, calls: 9, searchCalls: 6, input: 3e6, cacheMiss: 3e6, cost: 15.72 }
+    const doc = stats(whole, { [site]: modern, 'direct:archive': historic, 'direct:legacy': legacy })
+    applyUserPrices([wide])
+    try {
+      for (const staleLedgerSessions of [1, 0]) {
+        const result = recostWithUserPrices({ ...doc, searchCallEstimateCny: 0.25, staleLedgerSessions, unpricedModels: ['flash'] })
+        expect(result.total.cost).toBeCloseTo(3.50 + 3.06 + 5.16, 12)
+        expect(result.byModel.flash.cost).toBe(result.total.cost)
+        expect(result.unpricedModels).toContain('flash')
+      }
     } finally { applyUserPrices([]) }
   })
   it('retains old mixed host cost and its notice if the search fee cannot be separated', () => {

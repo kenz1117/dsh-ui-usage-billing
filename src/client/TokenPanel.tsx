@@ -16,7 +16,8 @@
 
 import { useMemo, useState } from 'react'
 import clsx from 'clsx'
-import { safeSiteKey, siteKeyParts } from '../pricing-shared.ts'
+import { channelCostText, channelKindOf, historicalKind, incompleteChannelCost } from './provider-display.ts'
+import { safeSiteKey } from '../pricing-shared.ts'
 import css from './UsageBilling.module.css'
 import type { UsageBillingKey } from './locales.ts'
 import { formatTokens, localDayStamp, modelOf } from './pricing.ts'
@@ -62,6 +63,7 @@ interface DayModelsRow {
 interface ModelChannelRow {
   /** 通道桶 key（`site:<origin>` / `direct:<provider>` / `unknown`）。 */
   siteKey: string
+  costIncomplete: boolean
   tokens: number
   cost: number
   calls: number
@@ -279,13 +281,15 @@ export function TokenPanel(props: {
       for (const [modelKey, sites] of Object.entries(models)) {
         const rows = out.get(modelKey) ?? []
         for (const [siteKey, cell] of Object.entries(sites)) {
+          const costIncomplete = incompleteChannelCost(channelKindOf(siteKey, stats.channelStatus), cell, stats.byModel[modelKey]?.plan)
           const hit = rows.find(row => row.siteKey === siteKey)
           if (hit === undefined) {
-            rows.push({ siteKey, tokens: cell.input + cell.output, cost: cell.cost, calls: cell.calls })
+            rows.push({ siteKey, costIncomplete, tokens: cell.input + cell.output, cost: cell.cost, calls: cell.calls })
             continue
           }
           hit.tokens += cell.input + cell.output
           hit.cost += cell.cost
+          hit.costIncomplete ||= costIncomplete
           hit.calls += cell.calls
         }
         out.set(modelKey, rows)
@@ -295,7 +299,7 @@ export function TokenPanel(props: {
       out.set(modelKey, [...rows].sort((a, b) => b.tokens - a.tokens))
     }
     return out
-  }, [stats.byDayModelsSite])
+  }, [stats.byDayModelsSite, stats.channelStatus, stats.byModel])
 
   // 结构 KPI 已并入概览 KPI 七卡（issue #47 反馈），此处不再重复渲染。
 
@@ -612,10 +616,9 @@ export function TokenPanel(props: {
                       {(modelChannels.get(m.key) ?? []).length > 0 && (
                         <span className={css.modelChannels} data-testid={`billing-token-model-channels-${m.key}`}>
                           {(modelChannels.get(m.key) ?? []).map(row => {
-                            const unidentified = siteKeyParts(row.siteKey).kind === 'unknown'
-                            const historic = unidentified || Boolean(stats.channelStatus?.[row.siteKey])
+                            const historic = historicalKind(channelKindOf(row.siteKey, stats.channelStatus))
                             const name = props.channelName?.(safeSiteKey(row.siteKey)) ?? safeSiteKey(row.siteKey)
-                            const detail = t('channelUsageTooltip', { name, calls: row.calls.toLocaleString(), tokens: row.tokens.toLocaleString(), cost: unidentified ? t('costUnavailable') : money(row.cost) })
+                            const detail = t('channelUsageTooltip', { name, calls: row.calls.toLocaleString(), tokens: row.tokens.toLocaleString(), cost: channelCostText(row.cost, row.costIncomplete, money, t) })
                             return (
                             <span
                               key={row.siteKey}

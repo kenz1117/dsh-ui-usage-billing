@@ -127,6 +127,13 @@ describe('relay group cost card', () => {
     expect(screen.getByText('Site subtotal $2')).toBeTruthy()
   })
 
+  it('marks only pairs at an omitted relay as unconfirmed', () => {
+    const removed = 'https://removed.example'
+    const data = { ...stats, byDayModelsSite: { [days[0]]: { a: { [`site:${origin}`]: usage, [`site:${removed}`]: usage } } } }
+    render(<RelayGroupCostCard stats={data} language="en" configured={[]} discovery={{ pending: false, partial: false, unlistedSources: [`site:${origin}`] }} />)
+    expect(screen.getAllByRole('option').map(el => el.textContent)).toEqual([`${origin} · a · Unconfirmed`, `${removed} · a · Not configured`])
+  })
+
   it('ignores malformed site cells and keeps private URL components out of options and storage', () => {
     const statsWithBadCells = { ...stats, byDayModelsSite: { [days[0]]: { a: { [`site:${origin}`]: usage, bad: null, 'site:https://other.test/v1?private=secret': usage } } } } as unknown as UsageStats
     view(statsWithBadCells)

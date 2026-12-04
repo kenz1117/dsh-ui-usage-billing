@@ -8,7 +8,7 @@ import {
 import css from './UsageBilling.module.css'
 
 type Pair = Pick<RelayGroupPeriod, 'origin' | 'model'>
-type Discovery = { pending: boolean; partial: boolean; stale?: boolean }
+type Discovery = { pending: boolean; partial: boolean; stale?: boolean; unlistedSources?: readonly string[] }
 type Props = { stats: UsageStats; language: 'zh' | 'en'; configured: readonly PricingModel[]; discovery?: Discovery }
 const pairKey = (p: Pair) => JSON.stringify([p.origin, p.model])
 const empty: RelayGroupPeriod[] = []
@@ -68,7 +68,7 @@ export function RelayGroupCostCard({ stats, language, configured, discovery }: P
   const { options, configuredKeys } = useMemo(() => discoverPairs(configured, stats, periods), [configured, stats.byDayModelsSite, periods])
   function pairStatus(p: Pair) {
     if (!discovery?.pending && !discovery?.stale && configuredKeys.has(pairKey(p))) return t('已配置', 'Configured')
-    if (discovery?.pending || discovery?.stale || discovery?.partial) return t('待确认', 'Unconfirmed')
+    if (discovery?.pending || discovery?.stale || discovery?.partial || discovery?.unlistedSources?.includes(`site:${p.origin}`)) return t('待确认', 'Unconfirmed')
     return t('未配置', 'Not configured')
   }
   // A polling discovery refresh must not change the target of an in-progress edit.

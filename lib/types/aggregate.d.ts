@@ -193,6 +193,8 @@ export interface AggregateOptions {
 export declare const DEFAULT_MAX_CACHE_SESSIONS = 400;
 /** One model's aggregated usage plus estimated cost in CNY. */
 export interface ModelUsage extends SearchCostFields {
+    /** Metered calls priced at exactly zero by the catalog in effect at event time. */
+    zeroCostCalls?: number;
     /** Unpriced day/model/site cells only. Excludes free calls and separates account tokens. */
     pendingPrice?: {
         scheduled?: Required<TokenUsageBuckets>;
@@ -661,6 +663,10 @@ export interface UsageLedgerSession {
      * 更早写入的行（配置不参与复用判定）；与当前指纹不一致的行不复用、全量重折。
      */
     fingerprint?: string;
+    /** Last seq covered by the row, to avoid applying old endpoint evidence to later calls. */
+    lastSeq?: number;
+    /** Prior endpoint used only to recover pricing of an already-folded log prefix. */
+    brokenPricing?: BrokenPricing;
     /** Schedule prefix through this fold's latest event. */
     scheduleFingerprint?: string;
     /**
@@ -719,7 +725,7 @@ export declare function mergeUsageLedgerDocuments(document: UsageLedgerDocument,
  * 会话费用只剩最近一段，issue #29）。
  * 持久账本行据此区分新旧算法：日志已删/不可读而只能沿用旧行时，UI 标注置信度提示。
  */
-export declare const FOLD_VERSION = 25;
+export declare const FOLD_VERSION = 26;
 /** 账本里拒读记录的条数上限：防异常环境（大量损坏日志）把账本撑爆；
  *  超限按 Map 插入序保留前 N 条（最早发现的先留，stamp 失效的自然被清理让位）。 */
 export declare const LEDGER_REFUSED_CAP = 500;
@@ -782,6 +788,11 @@ export declare function foldSession(events: readonly {
     data: unknown;
     seq?: number;
 }[], subscriptionProviders: SubscriptionMatcher, officialProviderIds?: ReadonlySet<string>, routes?: Readonly<Record<string, ProviderRouteView>>, searchCallEstimateCny?: number, seedLength?: number, routeAliases?: Readonly<Record<string, string>>, history?: ScheduleHistory): SessionFold;
+type BrokenPricing = Record<string, {
+    source: string;
+    throughSeq: number;
+    throughTime: number;
+}>;
 /**
  * 增量聚合器：按会话缓存折叠结果，用日志文件的 mtime+size 作失效键——
  * 日志没动的会话直接复用，只有写过的会话重新折叠；整份文档另有短 TTL

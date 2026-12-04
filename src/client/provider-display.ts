@@ -7,7 +7,8 @@
  * 供 JSX 渲染层在做语言切换时调用。
  */
 
-import { safeSiteKey, type HistoricalChannelStatus } from '../pricing-shared.ts'
+import { safeSiteKey, siteKeyParts, type HistoricalChannelStatus } from '../pricing-shared.ts'
+import type { ProviderChannelKind } from './domain/types.ts'
 import type { UsageBillingKey } from './locales.ts'
 
 type ProviderLang = 'zh' | 'en'
@@ -115,15 +116,49 @@ export function channelDisplayName(siteKey: string, lang: ProviderLang = 'zh'): 
   return undefined
 }
 
+export const channelTag = {
+  direct: 'directTag', site: 'relayTag', unknown: 'unknownTag',
+  missing: 'missingChannelTag', unverified: 'unverifiedChannelTag', broken: 'brokenChannelTag',
+} as const
+
+export function channelKindOf(key: string, status?: HistoricalChannelStatus): Exclude<ProviderChannelKind, 'vendor'> {
+  const parts = siteKeyParts(key)
+  return status?.[key] ?? (parts.kind === 'unknown' && parts.route ? 'unverified' : parts.kind)
+}
+
+export const channelHints: Partial<Record<ProviderChannelKind, UsageBillingKey>> = {
+  missing: 'missingChannelHint', unverified: 'unverifiedChannelHint', broken: 'brokenChannelHint', unknown: 'unknownChannelHint',
+}
+export const historicalKind = (kind: ProviderChannelKind) => channelHints[kind] !== undefined
+
+type CostCell = { calls: number; cost: number; plan?: boolean; planCalls?: number; zeroCostCalls?: number; searchCalls?: number; searchCostCny?: number | null }
+
+/** Only evidence recorded for these calls can establish a zero on a historical channel. */
+export function provenZero(cell: CostCell, modelPlan?: boolean): boolean {
+  if (cell.cost !== 0 || cell.calls <= 0) return false
+  if (cell.plan ?? modelPlan) return true
+  const freeSearches = cell.searchCostCny === 0 ? cell.searchCalls ?? 0 : 0
+  return cell.calls === (cell.zeroCostCalls ?? 0) + (cell.planCalls ?? 0) + freeSearches
+}
+
+export function incompleteChannelCost(kind: ProviderChannelKind, cell: CostCell, modelPlan?: boolean): boolean {
+  return historicalKind(kind) && cell.calls > 0 && !(cell.cost > 0) && !provenZero(cell, modelPlan)
+}
+
+export function channelCostText(cost: number, incomplete: boolean, money: (amount: number) => string, t: (key: UsageBillingKey) => string): string {
+  if (!incomplete) return money(cost)
+  return cost > 0 ? `${money(cost)} · ${t('costPartial')}` : t('costUnavailable')
+}
+
 /** Historical labels retain the full origin/route to keep different sources distinguishable. */
 export function usageChannelName(key: string, lang: ProviderLang, status: HistoricalChannelStatus | undefined, t: (key: UsageBillingKey) => string): string {
   key = safeSiteKey(key)
   if (key === 'unknown') return t('channelUnknown')
-  const state = status?.[key] ?? (key.startsWith('unresolved:') ? 'unverified' : undefined)
-  if (state === 'missing' || state === 'unverified') {
+  const state = channelKindOf(key, status)
+  if (state === 'missing' || state === 'unverified' || state === 'broken') {
     const identity = key.slice(key.indexOf(':') + 1)
     const label = key.startsWith('direct:') ? `${lang === 'en' ? 'Direct' : '直连'} · ${identity}` : identity
-    return `${t(state === 'missing' ? 'missingChannelTag' : 'unverifiedChannelTag')} · ${label}`
+    return `${t(channelTag[state])} · ${label}`
   }
   return channelDisplayName(key, lang) ?? t('channelUnknown')
 }

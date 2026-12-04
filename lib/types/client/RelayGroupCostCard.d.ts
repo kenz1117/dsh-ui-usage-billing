@@ -4,6 +4,7 @@ type Discovery = {
     pending: boolean;
     partial: boolean;
     stale?: boolean;
+    unlistedSources?: readonly string[];
 };
 type Props = {
     stats: UsageStats;

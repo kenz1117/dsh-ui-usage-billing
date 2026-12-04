@@ -167,10 +167,11 @@ describe('issue #126 通道可见性', () => {
     expect(names).toContainEqual(expect.stringContaining('通道清单不可用 · pending-id'))
     expect(names).toContainEqual(expect.stringContaining('未知路由'))
     fireEvent.click(screen.getByTestId('billing-tab-providers'))
-    const billing = await screen.findByTestId('billing-panel-providers')
-    expect(billing.textContent).toContain('当前配置中无此渠道 · old-id')
-    expect(billing.textContent).toContain('当前配置中无此渠道 · https://gone.example:8443')
-    expect(billing.textContent).toContain('通道清单不可用 · pending-id')
+    for (const [badge, id] of [['当前配置中无此渠道', 'old-id'], ['当前配置中无此渠道', 'https://gone.example:8443'], ['通道清单不可用', 'pending-id']]) {
+      const title = await screen.findByTitle(`${badge} · ${id}`)
+      expect(title.querySelector('[data-testid="billing-kind-badge"]')?.textContent).toBe(badge)
+      expect(title.textContent).toContain(id)
+    }
   })
 
   it.each(['direct:r', 'unresolved:r'])('keeps recorded charges and unattributed usage separate when %s arrives first', async first => {
@@ -190,7 +191,7 @@ describe('issue #126 通道可见性', () => {
     const unresolvedName = '当前配置中无此渠道 · r'
     fireEvent.click(screen.getByTestId('billing-tab-providers'))
     for (const [name, amount] of [[directName, /¥\s*7/], [unresolvedName, /—/]] as const) {
-      const group = (await screen.findByText(name, { exact: true })).closest('[data-testid="billing-provider-group"]')
+      const group = (await screen.findByTitle(name)).closest('[data-testid="billing-provider-group"]')
       expect(group?.querySelector('[data-testid="billing-provider-cost"]')?.textContent).toMatch(amount)
     }
     fireEvent.click(screen.getByTestId('billing-tab-settings'))
@@ -198,6 +199,42 @@ describe('issue #126 通道可见性', () => {
     const unresolvedRow = screen.getByTestId(`billing-channel-row-${unresolvedName}`)
     expect(unresolvedRow.textContent).toContain('费用不可确认')
     expect(unresolvedRow.textContent).not.toContain('¥')
+  })
+
+  it('explains a broken endpoint and preserves unknown, proven zero and partial charges across views', async () => {
+    const cell = { calls: 2, input: 20, output: 10, cacheHit: 0, cacheMiss: 20, cost: 0, reasoning: 0 }
+    const broken = 'unresolved:bad-base'
+    const gone = 'unresolved:free'
+    const pending = 'unresolved:pending'
+    const sites = { [broken]: cell, [gone]: { ...cell, zeroCostCalls: 2 }, [pending]: { ...cell, planCalls: 1 } }
+    const day1 = '2026-11-14', day2 = '2026-11-15'
+    const paid = { ...cell, cost: 7 }
+    const total = { ...cell, calls: 8, input: 80, output: 40, cacheMiss: 80, cost: 7 }
+    stubFetch({ total, byModel: { flash: total }, bySite: { ...sites, [broken]: paid }, byDay: { [day1]: cell, [day2]: paid },
+      byDayModels: { [day1]: { flash: cell }, [day2]: { flash: paid } }, byDayModelsSite: { [day1]: { flash: sites }, [day2]: { flash: { [broken]: paid } } },
+      channelStatus: { [broken]: 'broken', [gone]: 'missing', [pending]: 'unverified' }, updatedAt: 0 })
+    await openDashboard()
+    const names = [t('brokenChannelTag') + ' · bad-base', t('missingChannelTag') + ' · free', t('unverifiedChannelTag') + ' · pending']
+    const costs = [/¥7.*部分费用不可确认/, /¥0/, /费用不可确认/]
+    fireEvent.click(screen.getByTestId('billing-tab-providers'))
+    for (const [i, name] of names.entries()) {
+      const group = (await screen.findByTitle(name)).closest('[data-testid="billing-provider-group"]')!
+      expect(group.querySelector('[data-testid="billing-kind-badge"]')?.textContent).toBe(name.split(' · ')[0])
+      const head = group.querySelector('[data-testid="billing-provider-group-head"]')!
+      const amount = group.querySelector('[data-testid="billing-provider-cost"]')
+      expect(amount?.textContent).toMatch(i === 2 ? /—/ : costs[i]!)
+      if (head.getAttribute('aria-expanded') !== 'true') fireEvent.click(head)
+      expect(group.querySelector('tbody')?.textContent).toMatch(costs[i]!)
+      if (i === 0) expect(group.querySelector('[data-testid="billing-unknown-hint"]')?.textContent).toContain('baseURL')
+    }
+    fireEvent.click(screen.getByTestId('billing-tab-token'))
+    const channels = await screen.findByTestId('billing-token-model-channels-flash')
+    fireEvent.click(screen.getByTestId('billing-tab-settings'))
+    for (const [i, name] of names.entries()) {
+      const tag = [...channels.children].find(el => el.textContent?.startsWith(name))
+      expect(tag?.textContent).toMatch(costs[i]!)
+      expect((await screen.findByTestId(`billing-channel-row-${name}`)).textContent).toMatch(costs[i]!)
+    }
   })
 
   it('keeps a hidden historical relay available in both pricing settings selectors', async () => {
