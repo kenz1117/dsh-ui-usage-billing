@@ -29,7 +29,7 @@ beforeEach(() => {
 const t = (key: string): string => (zh as Record<string, string>)[key] ?? key
 
 /** 构造 usage-stats 响应：staleSnapshot 决定是否带滞后标记。 */
-function stubUsageStats(staleSnapshot: boolean): void {
+function stubUsageStats(staleSnapshot: boolean, snapshotSourceIncomplete = false): void {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
     if (url.includes('/api/billing/usage-stats')) {
@@ -38,6 +38,7 @@ function stubUsageStats(staleSnapshot: boolean): void {
         byModel: {}, byDay: {}, byDayModels: {}, byDayModelsSite: {},
         updatedAt: 1_700_000_000_000,
         ...(staleSnapshot ? { staleSnapshot: true } : {}),
+        ...(snapshotSourceIncomplete ? { snapshotSourceIncomplete: true } : {}),
       }), { status: 200, headers: { 'content-type': 'application/json' } })
     }
     return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
@@ -69,6 +70,12 @@ async function openDashboard(): Promise<ReturnType<typeof render>> {
 }
 
 describe('滞后数据提示（issue #103）', () => {
+  it('shows source damage and refresh guidance even without a stale flag', async () => {
+    stubUsageStats(false, true)
+    const view = await openDashboard()
+    expect((await view.findByTestId('billing-stale-snapshot')).textContent).toBe(t('snapshotSourceIncompleteNotice'))
+  })
+
   it('staleSnapshot=true 时提示可见，实时数据时不提示', async () => {
     stubUsageStats(true)
     const { getByTestId, queryByTestId } = await openDashboard()

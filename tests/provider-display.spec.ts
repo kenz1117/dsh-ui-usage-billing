@@ -6,7 +6,24 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { channelDisplayName, directChannelRoute } from '../src/client/provider-display.ts'
+import { channelDisplayName, directChannelRoute, incompleteChannelCost } from '../src/client/provider-display.ts'
+
+describe('historical channel cost evidence', () => {
+  for (const kind of ['missing', 'unverified', 'broken', 'unknown'] as const) {
+    it(`requires evidence for every zero-cost call in a ${kind} bucket`, () => {
+      const cell = { calls: 3, cost: 0 }
+      expect(incompleteChannelCost(kind, cell)).toBe(true)
+      expect(incompleteChannelCost(kind, { ...cell, plan: true })).toBe(false)
+      expect(incompleteChannelCost(kind, cell, true)).toBe(false)
+      expect(incompleteChannelCost(kind, { ...cell, plan: false }, true)).toBe(true)
+      expect(incompleteChannelCost(kind, { ...cell, zeroCostCalls: 3 })).toBe(false)
+      expect(incompleteChannelCost(kind, { ...cell, planCalls: 1, zeroCostCalls: 1, searchCalls: 1, searchCostCny: 0 })).toBe(false)
+      expect(incompleteChannelCost(kind, { ...cell, planCalls: 1, zeroCostCalls: 1, searchCalls: 1, searchCostCny: null })).toBe(true)
+      expect(incompleteChannelCost(kind, { ...cell, zeroCostCalls: 2 })).toBe(true)
+      expect(incompleteChannelCost(kind, { ...cell, cost: 12 })).toBe(false)
+    })
+  }
+})
 
 describe('channelDisplayName', () => {
   it('maps known site origins to brand names in both languages', () => {

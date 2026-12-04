@@ -43,7 +43,7 @@ import { queryDeclaredEndpoints } from './declarative.ts'
 import { platformSpend, reconcileBalanceDelta, type BalanceRef, type ReconcileEvent } from './reconcile.ts'
 import { fetchLivePricing } from './pricing-fetch.ts'
 import type { BalanceClientMetadata, LivePricing, RelayQuota, SubscriptionQuota } from './pricing-shared.ts'
-import { DEEPSEEK_PLATFORM_ROUTE, siteBucketKey } from './pricing-shared.ts'
+import { DEEPSEEK_PLATFORM_ROUTE, safeRouteId, safeSiteOrigin, siteBucketKey } from './pricing-shared.ts'
 import type { UsageBillingConfig } from './config.ts'
 import { classifyMiniMaxPlanRoutes, collectSubscriptions, identifySubscriptionPlans, parseOpenCodeAuthDocument, resolveSubscriptionAccess, type IdentifiedSubscriptionPlan, type SubscriptionKeys } from './subscriptions.ts'
 import { isOfficialBaseUrl, queryRelayQuotas, type RelayRoute } from './relay.ts'
@@ -351,6 +351,7 @@ function uniqueSiteOrigins(providers: Readonly<Record<string, PiAiProviderRoute>
   for (const [route, { baseURL }] of Object.entries(providers)) {
     if (!baseURL) continue
     const origin = siteOriginOf(baseURL)
+    if (!origin) continue
     owners.set(origin, owners.has(origin) ? undefined : route)
   }
   const origins = new Map<string, string>()
@@ -366,28 +367,35 @@ function uniqueSiteOrigins(providers: Readonly<Record<string, PiAiProviderRoute>
  * @returns `<route> → { baseURL? }`；命名空间不可读时返回空。
  */
 export function readPiAiProviderRoutes(settings: SettingsReader): Readonly<Record<string, { baseURL?: string }>> {
-  return Object.fromEntries(Object.entries(readScheduleProfiles(settings)).map(([id, { baseURL }]) => [id, baseURL === undefined ? {} : { baseURL }]))
+  return Object.fromEntries(Object.entries(readProfileInventory(settings).routes).map(([id, { baseURL }]) => [id, baseURL === undefined ? {} : { baseURL }]))
 }
 
 function readScheduleProfiles(settings: SettingsReader): Record<string, ScheduleProfile> {
+  // Schedule discovery may echo route IDs in labels and diagnostics.
+  return Object.fromEntries(Object.entries(readProfileInventory(settings).routes).filter(([id]) => safeRouteId(id)))
+}
+
+function readProfileInventory(settings: SettingsReader): { routes: Record<string, ScheduleProfile>; complete: boolean } {
+  const routes: Record<string, ScheduleProfile> = Object.create(null)
   try {
-    const descriptors = settings.describe({ redactSecrets: true })
-    const pi = descriptors.find(descriptor => descriptor.ns === 'llm-pi-ai')?.value
-    const providers = (pi as { providers?: Record<string, { baseURL?: unknown; displayName?: unknown; models?: unknown }> } | null | undefined)?.providers
-    const out: Record<string, ScheduleProfile> = Object.create(null)
-    for (const [route, entry] of Object.entries(providers ?? {})) {
-      if (entry === null || typeof entry !== 'object') continue
-      const baseURL = entry.baseURL
-      out[route] = {
-        ...(typeof baseURL === 'string' && baseURL !== '' ? { baseURL } : {}),
+    const pi = settings.describe({ redactSecrets: true }).find(d => d.ns === 'llm-pi-ai')?.value as { providers?: Record<string, ScheduleProfile> } | undefined
+    const providers = pi?.providers
+    if (!providers || typeof providers !== 'object' || Array.isArray(providers)) return { routes, complete: false }
+    for (const [route, entry] of Object.entries(providers)) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        routes[route] = { baseURL: 'invalid' }
+        continue
+      }
+      const baseURL = entry.baseURL === undefined || entry.baseURL === '' ? undefined
+        : typeof entry.baseURL === 'string' ? safeSiteOrigin(entry.baseURL) || 'invalid' : 'invalid'
+      routes[route] = {
+        ...(baseURL === undefined ? {} : { baseURL }),
         ...(typeof entry.displayName === 'string' ? { displayName: entry.displayName } : {}),
         ...(Array.isArray(entry.models) ? { models: entry.models } : {}),
       }
     }
-    return out
-  } catch {
-    return {}
-  }
+    return { routes, complete: true }
+  } catch { return { routes, complete: false } }
 }
 
 /**
@@ -404,7 +412,7 @@ function readScheduleProfiles(settings: SettingsReader): Record<string, Schedule
  */
 export function readRegisteredProviderIds(
   get: ((name: string) => unknown) | undefined,
-): { ids: ReadonlySet<string>; reason?: string } {
+): { ids: ReadonlySet<string>; reason?: string; partial?: boolean } {
   if (typeof get !== 'function') return { ids: new Set(), reason: 'the host context exposes no get() accessor' }
   try {
     const llm = get('llm') as { listProviders?: () => readonly { id?: unknown }[] } | undefined
@@ -413,13 +421,16 @@ export function readRegisteredProviderIds(
       return { ids: new Set(), reason: 'the host llm service exposes no listProviders()' }
     }
     const providers = llm.listProviders()
-    if (providers.length === 0) return { ids: new Set(), reason: 'the host llm registry reports no registered providers' }
+    if (!Array.isArray(providers)) return { ids: new Set(), reason: 'the host llm registry returned an invalid list' }
+    if (providers.length === 0) return { ids: new Set(), reason: 'the host llm registry reports no registered providers', partial: false }
     const ids = new Set<string>()
+    let partial = false
     for (const provider of providers) {
-      if (typeof provider?.id === 'string' && provider.id !== '') ids.add(provider.id)
+      if (typeof provider?.id === 'string' && provider.id.length > 0) ids.add(provider.id)
+      else partial = true
     }
     if (ids.size === 0) return { ids, reason: 'the host llm registry returned no usable provider ids' }
-    return { ids }
+    return partial ? { ids, partial } : { ids }
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
     return { ids: new Set(), reason: `the host llm registry could not be read (${detail})` }
@@ -756,13 +767,13 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
   // ——软依赖：llm 服务缺失/异常时 warn 一次并退化为空集，unknown 口径不变；不能
   // 静默，否则「修复上线但不生效」无法自查（1.4.31 的实际故障形态）。
   let llmRegistryWarned = false
-  const registeredProvidersOf = (): ReadonlySet<string> => {
-    const { ids, reason } = readRegisteredProviderIds(
+  const registeredProvidersOf = () => {
+    const { ids, reason, partial } = readRegisteredProviderIds(
       (ctx as { get?: (name: string) => unknown }).get?.bind(ctx),
     )
     if (reason === undefined) {
       llmRegistryWarned = false
-      return ids
+      return { ids, complete: !partial }
     }
     if (!llmRegistryWarned) {
       llmRegistryWarned = true
@@ -771,7 +782,7 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
         + ' unknown bucket and are billed at 0 (issue #91). Channel grouping falls back to llm-pi-ai routes only.',
       )
     }
-    return ids
+    return { ids, complete: partial === false }
   }
   // 订阅豁免集合（引用语义传入聚合器）：基础 = 显式配置或默认基线；MiniMax 系路由
   // 按 key 前缀动态增删（`sk-cp-` = Coding Plan 豁免，普通 `sk-` = 按量计费）——同一
@@ -798,7 +809,7 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
   const discoverScheduleModels = createScheduleModelDiscovery()
   const configuredScheduleModels = async () => {
     const llm = (ctx as { get?: (key: string) => unknown }).get?.('llm') as Parameters<typeof discoverScheduleModels>[0]
-    return discoverScheduleModels(llm, readScheduleProfiles(ctx.settings), config.routeAliases ?? {})
+    return discoverScheduleModels(llm, readScheduleProfiles(ctx.settings) ?? {}, config.routeAliases ?? {})
   }
   const scheduleSnapshot = (discovery: Awaited<ReturnType<typeof configuredScheduleModels>>) => {
     const config = schedules.current()
@@ -830,9 +841,11 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
     // 历史路由别名：改名/删除路由的历史用量按别名归位（站点/订阅/官方判定同步生效）。
     ...(config.routeAliases === undefined ? {} : { routeAliases: config.routeAliases }),
     // 中转站零配置发现：每次聚合读 llm-pi-ai providers 的 baseURL（路由→站点映射）。
-    resolveRoutes: () => readPiAiProviderRoutes(ctx.settings),
-    // 插件注册的 adapter 通道（llm-pi-ai 之外）按直连归位计价（issue #91）。
-    resolveRegisteredProviders: registeredProvidersOf,
+    resolveChannelInventory: () => {
+      const settings = readProfileInventory(ctx.settings)
+      const registry = registeredProvidersOf()
+      return { routes: settings.routes, registered: registry.ids, settingsComplete: settings.complete, registryComplete: registry.complete }
+    },
     // 用户模型别名进折叠指纹：别名改动让历史行按新目录键重折（issue #91 P2）。
     ...(config.modelKeyAliases === undefined ? {} : { modelKeyAliases: config.modelKeyAliases }),
     // 项目归属用工作区标题命名（host workspaceRegistry 为可选依赖，缺失时回退目录名）。

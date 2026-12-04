@@ -251,6 +251,8 @@ export declare const USER_PRICES_STORAGE_KEY = "dsh.ui-usage-billing.prices";
  * 迁移为「条目列表」（origin 缺省 = 该模型默认价）。仅在浏览器半区调用。
  */
 export declare function loadUserPrices(): UserPriceMap;
+export declare function loadPricePickerCatalog(): boolean;
+export declare function savePricePickerCatalog(show: boolean): void;
 /** 写入用户自定义价。失败静默（展示偏好非关键）。 */
 export declare function saveUserPrices(prices: UserPriceMap): void;
 /** 性能曲线的指标视角。 */

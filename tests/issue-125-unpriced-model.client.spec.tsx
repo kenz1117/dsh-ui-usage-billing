@@ -36,11 +36,12 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function stubUsageStats(configured: () => unknown[] = () => [], overrides: object = {}): void {
+function stubUsageStats(configured: () => unknown[] = () => [], overrides: object = {}, discovery?: () => Promise<Response>): void {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
+    if (url.endsWith('/pricing-models') && discovery) return discovery()
     const body = url.endsWith('/pricing-models')
-      ? { models: configured().map(key => ({ key, name: key, channel: 'Relay', route: 'relay', origin: 'https://relay.test' })), partial: false }
+      ? { models: configured().map(key => ({ key, name: key, channel: 'Relay', route: 'relay', origin: 'https://relay.test' })), partial: false, unlistedSources: [] }
       : url.includes('/api/billing/pricing')
       ? { source: 'builtin' }
       : {
@@ -104,6 +105,109 @@ describe('issue #125 未收录模型的可发现性', () => {
     fireEvent.click(save)
     const rows = JSON.parse(localStorage.getItem('dsh.ui-usage-billing.prices')!)
     expect(rows[0]).toEqual({ key: 'relay：unknown', origin: 'https://relay.test', input: 0, output: 0, cacheHit: 0, offPeak: { input: 0, output: 0, cacheHit: 0 } })
+  })
+
+  it('can hide catalog-only options without dropping a configured source, observed ID or draft, and remembers this choice', async () => {
+    stubUsageStats(() => ['flash'])
+    const open = async () => {
+      render(<UsageBilling {...makeProps()} />)
+      fireEvent.click(screen.getByTestId('billing-trigger'))
+      fireEvent.click(await screen.findByTestId('billing-unpriced-fix'))
+      return await screen.findByTestId('billing-price-picker') as HTMLSelectElement
+    }
+    let picker = await open()
+    const values = () => Array.from(picker.options, opt => opt.value)
+    const catalogId = JSON.stringify(['pro', ''])
+    const relayId = JSON.stringify(['flash', 'https://relay.test'])
+    await waitFor(() => expect(values()).toContain(relayId))
+    fireEvent.change(picker, { target: { value: catalogId } })
+    fireEvent.click(screen.getByRole('checkbox', { name: t('priceCatalogToggle') }))
+    expect(values()).not.toContain(catalogId)
+    expect(values()).toContain(relayId)
+    expect(values()).toContain(JSON.stringify([UNPRICED[0], '', 'unknown']))
+    expect((screen.getByTestId('billing-user-price-model') as HTMLInputElement).value).toBe('pro')
+    cleanup()
+    picker = await open()
+    expect(values()).not.toContain(catalogId)
+    fireEvent.click(screen.getByRole('checkbox', { name: t('priceCatalogToggle') }))
+    expect(values()).toContain(catalogId)
+  })
+
+  it('shows one explicit configuration status per option during pending, partial, failed and complete discovery', async () => {
+    const model = { key: 'flash', name: 'flash', route: 'relay', channel: 'Relay', origin: 'https://relay.test' }
+    let respond!: (response: Response) => void
+    const discovery = vi.fn(() => new Promise<Response>(done => { respond = done }))
+    const cell = { calls: 1, input: 8, output: 2, cacheHit: 0, cacheMiss: 8, cost: 0 }
+    stubUsageStats(undefined, { byDayModelsSite: { day: { flash: {
+      'site:https://relay.test': cell, 'site:https://other.test': cell,
+    } } } }, discovery)
+    render(<UsageBilling {...makeProps()} />)
+    fireEvent.click(screen.getByTestId('billing-trigger'))
+    fireEvent.click(await screen.findByTestId('billing-unpriced-fix'))
+    const picker = await screen.findByTestId('billing-price-picker') as HTMLSelectElement
+    const labels = () => [...picker.options].filter(o => o.value).map(o => o.text)
+    const status = (key: string, origin = '') => [...picker.options].find(o => o.value === JSON.stringify([key, origin]))?.text.split(' · ')[0]
+    const reply = async (body: object, code = 200) => act(async () => { respond(new Response(JSON.stringify(body), { status: code })) })
+    const assertOne = () => expect(labels().every(text => text.split(' · ').filter(part => ['已配置', '未配置', '配置状态待确认'].includes(part)).length === 1)).toBe(true)
+    expect(labels().every(label => label.startsWith('配置状态待确认 · '))).toBe(true)
+    assertOne()
+    await reply({ models: [model], partial: true, unlistedSources: [] })
+    expect(status('flash')).toBe('已配置')
+    expect(status('flash', model.origin)).toBe('已配置')
+    expect(status('flash', 'https://other.test')).toBe('配置状态待确认')
+    expect(status('pro')).toBe('配置状态待确认')
+    assertOne()
+    fireEvent.focus(window)
+    await reply({}, 503)
+    expect(status('flash', model.origin)).toBe('配置状态待确认')
+    assertOne()
+    fireEvent.focus(window)
+    await reply({ models: [model], partial: false, unlistedSources: [] })
+    expect(status('flash')).toBe('已配置')
+    expect(status('flash', 'https://other.test')).toBe('未配置')
+    expect(status('pro')).toBe('未配置')
+    assertOne()
+    fireEvent.focus(window)
+    await reply({ models: [model], partial: false, unlistedSources: ['direct:deepseek-account'] })
+    expect(status('pro')).toBe('配置状态待确认')
+    expect(status('flash', 'https://other.test')).toBe('未配置')
+  })
+
+  it('shows the recorded search share with catalog-only options hidden', async () => {
+    const cell = { input: 0, output: 0, cacheMiss: 0, cacheHit: 0, cost: 0 }
+    stubUsageStats(() => [], { searchCallEstimateCny: 0.03, byDayModelsSite: {
+      '2026-11-28': { flash: { 'direct:deepseek': { ...cell, calls: 86, searchCalls: 86 } } },
+      '2026-11-29': { flash: { 'direct:deepseek': { ...cell, calls: 18, searchCalls: 17 } } },
+    } })
+    render(<UsageBilling {...makeProps()} />)
+    fireEvent.click(screen.getByTestId('billing-trigger'))
+    fireEvent.click(await screen.findByTestId('billing-unpriced-fix'))
+    const picker = await screen.findByTestId('billing-price-picker')
+    fireEvent.click(screen.getByRole('checkbox', { name: t('priceCatalogToggle') }))
+    expect(picker.textContent).toContain('有调用记录 · deepseek · DeepSeek 联网搜索 103/104 次')
+    expect(screen.getByText(/当前设置为每次 ¥0\.03/)).toBeTruthy()
+  })
+
+  it('keeps missing routes distinct and requires explicit model-wide price editing', async () => {
+    const priceKey = 'dsh.ui-usage-billing.prices'
+    const saved = JSON.stringify([{ key: 'flash', input: 2, cacheHit: 1, output: 4 }])
+    localStorage.setItem(priceKey, saved)
+    const cell = { calls: 1, input: 100, output: 0, cacheMiss: 100, cacheHit: 0, cost: 0 }
+    stubUsageStats(() => [], { byDayModelsSite: { '2026-11-30': { flash: { 'unresolved:a': cell, 'unresolved:b': cell } } }, channelStatus: { 'unresolved:a': 'missing', 'unresolved:b': 'missing' } })
+    render(<UsageBilling {...makeProps()} />)
+    fireEvent.click(screen.getByTestId('billing-trigger'))
+    fireEvent.click(await screen.findByTestId('billing-unpriced-fix'))
+    const picker = await screen.findByTestId('billing-price-picker') as HTMLSelectElement
+    for (const route of ['a', 'b']) {
+      const id = JSON.stringify(['flash', '', `unresolved:${route}`])
+      expect([...picker.options].find(option => option.value === id)?.textContent).toContain('未配置 · 有调用记录')
+      fireEvent.change(picker, { target: { value: id } })
+      expect(screen.getByText(t('priceMissingScopeHint'))).toBeTruthy()
+      expect((screen.getByTestId('billing-user-price-model') as HTMLInputElement).readOnly).toBe(false)
+    }
+    fireEvent.click(screen.getByRole('button', { name: t('priceEditModelWide') }))
+    expect((screen.getByTestId('billing-user-price-model') as HTMLInputElement).readOnly).toBe(true)
+    expect(localStorage.getItem(priceKey)).toBe(saved)
   })
 
   it('saves a catalog selection and explicit zero while retaining the prior price and raw draft of an invalid row', async () => {

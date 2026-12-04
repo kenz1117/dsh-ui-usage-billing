@@ -572,6 +572,14 @@ export function loadUserPrices(): UserPriceMap {
   return out
 }
 
+const PRICE_PICKER_CATALOG_KEY = 'dsh.ui-usage-billing.price-picker.show-catalog'
+export function loadPricePickerCatalog(): boolean {
+  return readRaw(PRICE_PICKER_CATALOG_KEY) !== '0'
+}
+export function savePricePickerCatalog(show: boolean): void {
+  writeStored(PRICE_PICKER_CATALOG_KEY, show ? '1' : '0')
+}
+
 /** 写入用户自定义价。失败静默（展示偏好非关键）。 */
 export function saveUserPrices(prices: UserPriceMap): void {
   writeStored(USER_PRICES_STORAGE_KEY, JSON.stringify(prices))

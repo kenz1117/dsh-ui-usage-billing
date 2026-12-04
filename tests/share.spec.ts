@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
+import { filterStatsByChannels } from '../src/client/domain/channel-visibility.ts'
 import { recostWithUserPrices } from '../src/client/domain/recost.ts'
 import { lastSevenDays, sinceMondayOf } from '../src/client/domain/week.ts'
 import type { UsageStats } from '../src/client/domain/types.ts'
@@ -182,6 +183,15 @@ describe('recostWithUserPrices with origin-bound prices (issue #18)', () => {
     } finally {
       applyUserPrices([])
     }
+  })
+
+  it.each(['unknown', 'unresolved:retired'])('keeps %s out of model-default and source pricing', siteKey => {
+    applyUserPrices([bound, { key: 'mystery', input: 2, cacheHit: 0.2, output: 6 }])
+    try {
+      const result = recostWithUserPrices(withSites({ [siteKey]: mystery }))
+      expect(result.byModel.mystery?.cost).toBe(mystery.cost)
+      expect(result.unpricedModels).toContain('mystery')
+    } finally { applyUserPrices([]) }
   })
 
   it('never falls back to a source-bound price with an empty or mismatched site grid', () => {
@@ -373,6 +383,96 @@ describe('recostWithUserPrices with origin-bound prices (issue #18)', () => {
     } finally {
       applyUserPrices([])
     }
+  })
+})
+
+describe('search estimates during token repricing', () => {
+  const day = '2026-08-21'
+  const site = 'site:https://relay.example'
+  const origin = 'https://relay.example'
+  const wide = { key: 'flash', input: 3, cacheHit: 0, output: 0 }
+  const search = { calls: 103, searchCalls: 103, input: 0, cacheMiss: 0, cacheHit: 0, output: 0, cost: 2.06, reasoning: 0 }
+  const mixed = { ...search, calls: 104, input: 1e6, cacheMiss: 1e6, cost: 7.06 }
+  type Cell = NonNullable<UsageStats['byDayModels']>[string][string]
+  function stats(cell: Cell, sites?: Record<string, Cell>): UsageStats {
+    const row = { ...cell, reasoning: 0 }
+    return { total: row, byDay: { [day]: row }, byModel: { flash: row }, byDayModels: { [day]: { flash: cell } },
+      ...(sites && { byDayModelsSite: { [day]: { flash: sites } } }), searchCallEstimateCny: 0.02 }
+  }
+  it.each(['default', 'exact', 'legacy sole-source'])('retains 103 zero-token search estimates under %s pricing', mode => {
+    applyUserPrices([mode === 'default' ? wide : { ...wide, origin }])
+    try {
+      const doc = stats(search, mode === 'legacy sole-source' ? undefined : { [mode === 'default' ? 'direct:deepseek' : site]: search })
+      const result = recostWithUserPrices(doc)
+      expect(result.total.cost).toBe(2.06)
+      expect(result.byModel.flash.cost).toBe(2.06)
+      expect(result.byDay[day].cost).toBe(2.06)
+      expect(result.byDayModels![day].flash.cost).toBe(2.06)
+      expect(result.sourceEstimatedModels).toEqual([])
+      expect(result.byDayModelsSite).toBe(doc.byDayModelsSite)
+    } finally { applyUserPrices([]) }
+  })
+  it('replaces only the mixed token subtotal at the matched source; CNY search fees survive zero, peak and off-peak prices', () => {
+    const other = { ...search, calls: 1, searchCalls: 1, cost: 0.02 }
+    const whole = { ...mixed, calls: 105, searchCalls: 104, cost: 7.08 }
+    const doc = stats(whole, { [site]: { ...mixed, searchCostCny: 2.06 }, 'direct:deepseek': other })
+    try {
+      for (const input of [0, 3]) {
+        applyUserPrices([{ ...wide, origin, input, offPeak: { ...wide, input: input * 3 } }])
+        expect(recostWithUserPrices(doc).total.cost).toBeCloseTo(2.08 + input * 2, 12)
+      }
+    } finally { applyUserPrices([]) }
+  })
+  it('uses the stored historical fee across rate changes, including disabled estimation', () => {
+    applyUserPrices([wide])
+    try {
+      for (const fee of [0, 0.77]) {
+        const doc = stats({ ...mixed, cost: fee + 5, searchCostCny: fee })
+        expect(recostWithUserPrices({ ...doc, staleLedgerSessions: 1 }).total.cost).toBeCloseTo(3 + fee, 12)
+      }
+      expect(recostWithUserPrices({ ...stats(search), searchCallEstimateCny: 0.5 }).total.cost).toBe(2.06)
+    } finally { applyUserPrices([]) }
+  })
+  it('reprices two recorded rates independently of one stale session and retains only the ambiguous cell at host cost', () => {
+    const modern = { ...mixed, searchCalls: 2, calls: 3, cost: 5.50, searchCostCny: 0.50 }
+    const historic = { ...modern, cost: 5.06, searchCostCny: 0.06 }
+    const legacy = { ...mixed, searchCalls: 2, calls: 3, cost: 5.16 }
+    const whole = { ...mixed, calls: 9, searchCalls: 6, input: 3e6, cacheMiss: 3e6, cost: 15.72 }
+    const doc = stats(whole, { [site]: modern, 'direct:archive': historic, 'direct:legacy': legacy })
+    applyUserPrices([wide])
+    try {
+      for (const staleLedgerSessions of [1, 0]) {
+        const result = recostWithUserPrices({ ...doc, searchCallEstimateCny: 0.25, staleLedgerSessions, unpricedModels: ['flash'] })
+        expect(result.total.cost).toBeCloseTo(3.50 + 3.06 + 5.16, 12)
+        expect(result.byModel.flash.cost).toBe(result.total.cost)
+        expect(result.unpricedModels).toContain('flash')
+      }
+    } finally { applyUserPrices([]) }
+  })
+  it('retains old mixed host cost and its notice if the search fee cannot be separated', () => {
+    applyUserPrices([{ ...wide, origin }])
+    try {
+      const unknown = stats(mixed)
+      delete unknown.searchCallEstimateCny
+      for (const doc of [unknown, { ...stats(mixed), staleLedgerSessions: 1 }, stats({ ...mixed, searchCostCny: null }), { ...stats(mixed), searchCallEstimateCny: 2 }]) {
+        const result = recostWithUserPrices({ ...doc, unpricedModels: ['flash'] })
+        expect(result.total.cost).toBe(mixed.cost)
+        expect(result.unpricedModels).toEqual(['flash'])
+        expect(result.sourceEstimatedModels).toEqual([])
+        expect(result.estimatedUnpricedTotal).toBe(0)
+      }
+    } finally { applyUserPrices([]) }
+  })
+  it('hiding a historical search bucket removes only its stored count and fee', () => {
+    const visible = { ...mixed, searchCostCny: 2.06 }
+    const hidden = { ...search, searchCostCny: 1.03, cost: 1.03 }
+    const whole = { ...mixed, calls: 207, searchCalls: 206, searchCostCny: 3.09, cost: 8.09 }
+    const filtered = filterStatsByChannels(stats(whole, { 'direct:deepseek': hidden, [site]: visible }), new Set(['direct:deepseek']))
+    expect(filtered.total.searchCalls).toBe(103)
+    expect(filtered.total.searchCostCny).toBeCloseTo(2.06, 12)
+    applyUserPrices([wide])
+    try { expect(recostWithUserPrices(filtered).total.cost).toBeCloseTo(5.06, 12) }
+    finally { applyUserPrices([]) }
   })
 })
 

@@ -76,6 +76,7 @@ export declare function readPiAiProviderRoutes(settings: SettingsReader): Readon
 export declare function readRegisteredProviderIds(get: ((name: string) => unknown) | undefined): {
     ids: ReadonlySet<string>;
     reason?: string;
+    partial?: boolean;
 };
 /**
  * 解析订阅适配器需要的 API Key：经典形态从 llm-pi-ai 设置的 `providers.<id>.apiKeyEnv`
