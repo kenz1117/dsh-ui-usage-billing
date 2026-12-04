@@ -35,7 +35,7 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import z from '@deepseek-ai/schemastery'
-import { createUsageAggregator, dayStamp, DEFAULT_SUBSCRIPTION_PROVIDERS, mergeUsageLedgerDocuments, sessionLogOffsetOf, siteOriginOf, sumSiteBuckets, type UsageLedgerDocument, type UsageLedgerStore, type UsagePersistence } from './aggregate.ts'
+import { createUsageAggregator, dayStamp, DEFAULT_SUBSCRIPTION_PROVIDERS, mergeUsageLedgerDocuments, sessionLogOffsetOf, siteOriginOf, siteRefOf, sumSiteBuckets, type UsageLedgerDocument, type UsageLedgerStore, type UsagePersistence } from './aggregate.ts'
 import { applyBuiltinCatalog, applyLivePricing, applyUserModelAliases, formatMoney, formatTokens } from './client/pricing.ts'
 import { BUILTIN_MODEL_CATALOG, BUILTIN_MODEL_KEY_ALIASES } from './builtin-catalog.ts'
 import { apiBalanceSource, DEEPSEEK_PLATFORM_KEY_REF, queryBalances, queryCustomBalances } from './balance.ts'
@@ -43,7 +43,7 @@ import { queryDeclaredEndpoints } from './declarative.ts'
 import { platformSpend, reconcileBalanceDelta, type BalanceRef, type ReconcileEvent } from './reconcile.ts'
 import { fetchLivePricing } from './pricing-fetch.ts'
 import type { BalanceClientMetadata, LivePricing, RelayQuota, SubscriptionQuota } from './pricing-shared.ts'
-import { DEEPSEEK_PLATFORM_ROUTE } from './pricing-shared.ts'
+import { DEEPSEEK_PLATFORM_ROUTE, siteBucketKey } from './pricing-shared.ts'
 import type { UsageBillingConfig } from './config.ts'
 import { classifyMiniMaxPlanRoutes, collectSubscriptions, identifySubscriptionPlans, parseOpenCodeAuthDocument, resolveSubscriptionAccess, type IdentifiedSubscriptionPlan, type SubscriptionKeys } from './subscriptions.ts'
 import { isOfficialBaseUrl, queryRelayQuotas, type RelayRoute } from './relay.ts'
@@ -939,6 +939,28 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
   // 文件锁 + owner lease 防止同一 DSH_HOME 的多个实例重复提交同一任务。
   const taskQueue = new TaskQueueEngine({
     filePath: config.taskQueuePath ?? join(dshHome, '.dsh-usage-task-queue.json'),
+    // 按来源判档（issue #143）：路由 → 来源桶 + 「省现金还是省额度」。
+    // 来源桶用**聚合层同一套**映射（siteRefOf + siteBucketKey）——队列自己
+    // 另算一套会让「设置里配了、队列不认」的老问题换个形式复发。
+    resolveRouteChannel: (route) => {
+      if (route === DEEPSEEK_PLATFORM_ROUTE) {
+        // 宿主内置的官方按量通道不在 llm-pi-ai 路由表里，按直连归位。
+        return { source: `direct:${route}`, saving: 'cash' }
+      }
+      // 其余来源：订阅套餐通道（额度制）与中转站（按量计费）都可能有分时规则。
+      // 「省什么」只对**能核实**的通道下声明——官方按量省现金、已知订阅省额度；
+      // 插件认不出的插件注册通道（如 `dsh-opencode-go`）无从核实，只声明
+      // 「按你配置的时段排程」，不猜省的是钱还是额度。
+      const subscription = subscriptionRoutes.has(route)
+      const source = siteBucketKey(siteRefOf(route, readPiAiProviderRoutes(ctx.settings), { subscription }))
+      if (source === 'unknown') return undefined
+      if (subscription) return { source, saving: 'quota' }
+      // 中转站按 token 计费，低谷是更低的单价；其余来源不作声明。
+      const saving = source.startsWith('site:') ? 'cash' : 'schedule'
+      return { source, saving }
+    },
+    // 用户配置的模型级峰谷规则：与计费路径、峰谷设置页同一份数据。
+    resolvePeakSchedule: schedules.current,
     getController: () => {
       try {
         return ctx.get('sessionController') as TaskQueueControllerFace | undefined

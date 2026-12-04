@@ -558,9 +558,77 @@ function checkFooterFormModesGuard() {
 }
 checkFooterFormModesGuard()
 
+/**
+ * 守卫 14（issue #143）：低谷队列的按来源判档与「省什么」分列。
+ *
+ * 背景：报告者实测发现订阅通道（`dsh-opencode-go`）的模型目录带峰谷倍率，
+ * 且插件的「按模型配峰谷时段」已经能配这些模型——但队列硬过滤官方路由、
+ * 且用全局 `tierAt` 判档，用户配了、计费认了、队列不认。
+ *
+ * 契约（jsdom 覆盖不到「同一时刻不同来源不同档位」，故在源码层钉死）：
+ * 1. 队列判档必须走**按来源**的 `tierOf`（`src/task-queue-band.ts`），
+ *    不得回退成全局 `tierAt`——那会让所有任务一起等；
+ * 2. 候选扩展必须要求**用户为该来源 × 模型配了时段**（`hasPeakRule`），
+ *    不能只凭「这是个订阅路由」放行（插件的订阅名单认不出插件注册通道）；
+ * 3. 「省什么」分三档（cash / quota / schedule），且**共用一份映射**
+ *    （`queue-eligibility.ts` 的 `savingKey`）——面板与文案不许各写一套；
+ * 4. 面板的档位横幅必须按**所选模型**显示，不许用全局档位。
+ */
+function checkQueueBandGuard() {
+  const queue = readFileSync('src/task-queue.ts', 'utf8')
+  const band = readFileSync('src/task-queue-band.ts', 'utf8')
+  const eligibility = readFileSync('src/client/queue-eligibility.ts', 'utf8')
+  const panel = readFileSync('src/client/TaskQueuePanel.tsx', 'utf8')
+
+  // 1. 判档走按来源的 tierOf，不回退全局 tierAt。
+  if (!/tierOf\(\{/.test(queue) || !/this\.tierOfTask\(/.test(queue)) {
+    VIOLATIONS.push('src/task-queue.ts  低谷队列按来源判档：必须用 task-queue-band.ts 的 tierOf（按来源 × 模型），不得回退全局 tierAt')
+  }
+  const claimNext = /private async claimNext\(\)[\s\S]*?\n  }/.exec(queue)
+  if (claimNext === null) {
+    VIOLATIONS.push('src/task-queue.ts  低谷队列按来源判档：找不到 claimNext')
+  } else if (!/tierOfTask\(candidate\.provider, candidate\.model/.test(claimNext[0])) {
+    VIOLATIONS.push('src/task-queue.ts  低谷队列按来源判档：claimNext 必须按**候选任务自己的**来源判档（全局闸门会让所有任务一起等）')
+  }
+  if (!/export function tierOf\(/.test(band) || !/customTier\(at, effectiveRule\(/.test(band)) {
+    VIOLATIONS.push('src/task-queue-band.ts  低谷队列按来源判档：必须用 effectiveRule + customTier（与计费路径同源）')
+  }
+
+  // 2. 候选扩展要求用户配了时段。
+  if (!/private hasPeakRule\(/.test(queue) || !/this\.hasPeakRule\(channel!\.source/.test(queue)) {
+    VIOLATIONS.push("src/task-queue.ts  低谷队列按来源判档：非官方来源必须要求用户为该来源 × 模型配了峰谷时段（hasPeakRule）才进候选")
+  }
+  if (!/scheduleKey\(source, catalogKey\)/.test(queue)) {
+    VIOLATIONS.push('src/task-queue.ts  低谷队列按来源判档：规则查找键必须与峰谷设置页一致（scheduleKey(source, 目录键)）')
+  }
+
+  // 3. 「省什么」三档 + 共用一份映射。
+  const savingKey = /export function savingKey\([\s\S]*?\n}/.exec(eligibility)
+  if (savingKey === null) {
+    VIOLATIONS.push('src/client/queue-eligibility.ts  低谷队列「省什么」：必须导出 savingKey（面板与文案共用一份映射，不许各写一套）')
+  } else {
+    for (const kind of ['cash', 'quota', 'schedule']) {
+      if (!savingKey[0].includes(`'${kind}'`)) {
+        VIOLATIONS.push(`src/client/queue-eligibility.ts  低谷队列「省什么」：savingKey 必须覆盖 '${kind}' 档（认不出的通道只声明「按你配置的时段排程」，不猜省的是钱还是额度）`)
+      }
+    }
+  }
+  if (!/savingKey\(model\.saving\)/.test(panel) || !/savingKey\(selectedModel\.saving\)/.test(panel)) {
+    VIOLATIONS.push('src/client/TaskQueuePanel.tsx  低谷队列「省什么」：候选下拉与档位横幅都必须走 queue-eligibility.ts 的 savingKey')
+  }
+
+  // 4. 横幅按所选模型显示。
+  if (!/selectedModel\?\.tier \?\? snapshot\.tier/.test(panel)) {
+    VIOLATIONS.push('src/client/TaskQueuePanel.tsx  低谷队列按来源判档：档位横幅必须按**所选模型**显示，不许用全局档位（不同来源可同时不同档）')
+  }
+
+  console.log('[lint] 低谷队列按来源判档：按来源 × 模型判档 / 候选要求已配时段 / 「省什么」三档共用映射 / 横幅按所选模型')
+}
+checkQueueBandGuard()
+
 if (VIOLATIONS.length > 0) {
   console.error(`[lint] ${VIOLATIONS.length} 项纪律违规：`)
   for (const v of VIOLATIONS) console.error(`  ${v}`)
   process.exit(1)
 }
-console.log('[lint] 纪律守卫全绿（类型 / 日志 / 空 catch 注释 / CSS parity / 令牌 parity / 字体纪律 / 面板压缩防线 / 费率表 sticky 表头 / 座位浮层 portal / 全局属性与动效作用域 / 通道名可读 / 座位字体 / 侧栏形态四档）')
+console.log('[lint] 纪律守卫全绿（类型 / 日志 / 空 catch 注释 / CSS parity / 令牌 parity / 字体纪律 / 面板压缩防线 / 费率表 sticky 表头 / 座位浮层 portal / 全局属性与动效作用域 / 通道名可读 / 座位字体 / 侧栏形态四档 / 低谷队列按来源判档）')

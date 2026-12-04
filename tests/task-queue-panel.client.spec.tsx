@@ -77,6 +77,60 @@ describe('TaskQueuePanel', () => {
     expect(await screen.findByText(t('queueNoWorkspace'))).toBeTruthy()
   })
 
+  it('separates the root cause of a subscription route without time-of-day models (issue #143)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({
+      ...BASE,
+      models: [],
+      blockedReason: 'no-scheduled-model',
+    })))
+    render(<TaskQueuePanel t={t} language="zh" navigateToSession={navigateToSession} />)
+
+    expect(await screen.findByText(t('queueNoScheduledModel'))).toBeTruthy()
+  })
+
+  it('labels what the off-peak window saves per candidate (issue #143)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({
+      ...BASE,
+      models: [
+        { provider: 'deepseek-official', providerName: 'DeepSeek', id: 'deepseek-flash', name: 'DeepSeek Chat', saving: 'cash', tier: 'offPeak', nextSwitchInMs: 30_000 },
+        { provider: 'dsh-opencode-go', providerName: 'OpenCode Go', id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', saving: 'schedule', tier: 'peak', nextSwitchInMs: 60_000 },
+      ],
+    })))
+    render(<TaskQueuePanel t={t} language="zh" navigateToSession={navigateToSession} />)
+
+    // 横幅按**所选模型**显示档位与「省什么」——默认选中第一个候选（官方、省现金）。
+    const band = await screen.findByTestId('queue-band')
+    expect(band.textContent).toContain(t('offPeak'))
+    expect(band.textContent).toContain(t('queueSavingCash'))
+    // 候选下拉逐项标注「省什么」；插件认不出该通道计费性质的只说「按你配置的
+    // 时段排程」，不猜省的是钱还是额度。
+    const select = screen.getByTestId('queue-model-select') as HTMLSelectElement
+    expect(select.options[0]?.textContent).toContain(t('queueSavingCash'))
+    expect(select.options[1]?.textContent).toContain(t('queueSavingSchedule'))
+  })
+
+  it('shows the selected candidate’s own band when sources differ (issue #143)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({
+      ...BASE,
+      tier: 'peak',
+      nextSwitchInMs: 90_000,
+      models: [
+        { provider: 'deepseek-official', providerName: 'DeepSeek', id: 'deepseek-flash', name: 'DeepSeek Chat', saving: 'cash', tier: 'peak', nextSwitchInMs: 90_000 },
+        { provider: 'dsh-opencode-go', providerName: 'OpenCode Go', id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', saving: 'quota', tier: 'offPeak', nextSwitchInMs: 30_000 },
+      ],
+    })))
+    render(<TaskQueuePanel t={t} language="zh" navigateToSession={navigateToSession} />)
+
+    const select = await screen.findByTestId('queue-model-select')
+    fireEvent.change(select, { target: { value: JSON.stringify(['dsh-opencode-go', 'deepseek-v4.1-flash']) } })
+
+    await waitFor(() => {
+      const band = screen.getByTestId('queue-band')
+      expect(band.textContent).toContain(t('offPeak'))
+      expect(band.textContent).toContain(t('queueSavingQuota'))
+    })
+  })
+
   it('submits only the explicitly entered Prompt and renders the returned task', async () => {
     const requests: { url: string; body?: unknown }[] = []
     const queued: TaskQueueSnapshot = {

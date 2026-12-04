@@ -10,6 +10,8 @@
 .queueBand strong { font-size: 13px; }
 .queueBandOff strong { color: var(--ds-green); }
 .queueBandPeak strong { color: var(--ds-amber); }
+/* 「省现金 / 省额度」标注（issue #143）：两类来源省的东西不同，必须分开写。 */
+.queueBandSaving { color: var(--ds-t-3); font-size: 10px; }
 .queueComposer { display: flex; flex-direction: column; gap: 12px; padding: 14px; }
 .queueSafety { padding: 9px 11px; border-radius: var(--ds-r-1); background: color-mix(in srgb, var(--ds-amber) 8%, transparent); color: var(--ds-t-2); font-size: 11px; line-height: 1.65; }
 .queueSafetyMode { display: block; margin-top: 4px; color: var(--ds-t-3); }

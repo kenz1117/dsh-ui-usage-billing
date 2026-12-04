@@ -7,7 +7,7 @@ import type { UsageBillingKey } from './locales.ts'
 import type { TaskQueueInput, TaskQueueSnapshot, TaskQueueStatus, TaskQueueTask } from '../task-queue-shared.ts'
 import { loadTaskQueue, mutateTaskQueue, type TaskQueueAction } from './api/task-queue.ts'
 import { formatSwitchCountdown } from './pricing.ts'
-import { queueBlockedKey } from './queue-eligibility.ts'
+import { queueBlockedKey, savingKey } from './queue-eligibility.ts'
 import css from './TaskQueuePanel.module.css'
 
 interface TaskQueuePanelProps {
@@ -168,9 +168,12 @@ export function TaskQueuePanel({ t, language, navigateToSession, sessionTitleOf,
   const active = useMemo(() => snapshot?.tasks.filter(task => !isTerminal(task)) ?? [], [snapshot])
   const history = useMemo(() => snapshot?.tasks.filter(isTerminal).slice().reverse() ?? [], [snapshot])
   const canConfigure = snapshot !== undefined && snapshot.supported && snapshot.workspaces.length > 0 && snapshot.models.length > 0
-  // 空态文案按根因分层（issue #143）：工作区缺失 / 没有官方通道 / 官方通道里没有
-  // 可用模型——与会话入队入口共用同一份判定（queue-eligibility.ts）。
+  // 空态文案按根因分层（issue #143）：工作区缺失 / 没有峰谷通道 / 通道里没有可用
+  // 模型——与会话入队入口共用同一份判定（queue-eligibility.ts）。
   const blockedKey = snapshot === undefined ? undefined : queueBlockedKey(snapshot)
+  // 档位横幅按**所选模型**显示（issue #143）：不同来源可能同一时刻处于不同档位
+  // （订阅通道的倍率窗口与官方窗口不一定重合），全局档位会对所选模型说错话。
+  const selectedModel = useMemo(() => snapshot?.models.find(model => modelValue(model.provider, model.id) === selection), [snapshot, selection])
   const timeOf = (value: number): string => new Date(value).toLocaleString(language === 'en' ? 'en-US' : 'zh-CN')
 
   const enqueue = (): void => {
@@ -266,9 +269,20 @@ export function TaskQueuePanel({ t, language, navigateToSession, sessionTitleOf,
           <p className={css.queueSubtitle}>{t('queueSubtitle')}</p>
         </div>
         {snapshot?.supported && (
-          <div className={clsx(css.queueBand, snapshot.tier === 'offPeak' ? css.queueBandOff : css.queueBandPeak)}>
-            <strong>{t(snapshot.tier === 'offPeak' ? 'offPeak' : 'peak')}</strong>
-            <span>{t(snapshot.tier === 'offPeak' ? 'queueUntilPeak' : 'queueUntilOffPeak')} {formatSwitchCountdown(snapshot.nextSwitchInMs)}</span>
+          <div
+            className={clsx(css.queueBand, (selectedModel?.tier ?? snapshot.tier) === 'offPeak' ? css.queueBandOff : css.queueBandPeak)}
+            data-testid="queue-band"
+          >
+            <strong>{t((selectedModel?.tier ?? snapshot.tier) === 'offPeak' ? 'offPeak' : 'peak')}</strong>
+            <span>
+              {t((selectedModel?.tier ?? snapshot.tier) === 'offPeak' ? 'queueUntilPeak' : 'queueUntilOffPeak')}{' '}
+              {formatSwitchCountdown(selectedModel?.nextSwitchInMs ?? snapshot.nextSwitchInMs)}
+            </span>
+            {selectedModel !== undefined && (
+              <span className={css.queueBandSaving}>
+                {t(savingKey(selectedModel.saving))}
+              </span>
+            )}
           </div>
         )}
       </section>
@@ -301,10 +315,10 @@ export function TaskQueuePanel({ t, language, navigateToSession, sessionTitleOf,
               </label>
               <label className={css.queueField}>
                 <span>{t('queueModel')}</span>
-                <select value={selection} disabled={!canConfigure || busy} onChange={event => { setSelection(event.target.value) }}>
+                <select value={selection} disabled={!canConfigure || busy} onChange={event => { setSelection(event.target.value) }} data-testid="queue-model-select">
                   {snapshot.models.map(model => (
                     <option key={modelValue(model.provider, model.id)} value={modelValue(model.provider, model.id)}>
-                      {model.providerName} / {model.name}
+                      {model.providerName} / {model.name} · {t(savingKey(model.saving))}
                     </option>
                   ))}
                 </select>

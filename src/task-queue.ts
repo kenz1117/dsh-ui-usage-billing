@@ -14,13 +14,16 @@ import { writeFileAtomic, withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import type { SessionController } from '@deepseek-ai/dsh-api-session-controller'
 import type { SessionCreateRequest, SessionPromptRequest } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { channelCountdown, rateChannelOf, tierAt } from './client/pricing.ts'
+import { channelCountdown, rateChannelOf, resolveCatalogKey, tierAt } from './client/pricing.ts'
+import { nextSwitchMsOf, tierOf, type RouteChannel } from './task-queue-band.ts'
+import { scheduleKey, type PeakSchedule } from './peak-schedule.ts'
 import { DEEPSEEK_PLATFORM_ROUTE } from './pricing-shared.ts'
 import type {
   TaskQueueBlockedReason,
   TaskQueueInput,
   TaskQueueModel,
   TaskQueueModelSelection,
+  TaskQueueSaving,
   TaskQueueSnapshot,
   TaskQueueStatus,
   TaskQueueSummary,
@@ -50,6 +53,20 @@ const OPTIONS_CACHE_MS = 60_000
 interface StoredTask extends TaskQueueTask {
   readonly owner?: string | undefined
   readonly leaseUntil?: number | undefined
+}
+
+/**
+ * 候选模型的「目录事实」部分（issue #143）。
+ *
+ * 与 {@link TaskQueueModel} 的区别：不含档位——档位随时间变化，按快照时刻
+ * 现算（`decorateModel`），不进 60 秒的模型缓存，否则缓存里的档位会过期。
+ */
+interface TaskQueueCandidate {
+  readonly provider: string
+  readonly providerName: string
+  readonly id: string
+  readonly name: string
+  readonly saving: TaskQueueSaving
 }
 
 interface QueueDocument {
@@ -88,6 +105,18 @@ export interface TaskQueueEngineOptions {
   readonly getWorkspaces: () => readonly TaskQueueWorkspace[]
   /** 工作区上下文（可选）：缺席 → 不归组、复用路径不可用。 */
   readonly getWorkspaceContext?: () => TaskQueueWorkspaceContext | undefined
+  /**
+   * 路由 → 通道属性（可选能力，issue #143）：来源桶与「省现金还是省额度」。
+   *
+   * 缺席 → 只认官方按量通道（旧的单档口径），订阅通道不进候选。
+   * 存在时按它给出的来源桶查用户配置的模型级峰谷规则，逐任务判档。
+   */
+  readonly resolveRouteChannel?: (route: string) => RouteChannel | undefined
+  /**
+   * 用户配置的模型级峰谷规则（可选能力，issue #143）：按 `scheduleKey(source, model)`
+   * 查。缺席 → 只用各来源的默认窗口。
+   */
+  readonly resolvePeakSchedule?: () => PeakSchedule
   readonly now?: () => number
   readonly createId?: () => string
   readonly ownerId?: string
@@ -152,9 +181,15 @@ export class TaskQueueEngine {
   private taskAbort: AbortController | undefined
   private stopped = true
   private pumping = false
+  /**
+   * 模型目录缓存（issue #143）。
+   *
+   * 只缓存**目录事实**（候选清单与根因），**不缓存档位**——档位随时间变化，
+   * 缓存 60 秒会让面板显示过期的「距高峰还有 N 分钟」。每次快照现算档位。
+   */
   private modelCache: {
     at: number
-    models: readonly TaskQueueModel[]
+    candidates: readonly TaskQueueCandidate[]
     defaultModel?: TaskQueueModelSelection | undefined
     blockedReason?: TaskQueueBlockedReason | undefined
   } | undefined
@@ -187,31 +222,58 @@ export class TaskQueueEngine {
   }
 
   async snapshot(refreshModels = false): Promise<TaskQueueSnapshot> {
-    const countdown = channelCountdown(this.now(), 'deepseek-metered')
     const controller = usableController(this.options.getController())
     const base = {
       supported: controller !== undefined,
-      tier: tierAt(this.now()),
-      nextSwitchInMs: countdown?.nextSwitchInMs ?? 0,
       tasks: (await this.readDocument()).tasks.map(publicTask),
       workspaces: this.options.getWorkspaces(),
     }
-    if (controller === undefined) return { ...base, models: [] }
+    if (controller === undefined) return { ...base, ...this.officialBand(), models: [] }
     try {
-      return { ...base, ...await this.modelOptions(controller, refreshModels) }
+      const options = await this.modelOptions(controller, refreshModels)
+      return { ...base, ...this.bandOf(options), ...options }
     } catch (error) {
-      return { ...base, models: [], optionsError: messageOf(error) }
+      return { ...base, ...this.officialBand(), models: [], optionsError: messageOf(error) }
     }
   }
 
   async summary(): Promise<TaskQueueSummary> {
-    const countdown = channelCountdown(this.now(), 'deepseek-metered')
     const document = await this.readDocument()
     return {
       supported: usableController(this.options.getController()) !== undefined,
-      tier: tierAt(this.now()),
-      nextSwitchInMs: countdown?.nextSwitchInMs ?? 0,
+      ...this.bandOf(this.modelCache === undefined ? undefined : this.modelOptionsOf(this.modelCache)),
       queuedCount: document.tasks.filter(task => task.status === 'queued').length,
+    }
+  }
+
+  /** 官方全局档位（无候选时的兜底口径，与旧行为逐字一致）。 */
+  private officialBand(): { tier: 'peak' | 'offPeak'; nextSwitchInMs: number } {
+    const countdown = channelCountdown(this.now(), 'deepseek-metered')
+    return { tier: tierAt(this.now()), nextSwitchInMs: countdown?.nextSwitchInMs ?? 0 }
+  }
+
+  /**
+   * 档位按**默认候选模型**判定（issue #143）。
+   *
+   * 候选为空 → 回落到官方全局档位（没有可判的来源）；默认模型不在候选内
+   * （宿主默认路由未配峰谷价）→ 用第一个候选。摘要接口不探测模型目录，
+   * 因此复用已缓存的候选；缓存为空时同样回落到官方全局档位。
+   */
+  private bandOf(options: { models?: readonly TaskQueueModel[]; defaultModel?: TaskQueueModelSelection | undefined } | undefined): {
+    tier: 'peak' | 'offPeak'
+    nextSwitchInMs: number
+  } {
+    const models = options?.models ?? []
+    if (models.length === 0) return this.officialBand()
+    const defaultModel = options?.defaultModel
+    const selected = defaultModel !== undefined
+      && models.some(model => model.provider === defaultModel.provider && model.id === defaultModel.model)
+      ? defaultModel
+      : { provider: models[0]!.provider, model: models[0]!.id }
+    const now = this.now()
+    return {
+      tier: this.tierOfTask(selected.provider, selected.model, now),
+      nextSwitchInMs: this.nextSwitchMsOfTask(selected.provider, selected.model, now),
     }
   }
 
@@ -296,22 +358,44 @@ export class TaskQueueEngine {
     blockedReason?: TaskQueueBlockedReason | undefined
   }> {
     if (!refresh && this.modelCache !== undefined && this.now() - this.modelCache.at < OPTIONS_CACHE_MS) {
-      return this.modelCache
+      return this.modelOptionsOf(this.modelCache)
     }
     const catalog = await controller.modelCatalog()
-    const models: TaskQueueModel[] = []
+    const candidates: TaskQueueCandidate[] = []
     let officialRoute = false
+    // 非官方路由里，存在「模型带峰谷价但用户还没给它配时段」的情况——它的
+    // 下一步动作是「去峰谷设置里配时段」，与「压根没有可用通道」不同。
+    let otherRouteWithPeakModel = false
     for (const group of catalog.groups) {
-      // A relay can expose the same model id but has its own prices and no
-      // DeepSeek official off-peak contract. Only the built-in official route
-      // is eligible in this preview; custom/unknown routes fail closed.
-      if (group.id !== DEEPSEEK_PLATFORM_ROUTE) continue
-      officialRoute = true
+      const channel = this.options.resolveRouteChannel?.(group.id)
+      const official = group.id === DEEPSEEK_PLATFORM_ROUTE
+      if (official) officialRoute = true
+      // 来源桶解析不出来（未知路由）→ 不可能有峰谷配置，也无官方价，fail closed。
+      if (!official && channel === undefined) continue
       for (const model of group.models) {
         if (rateChannelOf(model.id, false) !== 'deepseek-metered') continue
-        models.push({ provider: group.id, providerName: group.name, id: model.id, name: model.name })
+        if (!official) otherRouteWithPeakModel = true
+        // 官方按量通道恒定合格（官方峰谷价是厂商规则，不需用户配置）。
+        // 其余来源：**用户为该来源 × 模型配了峰谷时段**才进候选——那正是用户
+        // 「声明这个来源有峰谷分时」的显式动作，与峰谷设置页同源。
+        if (!official && !this.hasPeakRule(channel!.source, resolveCatalogKey(model.id))) continue
+        candidates.push({
+          provider: group.id,
+          providerName: group.name,
+          id: model.id,
+          name: model.name,
+          saving: official ? 'cash' : channel!.saving,
+        })
       }
     }
+    // 候选为空时把根因带下去（issue #143）：「宿主没有官方通道」「官方通道里
+    // 没有可用模型」「有其它通道但没配峰谷时段」的下一步动作不同，界面必须
+    // 分开说。
+    const blockedReason: TaskQueueBlockedReason | undefined = candidates.length > 0
+      ? undefined
+      : officialRoute && !otherRouteWithPeakModel ? 'no-official-model'
+        : otherRouteWithPeakModel ? 'no-scheduled-model'
+          : 'no-official-route'
     // modelCatalog.default is the same route Prompt uses for an unconfigured
     // Session. Return the factual route so the client can distinguish an absent
     // default from an ineligible one; enqueue still enforces official eligibility.
@@ -319,13 +403,81 @@ export class TaskQueueEngine {
     const defaultModel = candidate === undefined
       ? undefined
       : { provider: candidate.provider, model: candidate.model }
-    // 候选为空时把根因带下去（issue #143）：「宿主没有官方通道」与「官方通道里
-    // 没有可用模型」的下一步动作不同，界面必须分开说。
-    const blockedReason: TaskQueueBlockedReason | undefined = models.length > 0
-      ? undefined
-      : officialRoute ? 'no-official-model' : 'no-official-route'
-    this.modelCache = { at: this.now(), models, defaultModel, blockedReason }
-    return { models, defaultModel, blockedReason }
+    this.modelCache = { at: this.now(), candidates, defaultModel, blockedReason }
+    return this.modelOptionsOf(this.modelCache)
+  }
+
+  /** 缓存的目录事实 + 现算的档位 → 快照用的候选清单。 */
+  private modelOptionsOf(cache: {
+    candidates: readonly TaskQueueCandidate[]
+    defaultModel?: TaskQueueModelSelection | undefined
+    blockedReason?: TaskQueueBlockedReason | undefined
+  }): {
+    models: readonly TaskQueueModel[]
+    defaultModel?: TaskQueueModelSelection | undefined
+    blockedReason?: TaskQueueBlockedReason | undefined
+  } {
+    return {
+      models: cache.candidates.map(entry => this.decorateModel(entry)),
+      defaultModel: cache.defaultModel,
+      blockedReason: cache.blockedReason,
+    }
+  }
+
+  /**
+   * 候选模型 + 它当前所处的档位（issue #143）。
+   *
+   * 档位按**该候选自己的来源**判定——不同来源可能同一时刻处于不同档位，
+   * 逐候选给出，界面才能对所选模型说准话。
+   */
+  private decorateModel(entry: TaskQueueCandidate): TaskQueueModel {
+    const now = this.now()
+    return {
+      ...entry,
+      tier: this.tierOfTask(entry.provider, entry.id, now),
+      nextSwitchInMs: this.nextSwitchMsOfTask(entry.provider, entry.id, now),
+    }
+  }
+
+  /**
+   * 用户是否为该来源 × 模型配了峰谷时段（issue #143）。
+   *
+   * 这是**用户显式声明「这个来源有峰谷分时」**的信号——与峰谷设置页同一份
+   * 数据。订阅通道（如 `dsh-opencode-go`）的倍率表在厂商侧，插件无从探测；
+   * 用户配了时段就说明他知道这个通道的分时规则，队列据此放行并按它排程。
+   *
+   * 注意判定键与峰谷设置页一致：`scheduleKey(source, 目录键)`——用**目录键**
+   * （`resolveCatalogKey` 归一后）而非宿主原始模型 id，否则同一个模型在两处
+   * 会对不上（#125 的同类坑）。
+   */
+  private hasPeakRule(source: string, catalogKey: string): boolean {
+    const schedule = this.options.resolvePeakSchedule?.()
+    if (schedule === undefined) return false
+    return schedule.models[scheduleKey(source, catalogKey)] !== undefined
+  }
+
+  /**
+   * 某条路由 × 某个模型此刻处于哪一档（issue #143：按来源判档）。
+   *
+   * 用户为该来源 × 模型配了时段就用它；没配时官方来源走全局窗口（含中国
+   * 节假日），订阅来源走厂商倍率窗口（不含中国节假日——订阅厂商的倍率表里
+   * 没有这一项）。
+   */
+  private tierOfTask(provider: string, model: string, at: number): 'peak' | 'offPeak' {
+    return tierOf({
+      channel: this.options.resolveRouteChannel?.(provider),
+      schedule: this.options.resolvePeakSchedule?.(),
+      catalogKey: resolveCatalogKey(model),
+    }, at)
+  }
+
+  /** 某条路由 × 某个模型距下一次档位切换还有多久。 */
+  private nextSwitchMsOfTask(provider: string, model: string, at: number): number {
+    return nextSwitchMsOf({
+      channel: this.options.resolveRouteChannel?.(provider),
+      schedule: this.options.resolvePeakSchedule?.(),
+      catalogKey: resolveCatalogKey(model),
+    }, at)
   }
 
   private async pump(): Promise<void> {
@@ -333,8 +485,10 @@ export class TaskQueueEngine {
     this.pumping = true
     try {
       await this.recoverExpired()
-      if (this.stopped || tierAt(this.now()) !== 'offPeak') return
+      if (this.stopped) return
       if (usableController(this.options.getController()) === undefined) return
+      // 档位闸门在 claimNext() 里逐任务判定（issue #143）：不同来源可能同一
+      // 时刻处于不同档位，全局闸门会让所有任务一起等。
       const task = await this.claimNext()
       if (task !== undefined) await this.execute(task)
     } catch (error) {
@@ -346,10 +500,21 @@ export class TaskQueueEngine {
     }
   }
 
+  /**
+   * 领取下一个可执行的任务（issue #143：按来源判档）。
+   *
+   * 档位闸门落在**任务自己**的来源 × 模型上，而不是全局单一窗口——不同来源
+   * 可能同一时刻处于不同档位（订阅通道的倍率窗口与官方窗口不一定重合），
+   * 逐任务判定才能让「现在能跑的那一路」先跑。全局闸门会让所有任务一起等。
+   *
+   * FIFO 语义保持不变：按入队顺序找**第一个**当前处于低谷的任务。
+   */
   private async claimNext(): Promise<StoredTask | undefined> {
     let claimed: StoredTask | undefined
+    const now = this.now()
     await this.update(tasks => {
-      const task = tasks.find(candidate => candidate.status === 'queued')
+      const task = tasks.find(candidate => candidate.status === 'queued'
+        && this.tierOfTask(candidate.provider, candidate.model, now) === 'offPeak')
       if (task === undefined) return
       const next: StoredTask = {
         ...task, status: 'starting', owner: this.ownerId,
@@ -392,7 +557,7 @@ export class TaskQueueEngine {
       if (!this.options.getWorkspaces().some(workspace => workspace.path === claimed.cwd)) {
         throw new TaskQueueError('workspace is no longer available', 409)
       }
-      if (tierAt(this.now()) !== 'offPeak') {
+      if (this.tierOfTask(claimed.provider, claimed.model, this.now()) !== 'offPeak') {
         await this.requeue(claimed.id)
         return
       }
@@ -412,7 +577,7 @@ export class TaskQueueEngine {
         // removed or reconfigured before the next off-peak window.
         const { models: availableModels } = await this.modelOptions(controller, true)
         if (!availableModels.some(model => model.provider === claimed.provider && model.id === claimed.model)) {
-          throw new TaskQueueError('the selected official DeepSeek model is no longer available', 409)
+          throw new TaskQueueError('the selected DeepSeek model is no longer available', 409)
         }
         sessionId = (await this.createGroupedSession(controller, claimed.cwd)).sessionId
       }
@@ -427,7 +592,10 @@ export class TaskQueueEngine {
         // 的全局默认模型，还在用户自己的会话日志里留下 model/selection 事件。
         await controller.selectModel({ sessionId, provider: claimed.provider, model: claimed.model })
       }
-      if (tierAt(this.now()) !== 'offPeak') {
+      // 复检 2（admission 前最后一道闸）：两次复检之间可能跨越档位边界。
+      // 复用路径跑的是来源会话的模型（不由我们决定），故按任务声明的来源判档
+      // 仍是保守方向——判不准就多等一个窗口，不会误在高价位启动。
+      if (this.tierOfTask(claimed.provider, claimed.model, this.now()) !== 'offPeak') {
         await this.requeue(claimed.id)
         return
       }
