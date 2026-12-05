@@ -47,6 +47,7 @@ import { DEEPSEEK_PLATFORM_ROUTE, siteBucketKey } from './pricing-shared.ts'
 import type { UsageBillingConfig } from './config.ts'
 import { classifyMiniMaxPlanRoutes, collectSubscriptions, identifySubscriptionPlans, parseOpenCodeAuthDocument, resolveSubscriptionAccess, type IdentifiedSubscriptionPlan, type SubscriptionKeys } from './subscriptions.ts'
 import { isOfficialBaseUrl, queryRelayQuotas, type RelayRoute } from './relay.ts'
+import { selectRelayQuotaCandidates } from './relay-exclusion.ts'
 import { firstResolvedRef, routeKeyRefCandidates } from './route-keys.ts'
 import { planTypeOf, subscriptionFeeCnyOf } from './client/plan-knowledge.ts'
 import { swallowed } from './silent.ts'
@@ -1387,12 +1388,15 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
     const providers = await readPiAiProviders(ctx.settings)
     const resolve = refResolver(ctx.credentials)
     const routes: RelayRoute[] = []
-    for (const [route, entry] of Object.entries(providers)) {
-      if (entry.baseURL === undefined) continue
-      // 官方厂商端点（DeepSeek/OpenAI 等）卖的是官方按量余额而非中转站额度，
-      // 探测其 /v1/usage、/api/status 只会得到 404 或非中转站格式，面板应排除
-      // 这类域，避免误判为「未识别」。中转站面板只列真正的第三方中转程序。
-      if (isOfficialBaseUrl(entry.baseURL)) continue
+    // 探测候选的筛选规则收在一处（src/relay-exclusion.ts）：没有 baseURL 的跳过、
+    // 官方厂商端点跳过（卖的是官方按量余额而非中转站额度）、用户显式排除的跳过
+    // （issue #152：自建网关没有额度端点，探测必然 404 且识别失败不写指纹缓存，
+    // 每轮都重探，污染网关日志与错误率告警）。排除项按**路由名或 origin 精确
+    // 匹配**（与 trustedHosts 同姿态，不支持通配），命中即完全不发请求。
+    const candidates = selectRelayQuotaCandidates(providers, isOfficialBaseUrl, config.relayQuotaExclusions)
+    for (const candidate of candidates) {
+      const route = candidate.route
+      const entry = providers[route]!
       const apiKeyRefs = [...new Set([
         ...(entry.apiKeyEnv !== undefined ? [entry.apiKeyEnv] : []),
         ...routeKeyRefCandidates(route),
@@ -1401,7 +1405,7 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
       if (entry.apiKeyEnv === undefined && hit === undefined) continue
       routes.push({
         route,
-        baseURL: entry.baseURL,
+        baseURL: entry.baseURL!,
         apiKeyRefs,
         ...(entry.displayName === undefined ? {} : { displayName: entry.displayName }),
       })

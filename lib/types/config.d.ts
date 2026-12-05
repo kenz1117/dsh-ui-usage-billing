@@ -102,6 +102,18 @@ export interface UsageBillingConfig {
      */
     modelKeyAliases?: Record<string, string>;
     /**
+     * 中转站额度探测的排除项（issue #152）：命中的路由**完全不发探测请求**，
+     * 也不在「中转站额度」面板里占位。
+     *
+     * 用于自建网关——只实现 OpenAI 兼容接口、没有余额/额度端点，探测必然 404；
+     * 且识别失败不写指纹缓存（每轮都重新探测），污染网关日志与错误率告警。
+     *
+     * 每项可写**路由名**（如 `nas`）或 **origin**（如 `http://192.168.1.10:8080`），
+     * **精确匹配**、不支持通配或后缀（与 `trustedHosts` 同姿态）。缺省空 = 行为与
+     * 此前逐字一致。
+     */
+    relayQuotaExclusions?: string[];
+    /**
      * 启动后延迟全量折叠的时长（毫秒，issue #105）：聚合器创建起 `replayDelayMs`
      * 之内，`/api/billing/*` 只出账本轻文档（不读任何会话日志，面板以「数据滞后」
      * 横幅提示，复用 issue #103 的 staleSnapshot 通道），到点后预热定时器照常完整

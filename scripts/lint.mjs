@@ -626,9 +626,56 @@ function checkQueueBandGuard() {
 }
 checkQueueBandGuard()
 
+/**
+ * 守卫 15（issue #152）：中转站额度探测的排除项。
+ *
+ * 背景：报告者的自建网关只实现 OpenAI 兼容接口、没有余额/额度端点，插件每 10
+ * 分钟探一次 `/v1/usage` + `/api/status` → 稳定 404，污染网关日志与错误率告警，
+ * 面板上却完全无感知。根因是识别失败**不写指纹缓存**（只有解析成功才写），
+ * 于是每轮都重探；熔断也挡不住（3 次失败冷却 60s ≪ 10 分钟轮询周期）。
+ *
+ * 契约：
+ * 1. 排除项必须在**发请求之前**生效——命中即完全不探测、也不在面板占位；
+ * 2. 匹配语义**精确**（路由名或 origin），不支持通配/后缀——排除错了会让用户
+ *    以为额度还在，漏看余额比多探测一次代价更大；
+ * 3. 未配置排除项时行为与此前逐字一致（纯增量，存量中转站用户不受影响）。
+ */
+function checkRelayExclusionGuard() {
+  const exclusion = readFileSync('src/relay-exclusion.ts', 'utf8')
+  const index = readFileSync('src/index.ts', 'utf8')
+  const config = readFileSync('src/config.ts', 'utf8')
+
+  // 1. 排除在请求之前生效：筛选与探测分离，候选清单先过排除项。
+  const select = /export function selectRelayQuotaCandidates\([\s\S]*?\n}/.exec(exclusion)
+  if (select === null) {
+    VIOLATIONS.push('src/relay-exclusion.ts  中转站额度排除项：找不到 selectRelayQuotaCandidates')
+  } else if (!/isRelayQuotaExcluded\(route, entry\.baseURL, exclusions\)\)\s*continue/.test(select[0])) {
+    VIOLATIONS.push('src/relay-exclusion.ts  中转站额度排除项：命中排除项必须在**构造候选之前** continue（发请求之前生效，命中即完全不发请求）')
+  }
+  if (!/selectRelayQuotaCandidates\(providers, isOfficialBaseUrl, config\.relayQuotaExclusions\)/.test(index)) {
+    VIOLATIONS.push('src/index.ts  中转站额度排除项：refreshRelay 必须经 selectRelayQuotaCandidates 走排除项（不许另写一套筛选）')
+  }
+
+  // 2. 精确匹配：不支持通配/后缀。
+  if (!/item === route/.test(exclusion) || !/item\.toLowerCase\(\) === origin\.toLowerCase\(\)/.test(exclusion)) {
+    VIOLATIONS.push('src/relay-exclusion.ts  中转站额度排除项：必须按路由名与 origin **精确匹配**（漏看余额比多探测一次代价更大）')
+  }
+  if (/startsWith\(|includes\(|\*\*/.test(exclusion.replace(/\/\*\*[\s\S]*?\*\//g, ''))) {
+    VIOLATIONS.push('src/relay-exclusion.ts  中转站额度排除项：不得引入通配/前缀/子串匹配（与 trustedHosts 同姿态）')
+  }
+
+  // 3. 配置项缺省空 = 行为不变。
+  if (!/relayQuotaExclusions\?: string\[\]/.test(config)) {
+    VIOLATIONS.push('src/config.ts  中转站额度排除项：必须声明 relayQuotaExclusions?: string[]（缺省空 = 行为与此前逐字一致）')
+  }
+
+  console.log('[lint] 中转站额度排除项：请求前生效 / 路由名与 origin 精确匹配 / 缺省空行为不变')
+}
+checkRelayExclusionGuard()
+
 if (VIOLATIONS.length > 0) {
   console.error(`[lint] ${VIOLATIONS.length} 项纪律违规：`)
   for (const v of VIOLATIONS) console.error(`  ${v}`)
   process.exit(1)
 }
-console.log('[lint] 纪律守卫全绿（类型 / 日志 / 空 catch 注释 / CSS parity / 令牌 parity / 字体纪律 / 面板压缩防线 / 费率表 sticky 表头 / 座位浮层 portal / 全局属性与动效作用域 / 通道名可读 / 座位字体 / 侧栏形态四档 / 低谷队列按来源判档）')
+console.log('[lint] 纪律守卫全绿（类型 / 日志 / 空 catch 注释 / CSS parity / 令牌 parity / 字体纪律 / 面板压缩防线 / 费率表 sticky 表头 / 座位浮层 portal / 全局属性与动效作用域 / 通道名可读 / 座位字体 / 侧栏形态四档 / 低谷队列按来源判档 / 中转站额度排除项）')

@@ -27,6 +27,7 @@
     "src/client/scheduled-band.ts",
     "src/pricing-fetch.ts",
     "src/pricing-shared.ts",
+    "src/relay-exclusion.ts",
     "src/task-queue-shared.ts",
     "src/task-queue.ts",
     "src/task-queue-band.ts",
