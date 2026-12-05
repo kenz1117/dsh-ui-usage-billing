@@ -12,6 +12,17 @@ test('GET /api/billing/task-queue returns capability and durable queue shape', a
   expect(Array.isArray(snapshot.tasks)).toBe(true)
   expect(Array.isArray(snapshot.workspaces)).toBe(true)
   expect(Array.isArray(snapshot.models)).toBe(true)
+  // 每个候选带自己的档位与「省什么」（issue #143：不同来源可同时处于不同档位，
+  // 面板按**所选模型**显示——这两个字段是那件事的 wire 载体）。
+  for (const model of snapshot.models as {
+    provider?: unknown; id?: unknown; saving?: unknown; tier?: unknown; nextSwitchInMs?: unknown
+  }[]) {
+    expect(typeof model.provider).toBe('string')
+    expect(typeof model.id).toBe('string')
+    expect(['cash', 'quota', 'schedule']).toContain(model.saving)
+    expect(['peak', 'offPeak']).toContain(model.tier)
+    expect(typeof model.nextSwitchInMs).toBe('number')
+  }
 })
 
 test('GET /api/billing/task-queue-summary exposes counts without Prompt content', async ({ request }) => {
