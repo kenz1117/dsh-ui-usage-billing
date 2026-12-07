@@ -676,6 +676,39 @@ describe('TaskQueueEngine per-source band (issue #143)', () => {
     expect(snapshot.models.find(model => model.provider === 'deepseek-official')?.tier).toBe('peak')
     expect(snapshot.models.find(model => model.provider === 'dsh-opencode-go')?.tier).toBe('offPeak')
   })
+
+  it('宿主 0.2.3-alpha.4 适配：controller 没有 modelCatalog 时走注入的 llm registry 后备枚举', async () => {
+    // alpha.4 形状的 controller：只有 5 个基本方法，没有 modelCatalog。
+    const { controller } = fakeController()
+    delete (controller as Partial<Record<'modelCatalog', unknown>>).modelCatalog
+    const engine = makeEngine(controller, () => OFF_PEAK, undefined, undefined, {
+      resolveModelCatalog: async () => ({
+        default: { provider: 'deepseek-official', model: 'deepseek-flash' },
+        groups: [
+          { id: 'deepseek-official', name: 'DeepSeek', models: [{ id: 'deepseek-flash', name: 'DeepSeek Chat' }] },
+        ],
+      }),
+    })
+    engine.start()
+
+    const snapshot = await engine.snapshot(true)
+    expect(snapshot.models.map(model => [model.provider, model.id])).toEqual([
+      ['deepseek-official', 'deepseek-flash'],
+    ])
+    expect(snapshot.defaultModel).toEqual({ provider: 'deepseek-official', model: 'deepseek-flash' })
+    expect(snapshot.blockedReason).toBeUndefined()
+  })
+
+  it('controller 没有 modelCatalog 且无后备枚举 → 如实报无通道（不猜目录）', async () => {
+    const { controller } = fakeController()
+    delete (controller as Partial<Record<'modelCatalog', unknown>>).modelCatalog
+    const engine = makeEngine(controller, () => OFF_PEAK)
+    engine.start()
+
+    const snapshot = await engine.snapshot(true)
+    expect(snapshot.supported).toBe(false)
+    expect(snapshot.models).toEqual([])
+  })
 })
 
 /**

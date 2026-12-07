@@ -74,7 +74,27 @@ interface QueueDocument {
   readonly tasks: readonly StoredTask[]
 }
 
-export type TaskQueueController = Pick<SessionController, 'create' | 'selectModel' | 'prompt' | 'follow' | 'modelCatalog'>
+export type TaskQueueController = Pick<SessionController, 'create' | 'selectModel' | 'prompt' | 'follow'> & LegacyModelCatalogHost
+/**
+ * 模型目录形状（引擎消费的最小面）：老宿主的 `controller.modelCatalog()` 与
+ * alpha.4+ 的 llm registry 枚举（`resolveModelCatalog`）都收敛到这个形状。
+ */
+export interface TaskQueueModelCatalog {
+  readonly default?: { readonly provider: string; readonly model: string } | undefined
+  readonly groups: readonly {
+    readonly id: string
+    readonly name: string
+    readonly models: readonly { readonly id: string; readonly name: string }[]
+  }[]
+}
+/**
+ * 宿主 0.2.3-alpha.4 起 SessionController 不再携带 `modelCatalog()`（模型枚举
+ * 挪去 llm registry，`agentDefaultModel.currentSelection()` 提供默认选择）；
+ * 老宿主的 controller 自带。结构探测：有就用，没有走注入的后备枚举。
+ */
+interface LegacyModelCatalogHost {
+  modelCatalog?: () => Promise<TaskQueueModelCatalog>
+}
 /**
  * 会话列表读面（可选能力，issue #118）：复用来源会话前用它校验该会话是否仍可用
  * （存在 / 非子智能体 / 空闲 / 项目未变）。**缺席不降级整个队列**——只是复用
@@ -117,6 +137,12 @@ export interface TaskQueueEngineOptions {
    * 查。缺席 → 只用各来源的默认窗口。
    */
   readonly resolvePeakSchedule?: () => PeakSchedule
+  /**
+   * 模型目录的后备枚举（可选能力，宿主 0.2.3-alpha.4 起）：宿主把模型枚举从
+   * sessionController 挪到 llm registry。controller 自带 `modelCatalog()`（老
+   * 宿主）时优先用它；缺席（alpha.4+）才走这里。
+   */
+  readonly resolveModelCatalog?: () => Promise<TaskQueueModelCatalog>
   readonly now?: () => number
   readonly createId?: () => string
   readonly ownerId?: string
@@ -165,10 +191,15 @@ function publicTask(task: StoredTask): TaskQueueTask {
 }
 
 /** The host API is an optional capability; absence never blocks plugin startup. */
-function usableController(value: TaskQueueControllerFace | undefined): TaskQueueControllerFace | undefined {
+function usableController(value: TaskQueueControllerFace | undefined, hasCatalogFallback: boolean): TaskQueueControllerFace | undefined {
   if (value === undefined) return undefined
-  return (['create', 'selectModel', 'prompt', 'follow', 'modelCatalog'] as const)
-    .every(key => typeof value[key] === 'function') ? value : undefined
+  // 基本四方法必备（创建 / 切模型 / 提交 / 订阅结果）。modelCatalog 宿主
+  // 0.2.3-alpha.4 起不再携带（模型枚举挪去 llm registry）——有注入的后备
+  // 枚举（resolveModelCatalog）时四方法即可；老宿主仍要求五方法齐全。
+  if (!(['create', 'selectModel', 'prompt', 'follow'] as const).every(key => typeof value[key] === 'function')) {
+    return undefined
+  }
+  return typeof value.modelCatalog === 'function' || hasCatalogFallback ? value : undefined
 }
 
 export class TaskQueueEngine {
@@ -222,7 +253,7 @@ export class TaskQueueEngine {
   }
 
   async snapshot(refreshModels = false): Promise<TaskQueueSnapshot> {
-    const controller = usableController(this.options.getController())
+    const controller = usableController(this.options.getController(), this.options.resolveModelCatalog !== undefined)
     const base = {
       supported: controller !== undefined,
       tasks: (await this.readDocument()).tasks.map(publicTask),
@@ -240,7 +271,7 @@ export class TaskQueueEngine {
   async summary(): Promise<TaskQueueSummary> {
     const document = await this.readDocument()
     return {
-      supported: usableController(this.options.getController()) !== undefined,
+      supported: usableController(this.options.getController(), this.options.resolveModelCatalog !== undefined) !== undefined,
       ...this.bandOf(this.modelCache === undefined ? undefined : this.modelOptionsOf(this.modelCache)),
       queuedCount: document.tasks.filter(task => task.status === 'queued').length,
     }
@@ -283,7 +314,7 @@ export class TaskQueueEngine {
 
   /** Validate the whole batch before one locked append: no partially admitted import. */
   async enqueueMany(inputs: readonly TaskQueueInput[]): Promise<void> {
-    const controller = usableController(this.options.getController())
+    const controller = usableController(this.options.getController(), this.options.resolveModelCatalog !== undefined)
     if (controller === undefined) throw new TaskQueueError('this host does not provide Session task control', 409)
     if (!Array.isArray(inputs) || inputs.length === 0) throw new TaskQueueError('at least one task is required')
     if (inputs.length > MAX_QUEUED) throw new TaskQueueError('too many active queue items', 409)
@@ -360,7 +391,14 @@ export class TaskQueueEngine {
     if (!refresh && this.modelCache !== undefined && this.now() - this.modelCache.at < OPTIONS_CACHE_MS) {
       return this.modelOptionsOf(this.modelCache)
     }
-    const catalog = await controller.modelCatalog()
+    // 模型目录双源（宿主 0.2.3-alpha.4 适配）：老宿主 controller 自带
+    // modelCatalog()；alpha.4 起挪去 llm registry，走注入的 resolveModelCatalog。
+    // 两源都没有 → 目录获取失败，走下方 blockedReason 分支如实报「无通道」。
+    const catalog = controller.modelCatalog !== undefined
+      ? await controller.modelCatalog()
+      : this.options.resolveModelCatalog !== undefined
+        ? await this.options.resolveModelCatalog()
+        : { groups: [], default: undefined }
     const candidates: TaskQueueCandidate[] = []
     let officialRoute = false
     // 非官方路由里，存在「模型带峰谷价但用户还没给它配时段」的情况——它的
@@ -486,7 +524,7 @@ export class TaskQueueEngine {
     try {
       await this.recoverExpired()
       if (this.stopped) return
-      if (usableController(this.options.getController()) === undefined) return
+      if (usableController(this.options.getController(), this.options.resolveModelCatalog !== undefined) === undefined) return
       // 档位闸门在 claimNext() 里逐任务判定（issue #143）：不同来源可能同一
       // 时刻处于不同档位，全局闸门会让所有任务一起等。
       const task = await this.claimNext()
@@ -544,7 +582,7 @@ export class TaskQueueEngine {
       await this.requeue(claimed.id)
       return
     }
-    const controller = usableController(this.options.getController())
+    const controller = usableController(this.options.getController(), this.options.resolveModelCatalog !== undefined)
     if (controller === undefined) {
       await this.finish(claimed.id, 'failed', 'host Session task control disappeared before start')
       return

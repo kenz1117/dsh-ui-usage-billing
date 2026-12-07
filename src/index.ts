@@ -35,7 +35,7 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import z from '@deepseek-ai/schemastery'
-import { createUsageAggregator, dayStamp, DEFAULT_SUBSCRIPTION_PROVIDERS, mergeUsageLedgerDocuments, sessionLogOffsetOf, siteOriginOf, siteRefOf, sumSiteBuckets, type UsageLedgerDocument, type UsageLedgerStore, type UsagePersistence } from './aggregate.ts'
+import { createUsageAggregator, dayStamp, DEFAULT_SUBSCRIPTION_PROVIDERS, mergeUsageLedgerDocuments, sessionLogOffsetOf, siteOriginOf, sumSiteBuckets, type UsageLedgerDocument, type UsageLedgerStore, type UsagePersistence } from './aggregate.ts'
 import { applyBuiltinCatalog, applyLivePricing, applyUserModelAliases, formatMoney, formatTokens } from './client/pricing.ts'
 import { BUILTIN_MODEL_CATALOG, BUILTIN_MODEL_KEY_ALIASES } from './builtin-catalog.ts'
 import { apiBalanceSource, DEEPSEEK_PLATFORM_KEY_REF, queryBalances, queryCustomBalances } from './balance.ts'
@@ -43,7 +43,7 @@ import { queryDeclaredEndpoints } from './declarative.ts'
 import { platformSpend, reconcileBalanceDelta, type BalanceRef, type ReconcileEvent } from './reconcile.ts'
 import { fetchLivePricing } from './pricing-fetch.ts'
 import type { BalanceClientMetadata, LivePricing, RelayQuota, SubscriptionQuota } from './pricing-shared.ts'
-import { DEEPSEEK_PLATFORM_ROUTE, siteBucketKey } from './pricing-shared.ts'
+import { DEEPSEEK_PLATFORM_ROUTE } from './pricing-shared.ts'
 import type { UsageBillingConfig } from './config.ts'
 import { classifyMiniMaxPlanRoutes, collectSubscriptions, identifySubscriptionPlans, parseOpenCodeAuthDocument, resolveSubscriptionAccess, type IdentifiedSubscriptionPlan, type SubscriptionKeys } from './subscriptions.ts'
 import { isOfficialBaseUrl, queryRelayQuotas, type RelayRoute } from './relay.ts'
@@ -67,6 +67,7 @@ import { registerRelayQuotasRoute } from './routes/relay-quotas.ts'
 import { registerUsageStatsRoute } from './routes/usage-stats.ts'
 import { registerTaskQueueRoute } from './routes/task-queue.ts'
 import { TaskQueueEngine, type TaskQueueControllerFace } from './task-queue.ts'
+import { queueRouteChannel } from './queue-route-channel.ts'
 
 // Re-export guard helpers for backward compat with tests/clients that import
 // from src/index.ts (e.g. tests/trusted-hosts.spec.ts).
@@ -941,24 +942,66 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
   const taskQueue = new TaskQueueEngine({
     filePath: config.taskQueuePath ?? join(dshHome, '.dsh-usage-task-queue.json'),
     // 按来源判档（issue #143）：路由 → 来源桶 + 「省现金还是省额度」。
-    // 来源桶用**聚合层同一套**映射（siteRefOf + siteBucketKey）——队列自己
-    // 另算一套会让「设置里配了、队列不认」的老问题换个形式复发。
-    resolveRouteChannel: (route) => {
-      if (route === DEEPSEEK_PLATFORM_ROUTE) {
-        // 宿主内置的官方按量通道不在 llm-pi-ai 路由表里，按直连归位。
-        return { source: `direct:${route}`, saving: 'cash' }
+    // 解析收在 queueRouteChannel 一处（src/queue-route-channel.ts），峰谷发现页
+    // 与队列共用同一口径：llm-pi-ai 路由表之外，宿主 llm registry 登记
+    // （llm.listProviders()）的路由按直连归位。此前只读 llm-pi-ai，插件注册通道
+    // （dsh-opencode-go）落 unknown 被跳过 → 「峰谷设置页配了、队列不认」。
+    resolveRouteChannel: (route) => queueRouteChannel(route, {
+      piViews: readPiAiProviderRoutes(ctx.settings),
+      registeredIds: registeredProvidersOf(),
+      subscription: subscriptionRoutes.has(route),
+    }),
+    // 模型目录后备枚举（宿主 0.2.3-alpha.4 起）：SessionController 不再带
+    // modelCatalog()，模型清单改由 llm registry 提供（listProviders +
+    // listModels），默认选择走 agentDefaultModel 服务。老宿主的 controller
+    // 自带 modelCatalog()，引擎优先用 controller 的，不会走到这里。
+    resolveModelCatalog: async () => {
+      const llm = (ctx as { get?: (name: string) => unknown }).get?.('llm') as
+        | { listProviders?: () => readonly unknown[]; listModels?: (route: string) => Promise<unknown> }
+        | undefined
+      if (typeof llm?.listProviders !== 'function' || typeof llm.listModels !== 'function') {
+        throw new Error('the host llm registry exposes no model enumeration')
       }
-      // 其余来源：订阅套餐通道（额度制）与中转站（按量计费）都可能有分时规则。
-      // 「省什么」只对**能核实**的通道下声明——官方按量省现金、已知订阅省额度；
-      // 插件认不出的插件注册通道（如 `dsh-opencode-go`）无从核实，只声明
-      // 「按你配置的时段排程」，不猜省的是钱还是额度。
-      const subscription = subscriptionRoutes.has(route)
-      const source = siteBucketKey(siteRefOf(route, readPiAiProviderRoutes(ctx.settings), { subscription }))
-      if (source === 'unknown') return undefined
-      if (subscription) return { source, saving: 'quota' }
-      // 中转站按 token 计费，低谷是更低的单价；其余来源不作声明。
-      const saving = source.startsWith('site:') ? 'cash' : 'schedule'
-      return { source, saving }
+      const providers = (llm.listProviders() ?? []).filter(provider =>
+        typeof (provider as { id?: unknown } | null)?.id === 'string',
+      ) as readonly { id: string; name?: unknown }[]
+      // 单路由的 listModels 失败只缺该组，不拖垮整份目录（5 秒兜底，与峰谷
+      // 发现页同姿态——坏路由不应把快照挂死）。
+      const groups = await Promise.all(providers.map(async provider => {
+        let models: readonly { id: string; name: string }[] = []
+        try {
+          const listed = await Promise.race([
+            llm.listModels!(provider.id),
+            new Promise<never>((_, reject) => setTimeout(() => reject(new Error('model discovery timed out')), 5_000)),
+          ])
+          if (Array.isArray(listed)) {
+            models = listed.filter(item => typeof (item as { id?: unknown } | null)?.id === 'string')
+              .map(item => {
+                const info = item as { id: string; name?: unknown }
+                return { id: info.id, name: typeof info.name === 'string' && info.name !== '' ? info.name : info.id }
+              })
+          }
+        } catch (error) {
+          swallowed('queue-model-discovery-failed', error)
+        }
+        return {
+          id: provider.id,
+          name: typeof provider.name === 'string' && provider.name !== '' ? provider.name : provider.id,
+          models,
+        }
+      }))
+      let defaultSelection: { provider: string; model: string } | undefined
+      try {
+        const agentDefaultModel = (ctx as { get?: (name: string) => unknown }).get?.('agentDefaultModel') as
+          | { currentSelection?: () => { provider?: unknown; model?: unknown } }
+        const selection = agentDefaultModel?.currentSelection?.()
+        if (typeof selection?.provider === 'string' && typeof selection.model === 'string') {
+          defaultSelection = { provider: selection.provider, model: selection.model }
+        }
+      } catch {
+        // 默认选择缺席只是没有 defaultModel（客户端按第一个候选兜底），不阻断候选。
+      }
+      return { default: defaultSelection, groups }
     },
     // 用户配置的模型级峰谷规则：与计费路径、峰谷设置页同一份数据。
     resolvePeakSchedule: schedules.current,

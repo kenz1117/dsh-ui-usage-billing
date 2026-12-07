@@ -10,7 +10,33 @@ import type { SessionController } from '@deepseek-ai/dsh-api-session-controller'
 import { type RouteChannel } from './task-queue-band.ts';
 import { type PeakSchedule } from './peak-schedule.ts';
 import type { TaskQueueInput, TaskQueueSnapshot, TaskQueueSummary, TaskQueueWorkspace } from './task-queue-shared.ts';
-export type TaskQueueController = Pick<SessionController, 'create' | 'selectModel' | 'prompt' | 'follow' | 'modelCatalog'>;
+export type TaskQueueController = Pick<SessionController, 'create' | 'selectModel' | 'prompt' | 'follow'> & LegacyModelCatalogHost;
+/**
+ * 模型目录形状（引擎消费的最小面）：老宿主的 `controller.modelCatalog()` 与
+ * alpha.4+ 的 llm registry 枚举（`resolveModelCatalog`）都收敛到这个形状。
+ */
+export interface TaskQueueModelCatalog {
+    readonly default?: {
+        readonly provider: string;
+        readonly model: string;
+    } | undefined;
+    readonly groups: readonly {
+        readonly id: string;
+        readonly name: string;
+        readonly models: readonly {
+            readonly id: string;
+            readonly name: string;
+        }[];
+    }[];
+}
+/**
+ * 宿主 0.2.3-alpha.4 起 SessionController 不再携带 `modelCatalog()`（模型枚举
+ * 挪去 llm registry，`agentDefaultModel.currentSelection()` 提供默认选择）；
+ * 老宿主的 controller 自带。结构探测：有就用，没有走注入的后备枚举。
+ */
+interface LegacyModelCatalogHost {
+    modelCatalog?: () => Promise<TaskQueueModelCatalog>;
+}
 /**
  * 会话列表读面（可选能力，issue #118）：复用来源会话前用它校验该会话是否仍可用
  * （存在 / 非子智能体 / 空闲 / 项目未变）。**缺席不降级整个队列**——只是复用
@@ -51,6 +77,12 @@ export interface TaskQueueEngineOptions {
      * 查。缺席 → 只用各来源的默认窗口。
      */
     readonly resolvePeakSchedule?: () => PeakSchedule;
+    /**
+     * 模型目录的后备枚举（可选能力，宿主 0.2.3-alpha.4 起）：宿主把模型枚举从
+     * sessionController 挪到 llm registry。controller 自带 `modelCatalog()`（老
+     * 宿主）时优先用它；缺席（alpha.4+）才走这里。
+     */
+    readonly resolveModelCatalog?: () => Promise<TaskQueueModelCatalog>;
     readonly now?: () => number;
     readonly createId?: () => string;
     readonly ownerId?: string;
@@ -167,4 +199,5 @@ export declare class TaskQueueEngine {
     private readDocument;
     private readDocumentWithRaw;
 }
+export {};
 //# sourceMappingURL=task-queue.d.ts.map
