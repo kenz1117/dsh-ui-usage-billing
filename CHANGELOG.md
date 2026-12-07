@@ -2,11 +2,21 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。条目按版本倒序，只记录用户可感知的变更；完整提交历史见 [GitHub commits](https://github.com/kenz1117/dsh-ui-usage-billing/commits/main)。
 
-当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.2.3-alpha.3。当前 `latest` 指向 `1.8.15` 正式版（= `1.8.14` + 已验收的 `1.8.3-alpha.21`：侧栏入口四档形态 issue #148 + 低谷队列按来源判档 issue #143，并含 `1.8.3-alpha.22` 的中转站额度探测排除项 issue #152）；`alpha` 仍指向 `1.8.3-alpha.22`（其内容已由本正式版覆盖），下一轮预览从 `1.8.3-alpha.23` 起。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.2.3-alpha.4。当前 `latest` 指向 `1.8.15` 正式版（= `1.8.14` + 已验收的 `1.8.3-alpha.21`：侧栏入口四档形态 issue #148 + 低谷队列按来源判档 issue #143，并含 `1.8.3-alpha.22` 的中转站额度探测排除项 issue #152）；`alpha` 指向 `1.8.3-alpha.23`（issue #143 第二轮修复 + 宿主 `0.2.3-alpha.4` 适配）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
-## 当前版本（1.8.x，适配 DSH 0.1.2-alpha.1 ~ 0.2.3-alpha.3）
+## 当前版本（1.8.x，适配 DSH 0.1.2-alpha.1 ~ 0.2.3-alpha.4）
 
 > 安装建议钉具体版本号，避免包管理器的发布冷静期解析到其他版本。
+
+### v1.8.3-alpha.23（2026-12-08）
+
+**预览版**：issue #143 第二轮修复（报告者实测暴露的队列来源解析缺口）+ 宿主 `0.2.3-alpha.4` 漂移适配。正式通道仍停 `1.8.15`，本版只走 npm `alpha` 与 GitHub Pre-release。
+
+- **修复：队列来源解析与峰谷发现页同口径（issue #143 第二轮）**。报告者升级 `1.8.15` 后队列仍无候选（`blockedReason: 'no-scheduled-model'`）并给出代码级定位：`resolveRouteChannel` 只读 `llm-pi-ai` 路由表——插件注册通道（`dsh-opencode-go`）不在该表，来源桶落 `unknown` 被 fail-closed 跳过，峰谷设置页写下的 `direct:<route>` 规则队列永远查不到。现在解析收在 `queueRouteChannel` 一处（`src/queue-route-channel.ts`）：llm-pi-ai 路由表之外，宿主 llm registry 登记（`llm.listProviders()`）的路由按直连归位——与峰谷发现页的 views fill 逐字同口径。官方按量通道、订阅豁免、中转站、「省什么」三档行为逐字不变。
+- **适配：宿主 `0.2.3-alpha.4` 把模型枚举从 SessionController 挪去 llm registry**。`sessionController.modelCatalog()` 被移除，默认选择改由 `agentDefaultModel.currentSelection()` 提供。引擎双源适配：老宿主 controller 自带 `modelCatalog()` 照旧优先；alpha.4+ 走注入的后备枚举（`llm.listProviders()` + `listModels`，单路由 5 秒兜底、失败只缺该组）。此前 `usableController` 把 `modelCatalog` 当必备方法——alpha.4 真机上队列会误报「当前宿主不支持任务队列」，已修（基本四方法 + 目录源存在即可）。**兼容矩阵 41 → 42 项（至宿主 `0.2.3-alpha.4`）**，平台种子与目录校验对齐 alpha.4。
+- **已知宿主行为变化（非插件缺陷）**：alpha.4 的 v0→v1 会话格式迁移变严（`approval/policy` 值校验、拒绝未知历史事件类型），极老的 v0 会话会被宿主拒读——插件按既有「失败必须可见」路径在面板提示「N 个会话格式不受当前宿主支持」，A/B 对照宿主 `0.2.3-alpha.3` 聚合总额逐字节一致（拒读会话零用量）。
+- **体积**：客户端 bundle **418,822 字节（409.0 KiB，自设强线 500 KiB，余量 91.0 KiB）**（本次改动只在服务端半边，客户端逐字节不变）；`lib/index.js` 462,408 字节（+4,198，不设门禁）。
+- **验收**：1190 用例（111 文件）全绿 / lint 十五条纪律守卫 + 平台种子校验全绿（参照 tag `dsh-v0.2.3-alpha.4`）/ 兼容矩阵 42 项与目录校验全绿。真机：隔离宿主 `0.2.3-alpha.4`（端口 3094）usage-stats 与 `0.2.3-alpha.3`（3093）A/B 逐字段一致；仪表盘 8 Tab、即时代费胶囊、低谷队列开关、`⌘⇧D` 快捷键全部正常；队列能力探测 `supported: true`、默认模型经 `agentDefaultModel` 读取正常、根因分层文案如实；alpha.3 侧无回归。
 
 ### v1.8.15（2026-12-05）
 
