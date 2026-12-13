@@ -2,11 +2,21 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。条目按版本倒序，只记录用户可感知的变更；完整提交历史见 [GitHub commits](https://github.com/kenz1117/dsh-ui-usage-billing/commits/main)。
 
-当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.2.3-alpha.4。当前 `latest` 指向 `1.8.15` 正式版（= `1.8.14` + 已验收的 `1.8.3-alpha.21`：侧栏入口四档形态 issue #148 + 低谷队列按来源判档 issue #143，并含 `1.8.3-alpha.22` 的中转站额度探测排除项 issue #152）；`alpha` 指向 `1.8.3-alpha.23`（issue #143 第二轮修复 + 宿主 `0.2.3-alpha.4` 适配）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.3.0-rc.1。当前 `latest` 指向 `1.8.15` 正式版（= `1.8.14` + 已验收的 `1.8.3-alpha.21`：侧栏入口四档形态 issue #148 + 低谷队列按来源判档 issue #143，并含 `1.8.3-alpha.22` 的中转站额度探测排除项 issue #152）；`alpha` 指向 `1.8.3-alpha.24`（宿主 `0.3.0-alpha.1` / `0.3.0-rc.1` 兼容声明）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
-## 当前版本（1.8.x，适配 DSH 0.1.2-alpha.1 ~ 0.2.3-alpha.4）
+## 当前版本（1.8.x，适配 DSH 0.1.2-alpha.1 ~ 0.3.0-rc.1）
 
 > 安装建议钉具体版本号，避免包管理器的发布冷静期解析到其他版本。
+
+### v1.8.3-alpha.24（2026-12-13）
+
+**预览版**：宿主 `0.3.0-alpha.1` / `0.3.0-rc.1` 兼容声明（issue #156 自动漂移告警）。正式通道仍停 `1.8.15`，本版只走 npm `alpha` 与 GitHub Pre-release。
+
+- **兼容：声明宿主 `0.3.0-alpha.1` 与 `0.3.0-rc.1`（矩阵 42 → 44 项），零代码适配**。宿主 0.3.0 的变更清单看着很重（Cordis 4、Session 上下游职责拆分、模型目录接口调整、前端插件包加载形式标准化），但逐包比对本插件实际依赖面后，**用到的 API 签名一个都没变**：`dsh-host-webserver` / `dsh-session-persistence` / `dsh-credentials` / `dsh-client-ui-slots` / `dsh-client-store` 除版本号外零差异，SessionController 公开面（`create` / `selectModel` / `prompt` / `follow`）只改了注释，输入框 facade、layout、settings 同理。devDependencies 59 个 `dsh-*` pin 全部对齐 `0.3.0-rc.1`（cordis 系 `4.2.0` / `1.2.0`，schemastery `3.20.0`），重锁后 `tsc -b` 零错误，**干净全量重建的产物与 `1.8.3-alpha.23` 逐字节相同**（`lib/client.js` 418,822 字节、`lib/index.js` 462,408 字节）——本版对用户是纯元数据变更，变的只有兼容声明。
+- **逐条核对过的宿主 0.3.0 变化点**：①路由 id 不变（`deepseek-official` / `deepseek-account`，凭据 ref `DEEPSEEK_API_KEY`），登录钱包服务 `deepseekAccount.getBalance()` 及入参形状不变（「统一经 `ctx.deepseekAuth` 获取授权」不影响这条读取面）；②新增会话来源 `origin: 'rewind'`（撤回消息后接替来源的子会话）经标准 `data.fork` 创建、带种子边界，走既有「`seq < seedLength` 跳过」去重且不过子智能体门——不重复计费、不归并到来源（新增断言钉住）；③`ctx.emit()` 改为「全部监听器执行完再聚合抛错」，本插件不依赖中途短路；④平台种子 `PLATFORM_MODULES` 11 项与顺序一致；⑤`⌘⇧D` 未被宿主新默认绑定占用。
+- **宿主自身的 Node 要求**：宿主自 `0.2.3-alpha.1` 起要求 Node ≥ 24.22.3 / 26.13.1；那是宿主的 `engines`，本插件的 `engines.node` 不变。
+- **体积**：客户端 bundle **418,822 字节（409.0 KiB，自设强线 500 KiB，余量 91.0 KiB）**，与上一版逐字节相同；`lib/index.js` 462,408 字节（不变）。
+- **验收**：1190 用例（111 文件）全绿（依赖已对齐 `0.3.0-rc.1`）/ lint 十五条纪律守卫全绿 / 平台种子校验全绿（参照 tag `dsh-v0.3.0-rc.1`）/ 兼容矩阵 44 项与目录校验全绿。真机（隔离环境，同一批会话日志 + 同一份 provider 配置 + 占位凭据）：宿主 `0.2.2-rc.5`（3097，npm `latest`）、`0.2.3-alpha.4`（3094）、`0.3.0-alpha.1`（3096）、`0.3.0-rc.1`（3095）四代——`usage-stats` 去掉 `updatedAt` 后**逐字段相同**（3,263 次调用、¥25.07964564）；12 条端点状态码一致；模型 registry（峰谷发现页 / 队列候选 / `pricing-models`）与余额归属一致；浏览器实测（headless Chrome）控制台零错误，仪表盘 8 Tab 的文本量与元素数逐 Tab 相同，`⌘⇧D`、`/usage`、侧栏四档与同槽邻居、左侧主面板成对注册、会话跳转在 rc.1 / alpha.1 / alpha.4 上逐步一致。**未现场走到的一项**：宿主原生设置页里的恢复入口（干净的 Web 环境没有设置页入口；`settings.section` 槽位经静态核对仍在，宿主自己的 6 个设置包照常往里注册）。
 
 ### v1.8.3-alpha.23（2026-12-08）
 

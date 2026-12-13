@@ -2542,6 +2542,10 @@ describe('subagent session rollup (子智能体归并)', () => {
     // fork/resume：parentSession 是种子血缘，无子智能体标记 → 不归并。
     expect(subParentOf(meta({ isSeeded: true, parentSession: 'origin' })))
       .toBeUndefined()
+    // 宿主 0.3.0 的回退子会话（origin: 'rewind'，parentSession 指向被归档的来源）
+    // 是经标准 data.fork 建的 seeded 会话：按顶层会话计，不归并到来源。
+    expect(subParentOf(meta({ origin: 'rewind', parentSession: 'source', isSeeded: true })))
+      .toBeUndefined()
     // 深度 0 的顶层会话、老宿主无标记 header → 不归并。
     expect(subParentOf(meta({ delegationDepth: 0 })))
       .toBeUndefined()
