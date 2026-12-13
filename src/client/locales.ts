@@ -962,16 +962,19 @@ export const zh: Record<UsageBillingKey, string> = {
   'quickQueueEnqueue': '入队',
   'quickQueueEnqueueing': '入队中…',
   'quickQueueWaiting': '{count} 个等待任务',
-  'quickQueueClear': '入队后清稿',
+  // 快捷入队这组提示一律说「输入框 / 输入内容」，不说「草稿 / 清稿」（issue #154）：
+  // 输入框里是随时可点发送的正文，用户不会把它当草稿；「清稿」也不是输入框场景的说法。
+  // 英文保留 draft——那是英语里输入框内容的标准叫法。
+  'quickQueueClear': '入队后清空输入框',
   'quickQueueEnqueued': '已加入低谷队列，将按队列规则调度',
-  'quickQueueEmpty': '草稿为空，请先输入任务',
-  'quickQueueBusy': '当前草稿正在提交，请稍后再入队',
-  'quickQueueAttachments': '含附件或引用的草稿暂不支持入队，请改用纯文本',
+  'quickQueueEmpty': '输入框为空，请先输入任务',
+  'quickQueueBusy': '输入框内容正在提交，请稍后再入队',
+  'quickQueueAttachments': '输入内容含附件或引用，暂不支持入队，请改用纯文本',
   'quickQueueContext': '无法读取当前工作区或模型，请在新版宿主中重试',
   'quickQueueModelNotEligible': '当前会话模型 {model} 不是峰谷模型（中转通道没有峰谷价；订阅通道需要模型目录里有分时倍率），无法入队。请切换到候选模型后再入队：{candidates}',
   'quickQueueWorkspaceUnknown': '当前会话目录不在宿主的工作区列表里，低谷队列无法在这里创建任务。请在宿主里打开该目录对应的项目，或换一个已登记的工作区。',
-  'quickQueueDraftChanged': '已入队；草稿已变化，未清空',
-  'quickQueueUnsupported': '当前宿主不支持草稿入队，请升级宿主',
+  'quickQueueDraftChanged': '已入队；输入内容已变化，未清空',
+  'quickQueueUnsupported': '当前宿主不支持从输入框入队，请升级宿主',
   'quickQueueFailed': '入队失败：{message}',
 }
 
