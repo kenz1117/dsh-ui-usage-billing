@@ -1,7 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { ANONYMOUS_ROUTE_AUTH, guardLoopback } from '../guard.ts'
 import { isOfficialBaseUrl } from '../relay.ts'
-import type { PricingModel } from '../pricing-shared.ts'
+import { safeRouteId, safeSiteOrigin, type PricingModel } from '../pricing-shared.ts'
+import { resolveCatalogKey } from '../client/pricing.ts'
 
 interface Registry {
   listProviders(): readonly { id: string; name?: string }[]
@@ -9,10 +10,17 @@ interface Registry {
 }
 interface Profile { models?: unknown; displayName?: string; baseURL?: string }
 
-type PricingModelsResult = { models: PricingModel[]; partial: boolean }
+type PricingModelsResult = { models: PricingModel[]; partial: boolean; unlistedSources: string[] }
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
 const MODEL_CACHE_MS = 60_000
 const PARTIAL_MODEL_CACHE_MS = 15_000
+
+/** Display names are user/adapter supplied and may contain a pasted endpoint. */
+function channelLabel(name: unknown, fallback: string): string {
+  if (typeof name !== 'string' || !name.trim()) return fallback
+  if (/https?:\/\/|[?&](?:key|token|secret)=|\b(?:sk[-_]|AIza|gh[pousr]_|AKIA|Bearer\s)/i.test(name)) return fallback
+  return name
+}
 
 // Bound each provider separately: one stalled discovery must not hide static rows.
 async function discover(registry: Registry, route: string) {
@@ -32,32 +40,36 @@ export async function configuredPricingModels(ctx: Context): Promise<PricingMode
   const profiles = new Map<string, Profile>()
   try {
     const value = ctx.settings.describe({ redactSecrets: true }).find(item => item.ns === 'llm-pi-ai')?.value as { providers?: Record<string, Profile> } | undefined
-    for (const [id, profile] of Object.entries(value?.providers ?? {})) {
-      if (!id.trim() || !profile || typeof profile !== 'object' || Array.isArray(profile)) { partial = true; continue }
+    if (!value?.providers || typeof value.providers !== 'object' || Array.isArray(value.providers)) partial = true
+    for (const [id, profile] of Object.entries(partial ? {} : value!.providers!)) {
+      if (!safeRouteId(id) || !profile || typeof profile !== 'object' || Array.isArray(profile)) { partial = true; continue }
       profiles.set(id, profile)
-      routes.set(id, typeof profile.displayName === 'string' && profile.displayName ? profile.displayName : id)
+      routes.set(id, channelLabel(profile.displayName, id))
     }
   } catch { partial = true }
   try {
     registry = ctx.get('llm') as Registry | undefined
-    if (!registry) partial = true
-    for (const p of registry?.listProviders() ?? []) {
-      if (typeof p?.id !== 'string' || !p.id.trim()) { partial = true; continue }
+    const providers = registry?.listProviders()
+    if (!Array.isArray(providers)) partial = true
+    for (const p of Array.isArray(providers) ? providers : []) {
+      if (!safeRouteId(p?.id)) { partial = true; continue }
       const displayName = profiles.get(p.id)?.displayName
-      const fallback = typeof p.name === 'string' && p.name ? p.name : p.id
-      routes.set(p.id, typeof displayName === 'string' && displayName ? displayName : fallback)
+      routes.set(p.id, channelLabel(displayName, channelLabel(p.name, p.id)))
     }
   } catch { partial = true }
+  const unlistedSources = new Set<string>()
   const groups = await Promise.all([...routes].map(async ([route, channel]) => {
-    if (!route || route === 'deepseek-account') return []
-    const profile = profiles.get(route)
-    let origin = ''
-    if (profile?.baseURL) {
-      try {
-        const url = new URL(profile.baseURL)
-        if (['https:', 'http:'].includes(url.protocol) && !isOfficialBaseUrl(url.origin)) origin = url.origin
-      } catch { /* Invalid base URLs are not identifiable price sources. */ }
+    if (route === 'deepseek-account') {
+      unlistedSources.add('direct:deepseek-account')
+      return []
     }
+    const profile = profiles.get(route)
+    const endpoint = safeSiteOrigin(profile?.baseURL ?? '')
+    if (profile?.baseURL !== undefined && profile.baseURL !== '' && !endpoint) {
+      partial = true
+      return []
+    }
+    const origin = endpoint && !isOfficialBaseUrl(endpoint) ? endpoint : ''
     function parse(list: unknown): PricingModel[] {
       if (!Array.isArray(list)) { partial = true; return [] }
       const models: PricingModel[] = []
@@ -66,23 +78,30 @@ export async function configuredPricingModels(ctx: Context): Promise<PricingMode
           partial = true
           continue
         }
-        models.push({ key: m.id, name: m.name ?? m.id, route, channel, origin })
+        const statsKey = resolveCatalogKey(m.id)
+        models.push({ key: m.id, ...(statsKey !== m.id && { statsKey }), name: m.name ?? m.id, route, channel, origin })
       }
       return models
     }
     const declared = parse(profile?.models === undefined ? [] : profile.models)
-    if (declared.length || !registry) return declared
+    if (declared.length) return declared
+    const source = origin ? `site:${origin}` : `direct:${route}`
+    if (!registry) { unlistedSources.add(source); return [] }
     try {
-      return parse(await discover(registry, route))
+      const models = parse(await discover(registry, route))
+      if (!models.length) unlistedSources.add(source)
+      return models
     } catch (error) {
       // NO_ADAPTER is a normal configured-but-unregistered route. Older hosts
       // may expose just the registration error message instead of its machine code.
-      if (!(error && typeof error === 'object' && 'code' in error && error.code === 'NO_ADAPTER') &&
-          !(error instanceof Error && error.message === `no adapter registered for provider "${route}"`)) partial = true
+      if ((error && typeof error === 'object' && 'code' in error && error.code === 'NO_ADAPTER') ||
+          (error instanceof Error && error.message === `no adapter registered for provider "${route}"`)) {
+        unlistedSources.add(origin ? `site:${origin}` : `direct:${route}`)
+      } else partial = true
       return []
     }
   }))
-  return { models: groups.flat(), partial }
+  return { models: groups.flat(), partial, unlistedSources: [...unlistedSources].sort() }
 }
 
 export function registerPricingModelsRoute(ctx: Context, trustedHosts: ReadonlySet<string>): void {

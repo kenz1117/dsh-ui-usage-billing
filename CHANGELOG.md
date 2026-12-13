@@ -8,6 +8,13 @@
 
 > 安装建议钉具体版本号，避免包管理器的发布冷静期解析到其他版本。
 
+### 未发布 / Unreleased
+
+- 自定义单价候选区分模型配置状态、历史调用与目录来源，并保留联网搜索的按次费用。历史渠道继续展示可核实的用量，设置中可按来源、模型和日期单独估算中转分组的充值成本。
+- Pricing candidates distinguish configuration status, call history and catalog entries. Token-price overrides preserve search request fees. Historical channels retain attributable usage, and dated relay tariffs estimate recharge costs separately by source and model.
+- 低谷队列跳过无法确认来源的通道，历史账单仍保留其可核实的费用。
+- 构建体积（相对 `1.8.3-alpha.25`）：`lib/client.js` 从 418,855 增至 449,074 字节（+30,219，距本仓 500 KiB 强线余 62,926 字节），`lib/index.js` 从 462,408 增至 477,315 字节（+14,907）。
+
 ### v1.8.3-alpha.25（2026-12-13）
 
 **预览版**：issue #154 文案修正。正式通道仍停 `1.8.15`，本版只走 npm `alpha` 与 GitHub Pre-release。

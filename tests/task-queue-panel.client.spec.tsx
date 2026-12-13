@@ -99,9 +99,12 @@ describe('TaskQueuePanel', () => {
     render(<TaskQueuePanel t={t} language="zh" navigateToSession={navigateToSession} />)
 
     // 横幅按**所选模型**显示档位与「省什么」——默认选中第一个候选（官方、省现金）。
-    const band = await screen.findByTestId('queue-band')
-    expect(band.textContent).toContain(t('offPeak'))
-    expect(band.textContent).toContain(t('queueSavingCash'))
+    // 横幅随快照先渲染，默认候选在 effect 中选定后才有对应的节省类型。
+    await waitFor(() => {
+      const band = screen.getByTestId('queue-band')
+      expect(band.textContent).toContain(t('offPeak'))
+      expect(band.textContent).toContain(t('queueSavingCash'))
+    })
     // 候选下拉逐项标注「省什么」；插件认不出该通道计费性质的只说「按你配置的
     // 时段排程」，不猜省的是钱还是额度。
     const select = screen.getByTestId('queue-model-select') as HTMLSelectElement

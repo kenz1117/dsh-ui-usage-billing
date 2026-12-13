@@ -21,6 +21,9 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { UsageAggregator } from '../aggregate.ts';
 import type { UsageBillingConfig } from '../config.ts';
+/** Old disk snapshots may have used a raw endpoint or provider as their site key.
+ * Normalize just these source fields, coalescing collisions without losing recorded usage. */
+export declare function sanitizeSnapshotSources(doc: Record<string, unknown>): Record<string, unknown>;
 /** 路由依赖。 */
 export interface UsageStatsDeps {
     trustedHosts: ReadonlySet<string>;

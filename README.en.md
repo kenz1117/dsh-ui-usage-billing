@@ -199,6 +199,10 @@ cost (CNY) = (missInput × p_input + cacheHit × p_cacheHit + output × p_output
 
 **Month-to-date forecast**: month-to-date spend + last-7-calendar-day pace × the days still left in the month. Only the days that have not happened yet are extrapolated, so a quiet recent week never inflates the number — earlier versions averaged over the month's *recorded* days and multiplied by the whole month length, which inflated sparsely used months several times over.
 
+**Pricing candidates and history.** The custom-price picker shows configuration status separately from call history. Turn off *Include price catalog models* to hide catalog-only entries. A registered channel with an empty model list leaves that model's configuration status pending. The Usage tab retains historical calls, tokens and recorded costs. A malformed endpoint has its own diagnostic. DeepSeek search counts are request estimates. On older records that combine search and token fees without evidence for the split, a token-price override preserves the stored amount for that cell.
+
+**Relay groups and recharge cost (Settings).** For each origin, model and effective day, enter the group multiplier, base site-USD token rates before that multiplier, and CNY paid per site dollar. For example, ¥60 for a $100 credit gives `0.6`. Rules are stored in the current browser. The card shows its own covered subtotal and counts calls lacking sufficient information. Exclude a switch day when the day's usage cannot be split between groups.
+
 ### Supported models (2026-11 lineup, OpenAI-compatible series, 247 models)
 
 The full catalog lives in the Rates tab and in `BUILTIN_MODEL_CATALOG` of `src/builtin-catalog.ts` (246 active + 1 retired model kept for historical repricing); representative models per vendor below.

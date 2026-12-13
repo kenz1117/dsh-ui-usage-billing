@@ -50,9 +50,13 @@ export function queueRouteChannel(route: string, inputs: QueueRouteInputs): Rout
   if (route === DEEPSEEK_PLATFORM_ROUTE) {
     return { source: `direct:${route}`, saving: 'cash' }
   }
-  const views = { ...inputs.piViews }
-  if (views[route] === undefined && inputs.registeredIds.has(route)) views[route] = {}
-  const source = siteBucketKey(siteRefOf(route, views, { subscription: inputs.subscription }))
+  const views = !Object.hasOwn(inputs.piViews, route) && inputs.registeredIds.has(route)
+    ? { ...inputs.piViews, [route]: {} }
+    : inputs.piViews
+  const ref = siteRefOf(route, views, { subscription: inputs.subscription })
+  // 账单用 unresolved:<route> 保留历史证据，队列只接受已解析的来源。
+  if (ref.kind === 'unknown') return undefined
+  const source = siteBucketKey(ref)
   if (source === 'unknown') return undefined
   if (inputs.subscription) return { source, saving: 'quota' }
   const saving = source.startsWith('site:') ? 'cash' : 'schedule'
