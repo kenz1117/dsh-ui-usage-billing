@@ -16,6 +16,8 @@ import {
   modelOf,
   type TokenUsageBuckets,
 } from '../pricing.ts'
+import { hasTokenUsage, storedNonTokenCost } from '../../search-cost.ts'
+import { siteKeyParts } from '../../pricing-shared.ts'
 import type { UsageStats } from './types.ts'
 
 export function recostWithUserPrices(stats: UsageStats): UsageStats {
@@ -45,9 +47,8 @@ export function recostWithUserPrices(stats: UsageStats): UsageStats {
       cacheWrite: Math.max(0, (remaining.cacheWrite ?? 0) - (usage.cacheWrite ?? 0)),
     })
   }
-  const costFromPrice = (price: { currency?: 'CNY' | 'USD'; input: number; cacheHit: number; output: number; offPeak?: { input: number; cacheHit: number; output: number } } | undefined,
-    cell: { cacheHit: number; cacheMiss: number; output: number }, fallback: number): number => {
-    if (price === undefined) return fallback
+  const tokenCostFromPrice = (price: NonNullable<ReturnType<typeof userPriceEntryOf>>,
+    cell: { cacheHit: number; cacheMiss: number; output: number }): number => {
     const hit = Math.min(cell.cacheHit, cell.cacheMiss + cell.cacheHit)
     const flat = (band: { input: number; cacheHit: number; output: number }): number => {
       const raw = (cell.cacheMiss * band.input + hit * band.cacheHit + cell.output * band.output) / 1_000_000
@@ -68,36 +69,35 @@ export function recostWithUserPrices(stats: UsageStats): UsageStats {
       }
       const { defaultPrice, sourcePrices } = prices
       const sites = stats.byDayModelsSite?.[date]?.[key]
-      const applyPrice = (price: typeof defaultPrice, usage: typeof cell): number => {
-        if (usage.calls > 0) {
-          if (price === undefined) stillUnpriced.add(key)
-          else {
-            repriced.add(key)
-            const remaining = uncovered.get(key) ?? stats.byModel[key]
-            if (remaining) uncovered.set(key, {
-              input: Math.max(0, remaining.input - usage.input),
-              output: Math.max(0, remaining.output - usage.output),
-              cacheHit: Math.max(0, remaining.cacheHit - usage.cacheHit),
-              cacheMiss: Math.max(0, remaining.cacheMiss - usage.cacheMiss),
-              cacheWrite: Math.max(0, (remaining.cacheWrite ?? 0) - (usage.cacheWrite ?? 0)),
-            })
-          }
-        }
-        return costFromPrice(price, usage, usage.cost)
+      const applyPrice = (price: typeof defaultPrice, usage: typeof cell, estimatedSource = false): number => {
+        if (!usage.calls || !hasTokenUsage(usage)) return usage.cost
+        if (!price) { stillUnpriced.add(key); return usage.cost }
+        // The host resolves ledger rates per row before adding fees to this cell.
+        // The snapshot's configured rate cannot establish an old cell's subtotal.
+        const fee = storedNonTokenCost(usage)
+        subtractFromEstimate(key, usage)
+        if (fee === null) { stillUnpriced.add(key); return usage.cost }
+        repriced.add(key)
+        if (estimatedSource) sourceEstimates.add(key)
+        return fee + tokenCostFromPrice(price, usage)
       }
       let cost = cell.cost
       if (stats.byModel[key]?.plan !== true) {
         if (sites === undefined) {
           // This day/model has no site data, even if other cells in the snapshot do.
           const soleSource = defaultPrice === undefined && sourcePrices.length === 1 ? sourcePrices[0] : undefined
-          if (soleSource && cell.calls > 0) sourceEstimates.add(key)
-          cost = applyPrice(defaultPrice ?? soleSource, cell)
+          cost = applyPrice(defaultPrice ?? soleSource, cell, !!soleSource)
         } else {
           // Subtract cells whose actual or ambiguous outcome is known. A source-bound
           // price never leaks to another origin, while account charges are already real.
           let remainingCalls = cell.calls
           for (const [siteKey, siteCell] of Object.entries(sites)) {
             remainingCalls -= siteCell.calls
+            if (siteKeyParts(siteKey).kind === 'unknown') {
+              subtractFromEstimate(key, siteCell)
+              stillUnpriced.add(key)
+              continue
+            }
             if (siteKey === 'direct:deepseek-account') {
               subtractFromEstimate(key, siteCell)
               continue

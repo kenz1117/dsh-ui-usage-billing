@@ -10,13 +10,14 @@
  * zero while their tokens still count. Pure functions only: the persistence
  * handle is injected, so the fold is unit-testable without a host.
  */
+import { type SearchCostFields } from './search-cost.ts';
 import { type PeakSchedule, type ScheduleHistory } from './peak-schedule.ts';
 import type { SessionEvent, SessionHeader, SessionId, SessionLogOffset as SessionLogOffsetT } from '@deepseek-ai/dsh-session/types';
 import type { TokenUsage } from '@deepseek-ai/dsh-llm';
 import { resolveCatalogKey } from './client/pricing.ts';
 import type { TokenUsageBuckets } from './client/pricing.ts';
 import { BUILTIN_MODEL_KEY_ALIASES } from './builtin-catalog.ts';
-import { type SiteRef } from './pricing-shared.ts';
+import { safeSiteOrigin, type HistoricalChannelStatus, type SiteRef } from './pricing-shared.ts';
 export { siteBucketKey, type SiteRef, type SiteKind } from './pricing-shared.ts';
 /** 会话日志偏移：宿主 0.1.2-alpha.4 前的 dsh-session/types 不导出 SessionLogOffset
  * 值，具名导入让这些宿主装载即崩（v1.4.19~v1.4.22 实测，alpha.3 真机复现）；
@@ -83,8 +84,8 @@ export interface ProviderRouteView {
     /** 该路由配置的端点地址；无值 = 直连厂商（非中转站）。 */
     baseURL?: string;
 }
-/** 由 baseURL 归一化出站点 origin（协议 + 主机 + 端口）；解析失败回退原值。 */
-export declare function siteOriginOf(baseURL: string): string;
+/** 仅保留 HTTP(S) origin；非法端点不能作为站点证据。 */
+export declare const siteOriginOf: typeof safeSiteOrigin;
 /**
  * 把一个 provider 路由归类为站点引用。判定顺序（与路由在 provider 配置里的状态一致）：
  * - 路由存在于当前配置且配了 baseURL → 中转站 `site`（按 origin 归组，同站多 key 合并）；
@@ -149,12 +150,19 @@ export interface AggregateOptions {
     maxCacheSessions?: number;
     /** 中转站归组来源：返回当前 provider 路由视图（llm-pi-ai providers 的 baseURL）。
      *  每次聚合时调用取最新值；缺省时全部路由按「未知路由」处理（无配置发现）。 */
-    resolveRoutes?: () => Readonly<Record<string, ProviderRouteView>>;
+    resolveRoutes?: () => Readonly<Record<string, ProviderRouteView>> | undefined;
     /** 已注册 adapter 的 provider 集合（宿主 llm 注册表，llm-pi-ai 之外的插件路由，
      *  issue #91）：每次聚合时调用取最新值。这些通道宿主只会把请求发给已注册的
      *  adapter，身份可核实——合成无 baseURL 的路由视图归位 `direct:<provider>` 按
      *  官方目录价计费，不再落「未知路由」记 0；缺省时保持 unknown 口径。 */
-    resolveRegisteredProviders?: () => ReadonlySet<string>;
+    resolveRegisteredProviders?: () => ReadonlySet<string> | undefined;
+    /** Host adapters can report positive evidence while the surrounding inventory is incomplete. */
+    resolveChannelInventory?: () => {
+        routes: Readonly<Record<string, ProviderRouteView>>;
+        registered: ReadonlySet<string>;
+        settingsComplete: boolean;
+        registryComplete: boolean;
+    };
     /** 工作区标题解析：给定会话 cwd 返回项目显示标题；undefined = 回退到 cwd 末级目录名
      *  （host 的 workspaceRegistry 为可选依赖，缺失时不注入，行为保持不变）。 */
     resolveWorkspaceTitle?: (cwd: string) => string | undefined;
@@ -184,7 +192,9 @@ export interface AggregateOptions {
 /** 每会话折叠缓存默认上限：超过则按 LRU 淘汰（P1-6 峰值内存治理）。 */
 export declare const DEFAULT_MAX_CACHE_SESSIONS = 400;
 /** One model's aggregated usage plus estimated cost in CNY. */
-export interface ModelUsage {
+export interface ModelUsage extends SearchCostFields {
+    /** Metered calls priced at exactly zero by the catalog in effect at event time. */
+    zeroCostCalls?: number;
     /** Unpriced day/model/site cells only. Excludes free calls and separates account tokens. */
     pendingPrice?: {
         scheduled?: Required<TokenUsageBuckets>;
@@ -245,7 +255,7 @@ export declare function foldUsage(acc: ModelUsage, usage: TokenUsage, key: strin
 export declare const DEFAULT_SEARCH_CALL_ESTIMATE_CNY = 0.02;
 /**
  * Fold one auxiliary web-search LLM request (issue #15) into an accumulator.
- * 这类调用绕过对话通道直连官方端点，日志只记请求（无响应/用量事件），token
+ * 这类事件只记辅助请求，无响应用量与付款账户信息，token
  * 不可知：按「每次估值」计入费用并单独累计 `searchCalls`，不产生 token 维度。
  * @param acc - the accumulator to mutate.
  * @param estimateCny - per-call cost estimate in CNY; 0 disables the estimate.
@@ -341,6 +351,7 @@ export interface UsageStatsDocument {
      * key 为 {@link siteBucketKey} 的稳定值（`site:<origin>` / `direct:<provider>` / `unknown`）。
      * 旧快照可能缺失。
      */
+    channelStatus?: HistoricalChannelStatus;
     bySite?: Record<string, ModelUsage>;
     /**
      * 按角色费用归因（人民币元）：助手输出成本为实测计价；输入成本按会话内
@@ -652,6 +663,10 @@ export interface UsageLedgerSession {
      * 更早写入的行（配置不参与复用判定）；与当前指纹不一致的行不复用、全量重折。
      */
     fingerprint?: string;
+    /** Last seq covered by the row, to avoid applying old endpoint evidence to later calls. */
+    lastSeq?: number;
+    /** Prior endpoint used only to recover pricing of an already-folded log prefix. */
+    brokenPricing?: BrokenPricing;
     /** Schedule prefix through this fold's latest event. */
     scheduleFingerprint?: string;
     /**
@@ -710,7 +725,7 @@ export declare function mergeUsageLedgerDocuments(document: UsageLedgerDocument,
  * 会话费用只剩最近一段，issue #29）。
  * 持久账本行据此区分新旧算法：日志已删/不可读而只能沿用旧行时，UI 标注置信度提示。
  */
-export declare const FOLD_VERSION = 24;
+export declare const FOLD_VERSION = 26;
 /** 账本里拒读记录的条数上限：防异常环境（大量损坏日志）把账本撑爆；
  *  超限按 Map 插入序保留前 N 条（最早发现的先留，stamp 失效的自然被清理让位）。 */
 export declare const LEDGER_REFUSED_CAP = 500;
@@ -773,6 +788,11 @@ export declare function foldSession(events: readonly {
     data: unknown;
     seq?: number;
 }[], subscriptionProviders: SubscriptionMatcher, officialProviderIds?: ReadonlySet<string>, routes?: Readonly<Record<string, ProviderRouteView>>, searchCallEstimateCny?: number, seedLength?: number, routeAliases?: Readonly<Record<string, string>>, history?: ScheduleHistory): SessionFold;
+type BrokenPricing = Record<string, {
+    source: string;
+    throughSeq: number;
+    throughTime: number;
+}>;
 /**
  * 增量聚合器：按会话缓存折叠结果，用日志文件的 mtime+size 作失效键——
  * 日志没动的会话直接复用，只有写过的会话重新折叠；整份文档另有短 TTL

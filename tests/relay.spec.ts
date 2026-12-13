@@ -57,6 +57,8 @@ describe('isOfficialBaseUrl', () => {
     expect(isOfficialBaseUrl('https://api.deepseek.com')).toBe(true)
     expect(isOfficialBaseUrl('https://api.openai.com/v1')).toBe(true)
     expect(isOfficialBaseUrl('http://api.moonshot.cn')).toBe(true)
+    expect(isOfficialBaseUrl('https://API.OPENAI.COM.:9443/v1')).toBe(true)
+    expect(isOfficialBaseUrl('https://api.openai.com.relay.example')).toBe(false)
   })
 
   it('returns false for third-party relay stations', () => {

@@ -2948,6 +2948,12 @@ span.bandDot { cursor: default; }
   color: var(--ds-t-3);
 }
 
+.modelChannels .historicalChannelTag {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* 模型行的通道标注（issue #126）：同名模型经不同通道时据此区分。 */
 .modelChannels {
   display: flex;
@@ -5011,6 +5017,13 @@ span.bandDot { cursor: default; }
   color: var(--ds-t-1);
   font-size: 12px;
   line-height: 16px;
+}
+
+.userPriceInput.pricePicker {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .userPriceInputNum {

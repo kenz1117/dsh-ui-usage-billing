@@ -17,6 +17,8 @@
  *   此时按未过滤渲染，而不是把用量显示成 0。
  */
 
+import type { SearchCostFields } from '../../search-cost.ts'
+import { channelKindOf, incompleteChannelCost } from '../provider-display.ts'
 import type { UsageStats } from './types.ts'
 
 /** 一个通道桶的用量汇总（全量日期）。 */
@@ -29,10 +31,11 @@ export interface ChannelUsage {
   cacheHit: number
   cacheMiss: number
   cost: number
+  costIncomplete?: boolean
 }
 
 /** 可从三维格扣减的度量（与 byDayModelsSite 的格字段一一对应）。 */
-interface CellAgg {
+interface CellAgg extends SearchCostFields {
   calls: number
   input: number
   output: number
@@ -46,7 +49,13 @@ function emptyAgg(): CellAgg {
   return { calls: 0, input: 0, output: 0, cacheHit: 0, cacheMiss: 0, cacheWrite: 0, cost: 0 }
 }
 
-function addCell(target: CellAgg, cell: { calls: number; input: number; output: number; cacheHit: number; cacheMiss: number; cacheWrite?: number; cost: number }): void {
+type UsageCell = NonNullable<UsageStats['byDayModels']>[string][string]
+
+function addCell(target: CellAgg, cell: UsageCell): void {
+  if (cell.searchCalls) {
+    target.searchCalls = (target.searchCalls ?? 0) + cell.searchCalls
+    if (target.searchCostCny !== null) target.searchCostCny = cell.searchCostCny == null ? null : (target.searchCostCny ?? 0) + cell.searchCostCny
+  }
   target.calls += cell.calls
   target.input += cell.input
   target.output += cell.output
@@ -57,7 +66,15 @@ function addCell(target: CellAgg, cell: { calls: number; input: number; output: 
 }
 
 /** 从目标聚合里扣掉一段用量（目标字段允许缺省——旧快照无 cacheWrite）。 */
-function subAgg(target: { calls: number; input: number; output: number; cacheHit: number; cacheMiss: number; cacheWrite?: number; cost: number }, agg: CellAgg): void {
+function subAgg(target: UsageCell, agg: CellAgg): void {
+  if (agg.searchCalls && target.searchCalls !== undefined) {
+    target.searchCalls = Math.max(0, target.searchCalls - agg.searchCalls)
+    if (target.searchCostCny !== undefined) {
+      if (!target.searchCalls) target.searchCostCny = 0
+      else if (target.searchCostCny === null || agg.searchCostCny == null) target.searchCostCny = null
+      else target.searchCostCny = Math.max(0, target.searchCostCny - agg.searchCostCny)
+    }
+  }
   target.calls -= agg.calls
   target.input -= agg.input
   target.output -= agg.output
@@ -76,9 +93,11 @@ export function channelUsageOf(stats: UsageStats): readonly ChannelUsage[] {
   const sites = stats.byDayModelsSite
   if (sites === undefined) return []
   const buckets = new Map<string, CellAgg>()
+  const incomplete = new Set<string>()
   for (const models of Object.values(sites)) {
-    for (const bucketsOfModel of Object.values(models)) {
+    for (const [model, bucketsOfModel] of Object.entries(models)) {
       for (const [siteKey, cell] of Object.entries(bucketsOfModel)) {
+        if (incompleteChannelCost(channelKindOf(siteKey, stats.channelStatus), cell, stats.byModel[model]?.plan)) incomplete.add(siteKey)
         const agg = buckets.get(siteKey) ?? emptyAgg()
         addCell(agg, cell)
         buckets.set(siteKey, agg)
@@ -94,6 +113,7 @@ export function channelUsageOf(stats: UsageStats): readonly ChannelUsage[] {
       cacheHit: agg.cacheHit,
       cacheMiss: agg.cacheMiss,
       cost: agg.cost,
+      costIncomplete: incomplete.has(siteKey),
     }))
     .sort((a, b) => (b.cost !== a.cost ? b.cost - a.cost : a.siteKey.localeCompare(b.siteKey)))
 }
@@ -110,6 +130,7 @@ export interface ChannelGroup {
   /** 组内 token 合计（输入 + 输出）。 */
   tokens: number
   cost: number
+  costIncomplete: boolean
 }
 
 /**
@@ -122,14 +143,15 @@ export function groupChannelsByName(
   rows: readonly ChannelUsage[],
   nameOf: (siteKey: string) => string,
 ): readonly ChannelGroup[] {
-  const groups = new Map<string, { siteKeys: string[]; calls: number; tokens: number; cost: number }>()
+  const groups = new Map<string, { siteKeys: string[]; calls: number; tokens: number; cost: number; costIncomplete: boolean }>()
   for (const row of rows) {
     const name = nameOf(row.siteKey)
-    const group = groups.get(name) ?? { siteKeys: [], calls: 0, tokens: 0, cost: 0 }
+    const group = groups.get(name) ?? { siteKeys: [], calls: 0, tokens: 0, cost: 0, costIncomplete: false }
     group.siteKeys.push(row.siteKey)
     group.calls += row.calls
     group.tokens += row.input + row.output
     group.cost += row.cost
+    group.costIncomplete ||= row.costIncomplete === true
     groups.set(name, group)
   }
   return [...groups.entries()]
@@ -257,8 +279,7 @@ export function filterStatsByChannels(stats: UsageStats, hidden: ReadonlySet<str
     bySite[siteKey] = cell
   }
 
-  // total：扣掉隐藏通道的可归属用量（reasoning / 搜索估算 / 官方口径等无通道
-  // 维度的字段保持全量——界面标注该口径差）。
+  // total：扣掉隐藏通道的可归属用量（含可归属的搜索次数与估值）。
   const total = { ...stats.total }
   subAgg(total, hiddenTotal)
 
