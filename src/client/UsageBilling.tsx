@@ -91,7 +91,7 @@ import { UsageHeatmap, type HeatmapDay } from './heatmap.tsx'
 import { flagAnomalies, type AnomalyFlag } from './anomaly.ts'
 import { dayRowsCsv, downloadText, exportFileName, sessionRowsCsv, siteRowsCsv } from './export.ts'
 import type { createBillingBudgetStore } from './budget-store.ts'
-import { EMPTY_MODEL_BUDGETS, EMPTY_MODEL_TIER_ALERT_DAYS } from './budget-store.ts'
+import { DEFAULT_BALANCE_NOTIFY, EMPTY_MODEL_BUDGETS, EMPTY_MODEL_TIER_ALERT_DAYS } from './budget-store.ts'
 import { newPriceDraft, planPriceSave, samePrice, validPriceText, type PriceDraft } from './price-drafts.ts'
 import { priceIdentity, priceOptions, useConfiguredPrices } from './price-picker.ts'
 import { pickerPrice, convertFromCny,
@@ -753,6 +753,10 @@ interface BillingDashboardProps {
   monthModelCost: Record<string, number>
   /** U-3 按模型预算更新（value ≤ 0 = 移除限额）。 */
   onModelBudget: (key: string, value: number) => void
+  /** 余额不足系统通知开关（issue #155）：由父组件从 store 读下传，缺键 = 开。 */
+  balanceNotify: boolean
+  /** 余额不足系统通知开关更新（父组件写回 store）。 */
+  onBalanceNotify: (on: boolean) => void
   /** 峰谷提醒偏好（由父组件从 localStorage 读下传）。 */
   peakConfig: PeakAlertConfig
   /** 峰谷提醒偏好更新（父组件持久化）。 */
@@ -1174,7 +1178,7 @@ function ChannelVisibilityCell({ prefs, onPrefs, groups, t, money }: {
 function BillingDashboard({
   stats, statsError, onScheduleSaved, t, onClose, embeddedSettings = false, embeddedPanel = false, userPrices, onUserPrices, health, balances, reconcile, quotas, relayQuotas, currency, onCurrency, language, onLanguage, turns,
   renderSlot, budgetEnabled, budgetAmount, onToggleBudget, onBudgetAmount,
-  modelBudgets, monthModelCost, onModelBudget,
+  modelBudgets, monthModelCost, onModelBudget, balanceNotify, onBalanceNotify,
   peakConfig, onPeakConfig, onPreviewPeak, floatPrefs, onFloatPrefs, cardPrefs, onCardPrefs, displayPlacement, onDisplayPlacement, leftPanelAvailable, recoveryEntryAvailable, sitePrefs, onSitePrefs, channelPrefs, onChannelPrefs, channelGroups,
   liveCostPrefs, onLiveCostPrefs, quickQueuePrefs, onQuickQueuePrefs, quotasStale, balanceStale, navigateToSession, sessionTitleOf,
 }: BillingDashboardProps): React.ReactNode {
@@ -3068,6 +3072,33 @@ function BillingDashboard({
                 )}
               </section>
 
+              {/* 余额不足提醒（issue #155）：归在「提醒」分区、紧跟峰谷切换提醒。
+                  这里只管**系统通知**的开关——关的是通知，各通道的余额与可用天数
+                  照常显示在「账单」里。 */}
+              <section hidden={settingsSectionHiddenBy('alert')} className={css.setCard} data-testid="billing-balance-alert-settings">
+                <div className={css.setCardHead}>
+                  <div className={css.setCardMeta}>
+                    <h3 className={css.setCardTitle}>{t('balanceAlert')}<HelpTip label={t('balanceAlertHint')} t={t} /></h3>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={balanceNotify}
+                    aria-label={t('balanceAlert')}
+                    data-testid="billing-balance-alert-toggle"
+                    className={clsx(css.switch, balanceNotify && css.switchOn)}
+                    onClick={() => { onBalanceNotify(!balanceNotify) }}
+                  >
+                    <span className={css.switchKnob} />
+                  </button>
+                </div>
+                <p className={css.setCardDesc} data-testid="billing-balance-alert-desc">
+                  {balanceNotify ? t('balanceAlertOnDesc') : t('balanceAlertOffDesc')}
+                  {' '}
+                  {t('balanceAlertThreshold').replace('{amount}', money(stats.lowBalanceThreshold ?? DEFAULT_LOW_BALANCE_THRESHOLD))}
+                </p>
+              </section>
+
               {/* 3. 功能开关：三个纯显隐/工具开关聚合为一行三列（usage_stats 工具 /
                   平价消耗胶囊 / 中转站列表），缩短设置页纵向长度。 */}
               <section hidden={settingsSectionHiddenBy('display')} className={css.setCard} data-testid="billing-toggle-setting" id="settings-display">
@@ -4421,7 +4452,7 @@ function walletStatus(row: ProviderBalance, t: (key: UsageBillingKey) => string)
 const SETTINGS_KEYWORDS = {
   'display-pref': ['显示', '密度', '动效', '紧凑', '舒适', '克制', '丰富', 'display', 'density', 'motion', 'compact', 'comfortable'],
   budget: ['预算', '金额', '本月', '花费', '进度', 'budget', 'amount', 'spend', 'progress'],
-  alert: ['峰谷', '峰', '谷', '提醒', '通知', '预览', '切换', 'peak', 'off-peak', 'alert', 'notify', 'preview'],
+  alert: ['峰谷', '峰', '谷', '提醒', '通知', '预览', '切换', '余额', '不足', 'peak', 'off-peak', 'alert', 'notify', 'preview', 'balance', 'low'],
   display: ['usage_stats', '工具', '即时代费', '胶囊', '中转站', '站点', '隐藏', '低谷', '队列', 'relay', 'site', 'live', 'cost', 'hide', 'queue', 'off-peak'],
   'display-extra': ['悬浮', '订阅', '计费卡', '指标', '环比', '主数字', '侧栏', '入口', '位置', '左侧', '底部', '均显示', '隐藏', '通道', '可见', 'float', 'subscription', 'card', 'metric', 'delta', 'sidebar', 'trigger', 'placement', 'left', 'footer', 'panel', 'both', 'hidden', 'channel', 'visibility'],
   advanced: ['自定义', '单价', '价格', '低谷', 'custom', 'price'],
@@ -4992,8 +5023,11 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
   }, [nowMs, lastTierSwitchAt, peakConfig, currentChannel, currentRule, queuedForAlert, queueSummaryReady, actions, t])
 
   // 余额不足告警：任一提供方余额低于阈值（折算人民币）时每天提醒一次；
-  // 与预算开关无关——余额是硬性约束，无论是否开启预算都要提醒。
+  // 与预算开关无关——余额是硬性约束，无论是否开启预算都要提醒。用户可以在
+  // 设置「提醒」分区关掉**系统通知**（issue #155）：关的只是通知，各通道的余额与
+  // 可用天数照常显示在「账单」里。缺键兜底同 modelBudgets（rehydrate 整体替换不合并 init）。
   const lastBalanceAlertDay = useStore(s => s.lastBalanceAlertDay)
+  const balanceNotify = useStore(s => s.balanceNotify ?? DEFAULT_BALANCE_NOTIFY)
   // U-3 按模型预算：预算表 + 提醒标记；本月每模型消耗（用户价重估口径）。
   // 两个字段是 v1.6.0 新增：宿主 store 引擎 rehydrate 按整体替换恢复持久化状态
   // （不与 init() 合并），v1.5.x 老状态缺这两键时读到 undefined，渲染/effect
@@ -5022,6 +5056,10 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
   }, [balances, displayStats.lowBalanceThreshold, displayStats.byDay, today])
   useEffect(() => {
     if (lowBalanceRow === undefined) return
+    // 通知关着（issue #155）：整条路径不走，也不写「今天已提醒」——规则只有一条
+    //（开着 + 不足 + 今天没提醒过 → 提醒）。服务端的跨实例认领（issue #44）是
+    // 第二道按天去重：当天已经弹过的，重新打开也不会再弹。
+    if (!balanceNotify) return
     if (lastBalanceAlertDay === today) return
     actions.markBalanceAlerted(today)
     if (!notifyAllowed()) return
@@ -5032,7 +5070,7 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
     // 通知发送失败（部分平台限制）不影响标记：当天不再重试，避免轮询轰炸。
     // 认领失败 = 另一实例刚发过当日余额提醒，本实例跳过（issue #44）。
     notifyAcrossInstances(`balance:${today}`, () => { new Notification(t('balance'), { body }) })
-  }, [lowBalanceRow, lastBalanceAlertDay, today, actions, t])
+  }, [lowBalanceRow, lastBalanceAlertDay, today, balanceNotify, actions, t])
 
   // U-3 按模型预算分档提醒：任一模型本月消耗跨 80% / 100% 时桌面通知
   // （每模型每档每天最多一次，跨多档只发最高档；标记与全局预算同套 store）。
@@ -5146,6 +5184,8 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
           modelBudgets={modelBudgets}
           monthModelCost={monthModelCost}
           onModelBudget={actions.setModelBudget}
+          balanceNotify={balanceNotify}
+          onBalanceNotify={actions.setBalanceNotify}
           onToggleBudget={toggleBudget}
           onBudgetAmount={actions.setAmount}
           peakConfig={peakConfig}

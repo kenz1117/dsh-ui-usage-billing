@@ -265,6 +265,11 @@ export type UsageBillingKey =
   | 'peakAlertModeBoth'
   | 'peakAlertWebNotify'
   | 'peakAlertPreview'
+  | 'balanceAlert'
+  | 'balanceAlertHint'
+  | 'balanceAlertOnDesc'
+  | 'balanceAlertOffDesc'
+  | 'balanceAlertThreshold'
   | 'planTypeCode'
   | 'planTypeToken'
   | 'subscriptionFeePerMonth'
@@ -750,6 +755,11 @@ export const zh: Record<UsageBillingKey, string> = {
   'peakAlertModeBoth': '峰与谷都提醒',
   'peakAlertWebNotify': '同时发系统通知',
   'peakAlertPreview': '预览提醒',
+  'balanceAlert': '余额不足提醒',
+  'balanceAlertHint': '任一通道余额低于阈值时发系统通知，每天最多一次（跨过零点后当天再提醒一次）。这里只管系统通知：关掉后，各通道的余额与可用天数照常显示在「账单」里',
+  'balanceAlertOnDesc': '已开启：余额低于阈值时每天提醒一次。',
+  'balanceAlertOffDesc': '已关闭系统通知。余额与可用天数照常显示在「账单」里；重新打开后，若当天还没提醒过且余额仍不足，会立即提醒一次。',
+  'balanceAlertThreshold': '当前阈值 {amount}（由插件配置 lowBalanceThreshold 设定）',
   'planTypeCode': '订阅制',
   'planTypeToken': '按量',
   'subscriptionFeePerMonth': '{amount}/月',
@@ -1240,6 +1250,11 @@ export const en: Record<UsageBillingKey, string> = {
   'peakAlertModeBoth': 'Both',
   'peakAlertWebNotify': 'Also send system notification',
   'peakAlertPreview': 'Preview alert',
+  'balanceAlert': 'Low-balance alert',
+  'balanceAlertHint': 'Sends a system notification while any channel balance is below the threshold, at most once a day (once more after midnight). This switch only governs the notification: when off, each channel\'s balance and days left still show under Bills',
+  'balanceAlertOnDesc': 'On: notifies once a day while a balance is below the threshold.',
+  'balanceAlertOffDesc': 'System notification off. Balances and days left still show under Bills; turning this back on notifies right away if none was sent today and a balance is still low.',
+  'balanceAlertThreshold': 'Current threshold {amount} (set by the plugin config lowBalanceThreshold)',
   'planTypeCode': 'Subscription',
   'planTypeToken': 'Usage',
   'subscriptionFeePerMonth': '{amount}/mo',
