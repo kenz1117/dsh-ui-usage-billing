@@ -130,7 +130,7 @@
 
 ## 🚀 快速开始
 
-当前维护 DSH `0.1.2-alpha.1` ~ `0.3.0-rc.1` 的一份代码。正式版与预览版共享同一兼容矩阵：正式版使用 npm `latest`，预览版使用 `alpha`。当前 `latest` 指向 `1.8.15` 正式版（= `1.8.14` + 已验收的 `1.8.3-alpha.21`：侧栏入口四档形态、低谷队列按来源判档，并含 `1.8.3-alpha.22` 的中转站额度探测排除项）；`alpha` 指向 `1.8.3-alpha.25`（issue #154 快捷入队文案；含宿主 `0.3.0-alpha.1` / `0.3.0-rc.1` 声明，矩阵 44 项）。
+当前维护 DSH `0.1.2-alpha.1` ~ `0.3.0-rc.1` 的一份代码。正式版与预览版共享同一兼容矩阵：正式版使用 npm `latest`，预览版使用 `alpha`。当前 `latest` 指向 `1.8.15` 正式版（= `1.8.14` + 已验收的 `1.8.3-alpha.21`：侧栏入口四档形态、低谷队列按来源判档，并含 `1.8.3-alpha.22` 的中转站额度探测排除项）；`alpha` 指向 `1.8.3-alpha.26`（issue #152 追问：排除项地址归一 + README 配置补缺；含宿主 `0.3.0-alpha.1` / `0.3.0-rc.1` 声明，矩阵 44 项）。
 
 `dsh plugin add` 需要显式 `--profile`，且建议钉具体版本号，避免包管理器的发布冷静期解析到其他版本。当前正式版安装命令：
 
@@ -279,6 +279,7 @@ cost（CNY）= (missInput × p_input + cacheWrite × p_cacheWrite + cacheHit × 
 | `reconcilePath`         | `<harness home>/.dsh-usage-reconcile.json` | 余额差对账基准的绝对路径（默认根同样跟随 `DSH_HOME` / `~/.dsh`）；用官方（仅 DeepSeek 官方方向）余额当日变动与本地账本当日的官方渠道费用做交叉校验，偏差超阈值（0.3 元且 >15%）时提示核对；充值/授信/币种变化重置基准而非告警 |
 | `searchCallEstimateCny` | `0.02`                               | 联网搜索请求（`web/deepseek-search-llm-request`，日志无用量事件）的单次费用估算（人民币元）；设 0 关闭估算（调用仍计数、不计费）                            |
 | `trustedHosts`          | 未设置                                  | 反向代理场景下允许通过 Host 头校验的额外主机名（如 `['llm.example.com']`）；**缺省空 = 与历史版本行为完全一致**。仅在 peer socket 回环校验通过后才参考，只放宽「纵深防御」的第二层；精确主机名匹配（忽略大小写与端口），无后缀 / 通配符语义 |
+| `relayQuotaExclusions`  | 未设置                                  | 中转站额度探测的排除项（issue #152）：每项可写**路由名**（如 `nas`）或 **origin**（如 `http://192.168.1.10:8080`），命中的路由**完全不发探测请求**，也不在「中转站额度」面板里占位。用于只实现 OpenAI 兼容接口、没有余额/额度端点的自建网关——探测必然 404，会持续污染网关日志与错误率告警。地址与路由的 `baseURL` 做同一种归一：把面板里看到的 `http://192.168.1.10:8080/v1` 原样粘进来也命中；**精确匹配**（忽略大小写与路径），不支持通配或后缀，端口或协议不同即不同 origin。**缺省空 = 与历史版本行为完全一致** |
 
 ## 🛠 开发
 
@@ -310,7 +311,7 @@ npm dist-tag add @kenz1117/dsh-ui-usage-billing@<版本> latest  # 正式版
 
 - **权限等级：high**：读取持久会话日志（文件）、访问多厂商官方 / 订阅 / 余额 / 定价 API（网络）、经凭据 seam 读取 `apiKeyEnv`（凭据）、写入 harness home 下的账本、快照与任务队列（持久状态）。插件自身**不含**命令执行 / Shell；仅用户显式入队时才经宿主创建会话并提交 Prompt，Agent 的工具调用仍由宿主原有权限与审批控制。
 - **更新通道：`user-reviewed`**：本插件具备文件 / 网络 / 凭据能力，DSH STORE 采用每次安装需本机人工确认的通道；安装前请复核仓库、固定 Commit、生命周期脚本与影响范围。
-- **兼容范围**：当前 `main` 的正式版与预览版共享同一兼容矩阵，适配 DSH `0.1.2-alpha.1` ~ `0.3.0-rc.1`，共 44 项逐版本声明。当前正式版为 `1.8.15`（npm `latest`，= `1.8.14` + 已验收的 `1.8.3-alpha.21` + `1.8.3-alpha.22`），预览通道为 `1.8.3-alpha.25`（npm `alpha`，issue #154 快捷入队文案）。发行通道与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。Node.js `^22.19.0 || >=24.0.0`。
+- **兼容范围**：当前 `main` 的正式版与预览版共享同一兼容矩阵，适配 DSH `0.1.2-alpha.1` ~ `0.3.0-rc.1`，共 44 项逐版本声明。当前正式版为 `1.8.15`（npm `latest`，= `1.8.14` + 已验收的 `1.8.3-alpha.21` + `1.8.3-alpha.22`），预览通道为 `1.8.3-alpha.26`（npm `alpha`，issue #152 追问：排除项地址归一 + README 配置补缺）。发行通道与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。Node.js `^22.19.0 || >=24.0.0`。
 - **生命周期**：无 `preinstall` / `install` / `postinstall` / `prepare`（安装即用）。
 - **不冒用官方**：仅新增自有 entry id `ui-usage-billing`；对 `@deepseek-ai/dsh-*` 仅为 `peerDependencies` 依赖（不重复安装 / 不替换 / 不遮蔽官方组件），包名使用第三方命名空间 `@kenz1117/*`。
 - **打包产物**：运行文件 `lib/*` 与 `cordis.patch.yml` 已随固定 Commit 提交并声明在 `files`。

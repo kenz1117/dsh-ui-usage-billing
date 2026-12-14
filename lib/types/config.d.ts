@@ -111,6 +111,10 @@ export interface UsageBillingConfig {
      * 每项可写**路由名**（如 `nas`）或 **origin**（如 `http://192.168.1.10:8080`），
      * **精确匹配**、不支持通配或后缀（与 `trustedHosts` 同姿态）。缺省空 = 行为与
      * 此前逐字一致。
+     *
+     * 排除项里的地址与路由的 `baseURL` 走同一种归一（issue #152 追问）：把面板里
+     * 看到的 `http://192.168.1.10:8080/v1` 原样粘进来也命中；端口或协议不同即不同
+     * origin，不会互相误伤。
      */
     relayQuotaExclusions?: string[];
     /**

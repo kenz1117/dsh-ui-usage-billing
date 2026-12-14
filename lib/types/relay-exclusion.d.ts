@@ -14,13 +14,16 @@
  * 排除项是**纯增量**：未配置时行为与此前逐字一致（存量中转站用户不受影响）。
  * 匹配语义刻意保守——**精确匹配**路由名或 origin，不支持通配/后缀：
  * 排除错了会让用户以为额度还在，代价（漏看余额）比多探测一次更大。
+ * 排除项里的地址与路由的 `baseURL` 做同一种 origin 归一，带路径的地址原样粘贴
+ * 也命中；不同端口仍是不同 origin，不会互相误伤。
  */
 /**
  * 该路由是否被排除在额度探测之外。
  *
  * @param route - llm-pi-ai 路由名（如 `nas`）。
  * @param baseURL - 该路由的端点地址。
- * @param exclusions - 用户配置的排除项；每项可写路由名或 origin。
+ * @param exclusions - 用户配置的排除项；每项可写路由名或 origin（带路径的地址
+ *   也行，与 `baseURL` 做同一种归一后再比）。
  * @returns 命中排除项返回 true。
  */
 export declare function isRelayQuotaExcluded(route: string, baseURL: string, exclusions: readonly string[] | undefined): boolean;
