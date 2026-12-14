@@ -63,6 +63,51 @@ describe('中转站额度探测排除项（issue #152）', () => {
   })
 })
 
+describe('排除项的 origin 归一（issue #152 追问）', () => {
+  // 报告者实测：把面板里看到的 `http://192.168.2.13:8080/v1` 原样粘进配置不命中，
+  // 且没有任何提示——表面看就是「配了还在 404」。排除项必须与 baseURL 同一种归一。
+  it('带路径 / 末尾斜杠 / 大小写不同的地址原样粘贴也命中', () => {
+    expect(isRelayQuotaExcluded('nas', NAS_URL, [NAS_URL])).toBe(true)
+    expect(isRelayQuotaExcluded('nas', NAS_URL, ['http://192.168.1.10:8080/'])).toBe(true)
+    expect(isRelayQuotaExcluded('nas', NAS_URL, ['HTTP://192.168.1.10:8080/V1/CHAT/COMPLETIONS'])).toBe(true)
+    expect(isRelayQuotaExcluded('relay', 'https://Relay.Example.COM/v1/chat/completions', ['https://relay.example.com/v1'])).toBe(true)
+  })
+
+  it('归一只丢路径：端口与协议照旧参与比较，不同端口不互相误伤', () => {
+    expect(isRelayQuotaExcluded('nas', NAS_URL, ['http://192.168.1.10:9090/v1'])).toBe(false)
+    expect(isRelayQuotaExcluded('nas', NAS_URL, ['https://192.168.1.10:8080/v1'])).toBe(false)
+    expect(isRelayQuotaExcluded('nas', NAS_URL, ['http://192.168.1.10/v1'])).toBe(false)
+  })
+
+  it('缺协议的地址不猜协议：不归一，也不命中（与此前一致）', () => {
+    expect(isRelayQuotaExcluded('nas', NAS_URL, ['//192.168.1.10:8080/v1'])).toBe(false)
+    expect(isRelayQuotaExcluded('nas', NAS_URL, ['192.168.1.10:8080/v1'])).toBe(false)
+  })
+
+  it('非特殊协议的地址不借 "null" origin 互相误伤', () => {
+    // `new URL('foo://gateway-a').origin` 是字符串 "null"：归一若不设防，
+    // 两条不相干的路由会撞成同一个键 → 一条被排除，另一条跟着消失。
+    expect(isRelayQuotaExcluded('a', 'foo://gateway-a/v1', ['foo://gateway-b/v1'])).toBe(false)
+    // 完全相同的原串仍然命中（原串精确比较不受归一影响）。
+    expect(isRelayQuotaExcluded('a', 'foo://gateway-a/v1', ['foo://gateway-a/v1'])).toBe(true)
+  })
+
+  it('路由名不受归一影响：含冒号的路由名仍按原样精确匹配', () => {
+    // `new URL('my:relay')` 解析得掉（协议 my），归一后必须原样保留，否则路由名匹配失效。
+    expect(isRelayQuotaExcluded('my:relay', NAS_URL, ['my:relay'])).toBe(true)
+    expect(isRelayQuotaExcluded('my:relay', NAS_URL, ['my:other'])).toBe(false)
+  })
+
+  it('候选筛选走同一套归一：按带路径的地址排除，同站路由一并跳过', () => {
+    const selected = selectRelayQuotaCandidates(
+      { nas: { baseURL: NAS_URL }, 'nas-backup': { baseURL: NAS_URL }, relay: { baseURL: RELAY_URL } },
+      (): boolean => false,
+      [NAS_URL],
+    )
+    expect(selected.map(entry => entry.route)).toEqual(['relay'])
+  })
+})
+
 describe('探测候选筛选（issue #152）', () => {
   const providers = {
     // 自建网关：只有 OpenAI 兼容接口，没有额度端点。

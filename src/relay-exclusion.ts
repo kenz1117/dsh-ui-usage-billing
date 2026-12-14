@@ -14,14 +14,23 @@
  * 排除项是**纯增量**：未配置时行为与此前逐字一致（存量中转站用户不受影响）。
  * 匹配语义刻意保守——**精确匹配**路由名或 origin，不支持通配/后缀：
  * 排除错了会让用户以为额度还在，代价（漏看余额）比多探测一次更大。
+ * 排除项里的地址与路由的 `baseURL` 做同一种 origin 归一，带路径的地址原样粘贴
+ * 也命中；不同端口仍是不同 origin，不会互相误伤。
  */
 
-/** 路由的 origin（协议 + 主机 + 端口）；baseURL 非法时原样返回。 */
-function originOf(baseURL: string): string {
+/**
+ * 取地址的 origin（协议 + 主机 + 端口，丢掉路径与末尾斜杠）。
+ *
+ * 解析失败，或协议不是 http(s) 这类特殊协议（此时 `new URL().origin` 是字符串
+ * `"null"`，两个不相干的地址会撞成同一个键）时原样返回：比较的双方要么都是
+ * 归一后的 origin，要么都是原串，不会一边归一一边没有。
+ */
+function originOf(url: string): string {
   try {
-    return new URL(baseURL).origin
+    const { origin } = new URL(url)
+    return origin === 'null' ? url : origin
   } catch {
-    return baseURL
+    return url
   }
 }
 
@@ -30,15 +39,20 @@ function originOf(baseURL: string): string {
  *
  * @param route - llm-pi-ai 路由名（如 `nas`）。
  * @param baseURL - 该路由的端点地址。
- * @param exclusions - 用户配置的排除项；每项可写路由名或 origin。
+ * @param exclusions - 用户配置的排除项；每项可写路由名或 origin（带路径的地址
+ *   也行，与 `baseURL` 做同一种归一后再比）。
  * @returns 命中排除项返回 true。
  */
 export function isRelayQuotaExcluded(route: string, baseURL: string, exclusions: readonly string[] | undefined): boolean {
   if (exclusions === undefined || exclusions.length === 0) return false
   const origin = originOf(baseURL)
   for (const raw of exclusions) {
-    const item = raw.trim()
-    if (item === '') continue
+    const text = raw.trim()
+    if (text === '') continue
+    // 排除项与 baseURL 走同一种归一（issue #152 追问）：把面板里看到的
+    // `http://192.168.2.13:8080/v1` 原样粘进配置也命中——两边都取 origin 再比。
+    // 不是 URL 的条目（路由名、缺协议的地址）原样保留，精确匹配的语义不变。
+    const item = originOf(text)
     // 路由名精确匹配，或 origin 精确匹配（大小写不敏感——origin 的主机名部分
     // 本就不区分大小写，用户按看到的样子写即可）。
     if (item === route) return true
