@@ -22,6 +22,13 @@ export interface BudgetPrefsState {
     modelBudgets: Record<string, number>;
     /** 按模型预算提醒的最后通知日期戳（`${model}:${tier}` → YYYY-MM-DD）：每模型每档每天最多一次。 */
     modelTierAlertDays: Record<string, string>;
+    /**
+     * 余额不足时是否发系统通知（issue #155）。关的只是通知——余额不足的状态仍留在
+     * 界面上。v1.8.3-alpha.27 之前写入的持久化状态没有这一键：宿主 store 引擎
+     * rehydrate 按整体替换恢复（不与 init() 合并），读取点必须就地兜底为
+     * `DEFAULT_BALANCE_NOTIFY`（= 开，与引入开关之前的行为一致）。
+     */
+    balanceNotify: boolean;
 }
 /** 预算偏好的完整写面（组件只能经这些 action 写入）；type 别名以兼容 ActionsDecl 的索引签名约束。 */
 export type BudgetPrefsActions = {
@@ -32,11 +39,14 @@ export type BudgetPrefsActions = {
     markTierSwitchAlerted: (d: BudgetPrefsState, at: number) => void;
     setModelBudget: (d: BudgetPrefsState, key: string, value: number) => void;
     markModelTierAlerted: (d: BudgetPrefsState, marks: readonly string[], day: string) => void;
+    setBalanceNotify: (d: BudgetPrefsState, on: boolean) => void;
 };
 /** 读取兜底：v1.5.x 老持久化状态缺 `modelBudgets` 键（模块级常量，引用稳定不触发重渲染）。 */
 export declare const EMPTY_MODEL_BUDGETS: Readonly<Record<string, number>>;
 /** 读取兜底：v1.5.x 老持久化状态缺 `modelTierAlertDays` 键（同上）。 */
 export declare const EMPTY_MODEL_TIER_ALERT_DAYS: Readonly<Record<string, string>>;
+/** 余额不足系统通知的缺省值：开（老持久化状态缺 `balanceNotify` 键时按此兜底，行为与此前一致）。 */
+export declare const DEFAULT_BALANCE_NOTIFY = true;
 /**
  * Declare the budget-preferences store handle.
  * @returns the store handle for the register call's store seat.
