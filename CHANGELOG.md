@@ -2,11 +2,20 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。条目按版本倒序，只记录用户可感知的变更；完整提交历史见 [GitHub commits](https://github.com/kenz1117/dsh-ui-usage-billing/commits/main)。
 
-当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.3.0-rc.1。当前 `latest` 指向 `1.8.15` 正式版（= `1.8.14` + 已验收的 `1.8.3-alpha.21`：侧栏入口四档形态 issue #148 + 低谷队列按来源判档 issue #143，并含 `1.8.3-alpha.22` 的中转站额度探测排除项 issue #152）；`alpha` 指向 `1.8.3-alpha.27`（issue #155 余额不足系统通知开关；含宿主 `0.3.0-alpha.1` / `0.3.0-rc.1` 声明，矩阵 44 项）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.3.0-rc.2。当前 `latest` 指向 `1.8.15` 正式版（= `1.8.14` + 已验收的 `1.8.3-alpha.21`：侧栏入口四档形态 issue #148 + 低谷队列按来源判档 issue #143，并含 `1.8.3-alpha.22` 的中转站额度探测排除项 issue #152）；`alpha` 指向 `1.8.3-alpha.28`（宿主 `0.3.0-rc.2` 兼容声明——零代码适配，矩阵 45 项；含 `1.8.3-alpha.27` 的 issue #155 余额不足系统通知开关）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
-## 当前版本（1.8.x，适配 DSH 0.1.2-alpha.1 ~ 0.3.0-rc.1）
+## 当前版本（1.8.x，适配 DSH 0.1.2-alpha.1 ~ 0.3.0-rc.2）
 
 > 安装建议钉具体版本号，避免包管理器的发布冷静期解析到其他版本。
+
+### v1.8.3-alpha.28（2026-12-15）
+
+**预览版**：宿主 `0.3.0-rc.2` 兼容声明（issue #158 自动漂移告警）。正式通道仍停 `1.8.15`，本版只走 npm `alpha` 与 GitHub Pre-release。
+
+- **兼容：声明宿主 `0.3.0-rc.2`（矩阵 44 → 45 项），零代码适配**。宿主 `0.3.0-rc.2`（2026-12-14，Pre-release）的变更清单一共四条——Computer Use 可在插件页的「内置插件配置」里开启、经 npm 发布的 Computer Use 辅助程序补签名、兼容旧版 profile 里弃用的 `agents` 配置、修复会话面板展开行为；都不在本插件的依赖面上。逐包比对本插件 pin 的 59 个 `dsh-*` 包（新旧 tarball 各拉一份）：643 个类型声明文件去掉注释与版本串后 **token 级全等**（只有 `dsh-app-boot` 新增一个 `migrate-cua.d.ts`，另 3 个文件只改了注释里的文档路径）；运行时真正变了的只有 `dsh-app-boot/lib/index.js`（启动期的 Computer Use 迁移与旧 profile 兼容，本插件不引用它），其余差异只有构建版本串、注释与 sourcemap——`dsh-api-session-controller`、`dsh-host-webserver`、`dsh-session-persistence`、`dsh-credentials`、`dsh-client-store`、`dsh-client-ui-slots` / `ui-primitives` / `ui-conversation` 等本插件直接消费的包除这三类噪声外**逐字节相同**。
+- devDependencies 59 个 `dsh-*` pin 全部对齐 `0.3.0-rc.2`（cordis 系 `4.2.0` / `1.2.0`、schemastery `3.20.0` 不变），重锁后锁文件 405 个条目不增不减、除这 59 个包外 integrity 零变化；`tsc -b` 零错误，**干净全量重建的产物与 `1.8.3-alpha.27` 逐字节相同**——本版对用户是纯元数据变更，变的只有兼容声明。
+- **体积**：客户端 bundle **421,186 字节（411.3 KiB，自设强线 500 KiB，余量 88.7 KiB）**，与上一版逐字节相同；`lib/index.js` 463,022 字节（不变）。
+- **验收**：1209 用例（113 文件）全绿（依赖已对齐 `0.3.0-rc.2`）/ lint 十五条纪律守卫全绿 / 平台种子校验全绿（参照 tag `dsh-v0.3.0-rc.2`，11 模块一致）/ 兼容矩阵 45 项与目录校验全绿 / API 合同 e2e 9 条全绿。真机（隔离环境，同一批会话日志 + 同一份 provider 配置 + 占位凭据）：宿主 `0.3.0-rc.1`（3095）与 `0.3.0-rc.2`（3098）同时刻 A/B——`usage-stats` 去掉 `updatedAt` / `pluginVersion` 后**逐字段相同**（3,265 次调用、¥25.07964564、49 个会话、逐轮 177 行）；16 次端点请求的状态码逐一相同；浏览器实测（headless Chrome）默认与左侧主面板两种展示位置下 8 个 Tab 的文本量与元素数逐 Tab 相同（唯一差异是队列 Tab 的「距低谷」倒计时分钟数），`⌘⇧D` 开合、`/usage` 命令、左侧主面板成对注册、设置项齐全，控制台零错误。**现场备注**：`POST /api/billing/pricing/refresh` 合同依赖上游价目实时拉取，验收当天上游抖动（直连实测 1.7 ~ 38 秒不等），前两轮 e2e 这一条超过 Playwright 5 秒默认超时而变红，第三轮 9/9 通过；产物与 `1.8.3-alpha.27` 逐字节相同，属上游延迟而非本版回归。
 
 ### v1.8.3-alpha.27（2026-12-14）
 
