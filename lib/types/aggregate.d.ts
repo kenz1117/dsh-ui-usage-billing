@@ -503,6 +503,59 @@ export interface WorkspaceUsageRow {
 export declare const SESSION_ROW_LIMIT = 100;
 /** 每轮费用行的响应封顶：同样控制 payload 体积。 */
 export declare const TURN_ROW_LIMIT = 200;
+/**
+ * 单会话用量切片（issue #157）：与聚合文档**同形**的 total / byModel / byDay /
+ * byDayModels（+ 可选 byDayModelsSite）桶，但只装一个会话（或一族会话）的用量。
+ *
+ * 为什么需要它：聚合发生在宿主进程、按内置目录计价，用户在设置里填的自定义单价
+ * 只存在浏览器 localStorage——客户端拿到 token 桶才能按用户价重估。聚合文档里只有
+ * day×model 维度带桶，会话 / 每轮明细只带宿主算好的 cost；而 `bySession` 按费用
+ * 倒序只下发前 {@link SESSION_ROW_LIMIT} 行，纯自定义价模型的会话在宿主侧费用为
+ * 0、排在末尾，会话数一多连行都被挤掉。切片按会话 id 现取，不受封顶影响；客户端
+ * 把它直接喂给 `recostWithUserPrices`（与仪表盘同一个重估函数，不另写一套）。
+ */
+export interface UsageSlice {
+    total: ModelUsage;
+    byModel: Record<string, ModelUsage>;
+    byDay: Record<string, ModelUsage>;
+    byDayModels: Record<string, Record<string, ModelUsage>>;
+    /** 三维桶（按 origin 绑定自定义价的数据源）；1.0.10 前的账本行没有，此时缺省。 */
+    byDayModelsSite?: Record<string, Record<string, Record<string, ModelUsage>>>;
+}
+/** 一个会话的用量切片：`own` 是本体，`family` 是全部后代子会话合计。 */
+export interface SessionUsageSlice {
+    own: UsageSlice;
+    /** 全部后代子会话合计（多级委派整链）；无后代调用时缺省。 */
+    family?: UsageSlice;
+}
+/** 一轮聚合里的一个会话条目：折叠结果 + 归并标记（子智能体归到哪个父会话）。 */
+interface FoldedSession {
+    id: string;
+    cwd?: string;
+    /** 直接父会话 id（仅子智能体会话携带）。 */
+    subOf?: string;
+    fold: SessionFold;
+    staleLedger?: true;
+}
+/**
+ * 把若干会话折叠合成一份用量切片：合并规则与聚合文档逐条一致（`plan` 与格级
+ * `planCalls` 共用同一对记录函数）。导出供测试：纯函数。
+ * @param folds - 参与合计的会话折叠。
+ * @returns 与聚合文档同形的切片。
+ */
+export declare function usageSliceOf(folds: readonly SessionFold[]): UsageSlice;
+/**
+ * 从一轮聚合的会话条目里取一个会话及其全部后代（多级委派整链）。
+ * 归并规则与 {@link foldSubagentFamilies} 一致：按 `subOf` 建子索引，环引用
+ * （异常数据）按 visited 跳过。导出供测试：纯函数。
+ * @param sessions - 最近一轮聚合的全部会话条目。
+ * @param sessionId - 目标会话 id。
+ * @returns 本体与其后代；目标不在条目里时 undefined。
+ */
+export declare function sessionFamilyOf(sessions: readonly FoldedSession[], sessionId: string): {
+    own: FoldedSession;
+    family: FoldedSession[];
+} | undefined;
 /** 聚合文档的短 TTL（毫秒）：合并密集轮询，TTL 内直接复用上次的合并结果。 */
 export declare const AGGREGATE_TTL_MS = 5000;
 /** 账本落盘节流间隔（毫秒）：保存是 O(会话数) 的全量序列化+原子重写，重度用户
@@ -794,6 +847,16 @@ export interface UsageAggregator {
      * @returns 会话累计；日志与账本均无该会话时 undefined（调用方自行兜底）。
      */
     sessionUsageOf(sessionId: string): Promise<SessionUsageSummary | undefined>;
+    /**
+     * 按会话 id 取该会话（含全部后代子会话）的用量切片（issue #157）。
+     *
+     * 供输入框旁的即时代费条按自定义单价重估：切片带 token 桶，且**不受 bySession
+     * 封顶影响**——聚合文档只下发花费前 {@link SESSION_ROW_LIMIT} 行，宿主侧费用
+     * 为 0 的会话（自定义价模型）排在末尾，会话数一多连行都取不到。
+     * @param sessionId - 会话 id（String(SessionId) 形态，与账本键同口径）。
+     * @returns 本体与后代的切片；该会话没有任何已计入的调用时 undefined（调用方兜底）。
+     */
+    sessionUsageSliceOf(sessionId: string): Promise<SessionUsageSlice | undefined>;
     /**
      * 最近一次**已完成**的聚合文档（不触发新的折叠）。
      *

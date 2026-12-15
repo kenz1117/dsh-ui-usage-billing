@@ -346,6 +346,17 @@ export interface UsageStats {
     /** 插件版本号（服务端读自包 package.json；旧快照缺失）。 */
     pluginVersion?: string;
 }
+/**
+ * 单会话用量切片（与服务端 `UsageSlice` 同形；issue #157）：
+ * `GET /api/billing/session-usage?session=<id>` 按会话 id 下发，桶形状与聚合文档
+ * 一致，可直接喂给 `recostWithUserPrices` 重估。
+ */
+export type UsageSlice = Pick<UsageStats, 'total' | 'byModel' | 'byDay' | 'byDayModels' | 'byDayModelsSite'>;
+/** 一个会话的用量切片：`own` 是本体，`family` 是全部后代子会话合计（无后代时缺省）。 */
+export interface SessionUsageSlice {
+    own: UsageSlice;
+    family?: UsageSlice;
+}
 /** Empty snapshot: shown before (or without) real host data — zeros, never fabricated samples. */
 export declare const EMPTY_STATS: UsageStats;
 //# sourceMappingURL=types.d.ts.map
