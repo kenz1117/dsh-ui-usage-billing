@@ -6,10 +6,10 @@
 
 import type { CatalogModel } from '../pricing.ts'
 import type { ClientPerf } from '../PerfPanel.tsx'
-import type { ProviderBalance, SubscriptionQuota } from '../../pricing-shared.ts'
+import type { PlanTierTokens, ProviderBalance, SubscriptionQuota } from '../../pricing-shared.ts'
 
 // Re-export wire-level types so domain code can import all data shapes from one place.
-export type { ProviderBalance, RelayQuota, SubscriptionQuota } from '../../pricing-shared.ts'
+export type { PlanBenchmarkId, PlanTierTokens, ProviderBalance, ProviderBenchmarkId, RelayQuota, SubscriptionQuota } from '../../pricing-shared.ts'
 
 /** Model-connectivity health reported by the host model directory probe. */
 export interface ModelHealth {
@@ -288,6 +288,8 @@ export interface UsageStats {
     plan?: boolean
     /** 混合格中可确认的订阅调用次数（费用仅来自非订阅调用）。 */
     planCalls?: number
+    /** 订阅调用按实际时刻（峰/谷）拆分的 token 桶，供基准折算对照。 */
+    planTierTokens?: PlanTierTokens
   }>>>
   /**
    * 峰谷分桶（全量逐调用真实判档）：1.0.8 起服务端按调用时刻精确归桶，

@@ -29,6 +29,24 @@ export interface LivePrice {
   cacheWrite?: number
 }
 
+export type PlanBenchmarkId = 'official' | 'opencode-go' | 'opencode' | 'alibaba-cn'
+export type ProviderBenchmarkId = Exclude<PlanBenchmarkId, 'official'>
+
+/** 订阅通道调用按实际时刻（峰/谷）拆分的 token 桶，供客户端按选定基准价折算。 */
+export interface PlanTokenBuckets {
+  input: number
+  output: number
+  cacheHit: number
+  cacheMiss: number
+  cacheWrite: number
+}
+
+/** 订阅套餐三维格（模型×日×站点）附带的峰/谷分档 token 拆分。 */
+export interface PlanTierTokens {
+  peak?: PlanTokenBuckets
+  offPeak?: PlanTokenBuckets
+}
+
 /** Response of `/api/billing/pricing` consumed by the dashboard. */
 export interface LivePricing {
   /** live = at least one fetch succeeded; builtin = full fallback to the catalog. */
@@ -45,6 +63,8 @@ export interface LivePricing {
    * 内置目录未收录」的模型也能计价并出现在费率表。
    */
   extraModels?: readonly ExtraModelPrice[]
+  /** 订阅折算对照基准价（按 models.dev 指定提供方归档，USD / 1M tokens）。 */
+  benchmarkPrices?: Readonly<Partial<Record<ProviderBenchmarkId, Readonly<Record<string, LivePrice>>>>>
   /** 上次价格目录同步完成的本机时间戳（毫秒）；0 = 尚未完成过任何一次同步。 */
   syncedAt?: number
 }

@@ -2672,3 +2672,62 @@ describe('subscriptionMatcher by reference (MiniMax key-based exemption)', () =>
     expect(a).not.toBe(b)
   })
 })
+
+describe('subscription planTierTokens tracking', () => {
+  it('records peak and offPeak token buckets for subscription calls while keeping real cost zero', async () => {
+    // 2026-12-15 为周二：北京时间 10:00 (UTC 02:00) 为高峰，20:00 (UTC 12:00) 为低谷。
+    const peakMs = Date.UTC(2026, 11, 15, 2, 0, 0)
+    const offPeakMs = Date.UTC(2026, 11, 15, 12, 0, 0)
+    const stats = await aggregateUsage(fakePersistence({
+      'sub-s1': [
+        header(1, 'deepseek-v4.1-flash', 'opencode-go'),
+        message(2, peakMs, { inputTokens: 1_000, outputTokens: 200, cacheReadTokens: 3_000, cacheWriteTokens: 0 }),
+        message(3, offPeakMs, { inputTokens: 2_000, outputTokens: 400, cacheReadTokens: 5_000, cacheWriteTokens: 0 }),
+      ],
+    }), {
+      resolveRoutes: () => ({ 'opencode-go': {} }),
+    })
+
+    const siteCell = stats.byDayModelsSite?.[dayStamp(peakMs)]?.flash?.['direct:opencode-go']
+    expect(stats.total.cost).toBe(0)
+    expect(siteCell?.plan).toBe(true)
+    expect(siteCell?.cost).toBe(0)
+    expect(siteCell?.planTierTokens?.peak).toEqual({
+      input: 4_000, output: 200, cacheHit: 3_000, cacheMiss: 1_000, cacheWrite: 0,
+    })
+    expect(siteCell?.planTierTokens?.offPeak).toEqual({
+      input: 7_000, output: 400, cacheHit: 5_000, cacheMiss: 2_000, cacheWrite: 0,
+    })
+  })
+
+  it('backfills planTierTokens from byTier for legacy deleted subscription ledger rows', async () => {
+    const fold = legacyFold()
+    fold.byModel = {
+      flash: { ...emptyUsage(), calls: 2, input: 11_000, output: 600, cacheHit: 8_000, cacheMiss: 3_000, cost: 0 },
+    }
+    fold.byDay = {
+      '2026-12-15': { ...emptyUsage(), calls: 2, input: 11_000, output: 600, cacheHit: 8_000, cacheMiss: 3_000, cost: 0 },
+    }
+    fold.byDayModelsSite = {
+      '2026-12-15': {
+        flash: {
+          'direct:opencode-go': { ...emptyUsage(), calls: 2, input: 11_000, output: 600, cacheHit: 8_000, cacheMiss: 3_000, cost: 0 },
+        },
+      },
+    }
+    fold.byTier = {
+      peak: { ...emptyUsage(), calls: 1, input: 11_000, output: 600, cacheHit: 8_000, cacheMiss: 3_000, cost: 0 },
+    }
+    fold.planCalls = { flash: 2 }
+    fold.planSiteCalls = { '["2026-12-15","flash","direct:opencode-go"]': 2 }
+
+    const { store } = fakeLedgerStore([{ id: 'gone-sub', foldVersion: FOLD_VERSION, fold }])
+    const stats = await aggregateUsage(fakePersistence({}), { ledger: store })
+    const siteCell = stats.byDayModelsSite?.['2026-12-15']?.flash?.['direct:opencode-go']
+    expect(siteCell?.plan).toBe(true)
+    expect(siteCell?.planTierTokens?.peak).toEqual({
+      input: 11_000, output: 600, cacheHit: 8_000, cacheMiss: 3_000, cacheWrite: 0,
+    })
+    expect(siteCell?.planTierTokens?.offPeak).toBeUndefined()
+  })
+})

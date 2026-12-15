@@ -403,10 +403,44 @@ body {
 }
 
 /* 维度标签（当月）：小灰字。 */
+.triggerLabelRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .triggerLabel {
   font-size: 11px;
   line-height: 15px;
   color: var(--ds-t-3);
+  white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.triggerPlanBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 9px;
+  line-height: 14px;
+  font-weight: 600;
+  color: var(--ds-blue);
+  background: color-mix(in srgb, var(--ds-blue) 12%, transparent);
+  white-space: nowrap;
+  flex: none;
+}
+
+.triggerPlanSub {
+  font-size: 10px;
+  line-height: 13px;
+  color: var(--ds-t-3);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   min-width: 0;
   overflow: hidden;
@@ -568,7 +602,9 @@ body {
     transform: none;
   }
   .triggerSpark,
-  .triggerLabel {
+  .triggerLabel,
+  .triggerPlanBadge,
+  .triggerPlanSub {
     display: none;
   }
 }
@@ -764,6 +800,36 @@ body {
   white-space: nowrap;
 }
 .metricValueSuccess { color: var(--ds-green); }
+.popPlanBox {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: var(--ds-r-1);
+  border: 1px solid color-mix(in srgb, var(--ds-blue) 22%, var(--ds-border));
+  background: color-mix(in srgb, var(--ds-blue) 7%, transparent);
+}
+.popPlanHead {
+  font-size: 10px;
+  line-height: 14px;
+  font-weight: 600;
+  color: var(--ds-blue);
+}
+.popPlanRow {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--ds-t-1);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+.popPlanMeta {
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--ds-t-3);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
 .popModel {
   display: flex;
   flex-direction: column;
@@ -1452,6 +1518,15 @@ body {
   color: var(--ds-t-1);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.heroPlanSub {
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--ds-t-3);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -4825,6 +4900,87 @@ span.bandDot { cursor: default; }
   font-size: 11px;
   line-height: 16px;
   color: var(--ds-t-3);
+}
+
+.setDivider {
+  height: 1px;
+  background: var(--ds-border);
+  margin: 2px 0;
+}
+
+/* 订阅套餐四口径折算对比条（设置页即时对比不同平台基准价）。 */
+.planCompareWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.planCompareHead {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--ds-t-3);
+}
+
+.planCompareGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .planCompareGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.planCompareCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-r-1);
+  background: var(--dsb-2);
+  color: var(--ds-t-2);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--ds-t-fast), background-color var(--ds-t-fast);
+}
+
+.planCompareCard:hover {
+  border-color: var(--ds-blue);
+}
+
+.planCompareCardActive {
+  border-color: var(--ds-blue);
+  background: color-mix(in srgb, var(--ds-blue) 10%, transparent);
+  color: var(--ds-t-1);
+}
+
+.planCompareName {
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 600;
+  color: inherit;
+}
+
+.planCompareToday {
+  font-size: 14px;
+  line-height: 18px;
+  font-weight: 700;
+  color: var(--ds-t-1);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.planCompareMeta {
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--ds-t-3);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
 }
 
 .setCardHead {

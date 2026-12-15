@@ -168,6 +168,32 @@ export type UsageBillingKey =
   | 'cardDeltaBadge'
   | 'cardDeltaShow'
   | 'cardDeltaHide'
+  | 'planEstimateTitle'
+  | 'planEstimateHint'
+  | 'planEstimateEnable'
+  | 'planEstimateOn'
+  | 'planEstimateOff'
+  | 'planEstimateBenchmark'
+  | 'planBenchmarkOfficial'
+  | 'planBenchmarkOfficialShort'
+  | 'planBenchmarkOpencodeGo'
+  | 'planBenchmarkOpencodeGoShort'
+  | 'planBenchmarkOpencode'
+  | 'planBenchmarkOpencodeShort'
+  | 'planBenchmarkAlibabaCn'
+  | 'planBenchmarkAlibabaCnShort'
+  | 'planEstimateChannels'
+  | 'planEstimateAllChannels'
+  | 'planEstimateNoChannels'
+  | 'planEstimateCompareToday'
+  | 'planEstimateCompareAll'
+  | 'planEstimateFallbackHint'
+  | 'planQuotaBadge'
+  | 'planQuotaMixedBadge'
+  | 'planPeakOffShort'
+  | 'planPopHeader'
+  | 'planPopCashLine'
+  | 'peakShareWithPlan'
   | 'triggerMonthTokens'
   | 'triggerTodayTokens'
   | 'triggerWeekTokens'
@@ -658,6 +684,32 @@ export const zh: Record<UsageBillingKey, string> = {
   'cardDeltaBadge': '今日环比徽章',
   'cardDeltaShow': '显示',
   'cardDeltaHide': '隐藏',
+  'planEstimateTitle': '订阅套餐按量折算',
+  'planEstimateHint': '按所选按量单价折算订阅套餐额度，方便对比官方 API 与各平台花费；不会改动真实账单支出',
+  'planEstimateEnable': '计入消耗金额统计',
+  'planEstimateOn': '开启',
+  'planEstimateOff': '关闭',
+  'planEstimateBenchmark': '折算价格基准',
+  'planBenchmarkOfficial': '原厂官方 API（默认）',
+  'planBenchmarkOfficialShort': '官网价',
+  'planBenchmarkOpencodeGo': 'OpenCode Go（套餐扣额价）',
+  'planBenchmarkOpencodeGoShort': 'OpenCode Go',
+  'planBenchmarkOpencode': 'OpenCode Console（按量价）',
+  'planBenchmarkOpencodeShort': 'OpenCode 按量',
+  'planBenchmarkAlibabaCn': '阿里云百炼',
+  'planBenchmarkAlibabaCnShort': '阿里云百炼',
+  'planEstimateChannels': '统计的订阅通道',
+  'planEstimateAllChannels': '全部订阅通道',
+  'planEstimateNoChannels': '暂未检测到订阅套餐用量',
+  'planEstimateCompareToday': '今日四口径折算对比',
+  'planEstimateCompareAll': '累计',
+  'planEstimateFallbackHint': '部分模型在该平台未收录，已自动回退原厂官方价：{models}',
+  'planQuotaBadge': '套餐额度',
+  'planQuotaMixedBadge': '含套餐额度',
+  'planPeakOffShort': '峰 {peak} · 谷 {offPeak}',
+  'planPopHeader': '套餐额度折算 · {benchmark}',
+  'planPopCashLine': '实际按量 {cash} + 套餐折算 {plan}',
+  'peakShareWithPlan': '含套餐额度（{benchmark}）',
   'floatNoTargets': '未指定订阅通道，请在设置中勾选要展示的订阅。',
   'floatNoTargetsHint': '暂无可选的订阅通道。',
   'subscriptionsStale': '订阅额度刷新失败，以下为缓存数据',
@@ -1153,6 +1205,32 @@ export const en: Record<UsageBillingKey, string> = {
   'cardDeltaBadge': 'Day-over-day badge',
   'cardDeltaShow': 'Show',
   'cardDeltaHide': 'Hide',
+  'planEstimateTitle': 'Subscription API benchmark',
+  'planEstimateHint': 'Estimate subscription usage at pay-as-you-go API rates to compare providers; never alters actual billed spend',
+  'planEstimateEnable': 'Include in spend display',
+  'planEstimateOn': 'On',
+  'planEstimateOff': 'Off',
+  'planEstimateBenchmark': 'Pricing benchmark',
+  'planBenchmarkOfficial': 'Official API (default)',
+  'planBenchmarkOfficialShort': 'Official',
+  'planBenchmarkOpencodeGo': 'OpenCode Go (plan rate)',
+  'planBenchmarkOpencodeGoShort': 'OpenCode Go',
+  'planBenchmarkOpencode': 'OpenCode Console (PAYG)',
+  'planBenchmarkOpencodeShort': 'OpenCode PAYG',
+  'planBenchmarkAlibabaCn': 'Alibaba Cloud Bailian',
+  'planBenchmarkAlibabaCnShort': 'Bailian',
+  'planEstimateChannels': 'Subscription channels',
+  'planEstimateAllChannels': 'All plans',
+  'planEstimateNoChannels': 'No subscription usage detected yet',
+  'planEstimateCompareToday': 'Today’s 4-way benchmark comparison',
+  'planEstimateCompareAll': 'Total',
+  'planEstimateFallbackHint': 'Models unlisted on this provider fall back to official rates: {models}',
+  'planQuotaBadge': 'Plan quota',
+  'planQuotaMixedBadge': 'Incl. plan',
+  'planPeakOffShort': 'Peak {peak} · Off {offPeak}',
+  'planPopHeader': 'Plan benchmark · {benchmark}',
+  'planPopCashLine': 'Cash {cash} + Plan {plan}',
+  'peakShareWithPlan': 'Incl. plan ({benchmark})',
   'floatNoTargets': 'No subscription selected — pick some in Settings.',
   'floatNoTargetsHint': 'No subscription channel available.',
   'subscriptionsStale': 'Subscription refresh failed — showing cached data',

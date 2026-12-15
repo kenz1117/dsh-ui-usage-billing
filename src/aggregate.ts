@@ -17,12 +17,12 @@ import { accountRoute, type PeakSchedule, type ScheduleHistory } from './peak-sc
 import * as sessionTypes from '@deepseek-ai/dsh-session/types'
 import type { SessionEvent, SessionHeader, SessionId, SessionLogOffset as SessionLogOffsetT } from '@deepseek-ai/dsh-session/types'
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
-import { isPriced, resolveCatalogKey, computeCostAt, modelOf, tierAt, DEFAULT_PEAK_SHARE } from './client/pricing.ts'
+import { isPriced, resolveCatalogKey, computeCostAt, modelOf, tierAt, effectiveTierAt, DEFAULT_PEAK_SHARE } from './client/pricing.ts'
 import { scheduleTier, legacyScheduleSource, addTokens, emptyTokens, addPrice, emptyPrice, priceLedgerTokens, tokenFields, type PeakIndex } from './peak-ledger.ts'
 import type { ModelEntry, TokenUsageBuckets } from './client/pricing.ts'
 import { BUILTIN_MODEL_KEY_ALIASES } from './builtin-catalog.ts'
 import { isSubscriptionProviderId } from './subscriptions.ts'
-import { siteBucketKey, siteKeyParts, type SiteRef } from './pricing-shared.ts'
+import { siteBucketKey, siteKeyParts, type PlanTierTokens, type PlanTokenBuckets, type SiteRef } from './pricing-shared.ts'
 export { siteBucketKey, type SiteRef, type SiteKind } from './pricing-shared.ts'
 
 /** 会话日志偏移：宿主 0.1.2-alpha.4 前的 dsh-session/types 不导出 SessionLogOffset
@@ -295,6 +295,8 @@ export interface ModelUsage {
   officialCalls: number
   /** 走官方渠道的费用（CNY）；三方费用 = cost - officialCost。 */
   officialCost: number
+  /** 仅模型×日×站点三维格携带：订阅调用按实际时刻分出的峰/谷 token 桶，供基准折算对照。 */
+  planTierTokens?: PlanTierTokens
   /**
    * 联网搜索辅助请求的估算调用数（`web/deepseek-search-llm-request`，日志只有
    * 请求无用量事件）；已按每次 `searchCallEstimateCny` 估算计入 `cost`，不计
@@ -436,6 +438,18 @@ function foldModelCall(ctx: CallFoldContext): { entry: ModelEntry | undefined; c
       const miss = usage.inputTokens + write
       addTokens(tokens, { input: hit + miss, output: usage.outputTokens, cacheHit: hit, cacheMiss: miss, cacheWrite: write })
     }
+  }
+  if (subscription && siteBucket !== 'unknown' && entry.tierSemantics !== 'latency') {
+    const hit = usage.cacheReadTokens ?? 0
+    const write = usage.cacheWriteTokens ?? 0
+    const miss = usage.inputTokens + write
+    addPlanTierTokens(siteCell, effectiveTierAt(timeMs), {
+      input: hit + miss,
+      output: usage.outputTokens,
+      cacheHit: hit,
+      cacheMiss: miss,
+      cacheWrite: write,
+    })
   }
   foldUsage(siteCell, usage, modelKey, subscription, timeMs, official, thisCost, unverifiedChannel)
   foldUsage(usageCell(fold.bySite, siteBucket), usage, modelKey, subscription, timeMs, official, thisCost, unverifiedChannel)
@@ -1378,7 +1392,10 @@ export function mergeUsageLedgerDocuments(document: UsageLedgerDocument, existin
 // cacheMiss 按普通输入价计，厂商对写入缓存单独收费时（OpenAI/Anthropic 恒为
 // 输入价 125%）按其官方单价计。两者都改变费用总额，bump 让日志仍在的会话
 // 全量重折补齐；日志已删的行按「历史定格」留在旧口径。
-export const FOLD_VERSION = 24
+// 25：三维格为订阅调用记录按实际时刻拆分的峰/谷 token 桶（`planTierTokens`），
+// 供客户端「订阅套餐按量折算」在官方/OpenCode/阿里云多基准间精确切换与对比；
+// 实付成本 `cost` 仍恒为 0。
+export const FOLD_VERSION = 25
 
 /** 账本里拒读记录的条数上限：防异常环境（大量损坏日志）把账本撑爆；
  *  超限按 Map 插入序保留前 N 条（最早发现的先留，stamp 失效的自然被清理让位）。 */
@@ -1576,7 +1593,29 @@ function reconcileLedgerFold(fold: SessionFold, officialProviderIds: ReadonlySet
   for (const key of fold.unpricedModels) {
     if (isPriced(resolvedKeyOf(key))) repriceKeys.add(key)
   }
-  if (!rekey && repriceKeys.size === 0) return fold
+  // ②b 旧账本行中已豁免计费的订阅格缺失 planTierTokens：按该会话 byTier 实测占比回填一次。
+  let needsPlanBackfill = false
+  for (const [day, models] of fold.byDayModelsSite) {
+    for (const [rawKey, sites] of models) {
+      for (const [site, siteCell] of sites) {
+        if (site === 'unknown' || siteCell.planTierTokens !== undefined || siteCell.calls <= 0 || siteCell.cost !== 0) continue
+        const planCount = fold.planSiteCalls.get(planSiteKey(day, rawKey, site))
+          ?? (fold.planSiteCalls.size === 0 ? (fold.planCalls.get(rawKey) ?? 0) : 0)
+        if (planCount > 0) {
+          needsPlanBackfill = true
+          break
+        }
+      }
+      if (needsPlanBackfill) break
+    }
+    if (needsPlanBackfill) break
+  }
+  if (!rekey && repriceKeys.size === 0 && !needsPlanBackfill) return fold
+
+  const tierPeakWeight = (fold.byTier.get('peak')?.input ?? 0) + (fold.byTier.get('peak')?.output ?? 0)
+  const tierOffWeight = (fold.byTier.get('offPeak')?.input ?? 0) + (fold.byTier.get('offPeak')?.output ?? 0)
+  const tierWeightTotal = tierPeakWeight + tierOffWeight
+  const peakShareRatio = tierWeightTotal > 0 ? tierPeakWeight / tierWeightTotal : undefined
 
   // ③ 重建各桶：模型键归一后同键合并。
   const byModel = new Map<string, ModelUsage>()
@@ -1601,8 +1640,20 @@ function reconcileLedgerFold(fold: SessionFold, officialProviderIds: ReadonlySet
     const target = new Map<string, Map<string, ModelUsage>>()
     for (const [key, sites] of models) {
       const siteTarget = new Map<string, ModelUsage>()
-      for (const [site, cell] of sites) mergeUsageInto(usageCell(siteTarget, site), cell)
       const resolved = resolvedKeyOf(key)
+      const latencyOnly = modelOf(resolved).tierSemantics === 'latency'
+      for (const [site, cell] of sites) {
+        let nextCell = cell
+        if (cell.planTierTokens === undefined && site !== 'unknown' && cell.calls > 0 && cell.cost === 0 && !latencyOnly && peakShareRatio !== undefined) {
+          const planCount = fold.planSiteCalls.get(planSiteKey(day, key, site))
+            ?? (fold.planSiteCalls.size === 0 ? (fold.planCalls.get(key) ?? 0) : 0)
+          if (planCount > 0) {
+            const backfilled = splitPlanTokensByRatio(cell, peakShareRatio)
+            if (backfilled !== undefined) nextCell = { ...cell, planTierTokens: backfilled }
+          }
+        }
+        mergeUsageInto(usageCell(siteTarget, site), nextCell)
+      }
       const existing = target.get(resolved)
       if (existing === undefined) {
         target.set(resolved, siteTarget)
@@ -2366,6 +2417,51 @@ function perfSampleOf(state: StepPerf, model: string, outputTokens: number, endT
   }
 }
 
+/** 把一次订阅调用的 token 增量写入 `planTierTokens[tier]`。 */
+function addPlanTierTokens(target: ModelUsage, tier: 'peak' | 'offPeak', buckets: PlanTokenBuckets): void {
+  const holder = target.planTierTokens ??= {}
+  const prev = holder[tier]
+  if (prev === undefined) {
+    holder[tier] = { ...buckets }
+    return
+  }
+  prev.input += buckets.input
+  prev.output += buckets.output
+  prev.cacheHit += buckets.cacheHit
+  prev.cacheMiss += buckets.cacheMiss
+  prev.cacheWrite += buckets.cacheWrite
+}
+
+/** 合并两份 `planTierTokens`（总是拷贝新桶，不共享或修改源对象）。 */
+function mergePlanTierTokens(acc: ModelUsage, source: PlanTierTokens | undefined): void {
+  if (source === undefined) return
+  if (source.peak !== undefined) addPlanTierTokens(acc, 'peak', source.peak)
+  if (source.offPeak !== undefined) addPlanTierTokens(acc, 'offPeak', source.offPeak)
+}
+
+/** 按会话 `byTier` 实测占比为旧账本订阅格拆分近似 `planTierTokens`（保持各桶总和守恒）。 */
+function splitPlanTokensByRatio(cell: ModelUsage, peakRatio: number): PlanTierTokens | undefined {
+  if (cell.input === 0 && cell.output === 0) return undefined
+  const clamped = Math.max(0, Math.min(1, peakRatio))
+  const split = (total: number): [number, number] => {
+    const p = Math.round(total * clamped)
+    return [p, total - p]
+  }
+  const [pInput, oInput] = split(cell.input)
+  const [pOutput, oOutput] = split(cell.output)
+  const [pHit, oHit] = split(cell.cacheHit)
+  const [pMiss, oMiss] = split(cell.cacheMiss)
+  const [pWrite, oWrite] = split(cell.cacheWrite ?? 0)
+  const result: PlanTierTokens = {}
+  if (pInput > 0 || pOutput > 0 || pHit > 0 || pMiss > 0 || pWrite > 0) {
+    result.peak = { input: pInput, output: pOutput, cacheHit: pHit, cacheMiss: pMiss, cacheWrite: pWrite }
+  }
+  if (oInput > 0 || oOutput > 0 || oHit > 0 || oMiss > 0 || oWrite > 0) {
+    result.offPeak = { input: oInput, output: oOutput, cacheHit: oHit, cacheMiss: oMiss, cacheWrite: oWrite }
+  }
+  return result.peak !== undefined || result.offPeak !== undefined ? result : undefined
+}
+
 /** Accumulate one ModelUsage into another (merge step of the incremental aggregator). */
 function mergeUsageInto(acc: ModelUsage, cell: ModelUsage): void {
   acc.calls += cell.calls
@@ -2381,6 +2477,7 @@ function mergeUsageInto(acc: ModelUsage, cell: ModelUsage): void {
   acc.officialCost += cell.officialCost
   // 旧快照无 searchCalls 维度：只在来源确实携带时才落字段（保持缺省语义）。
   if (cell.searchCalls !== undefined) acc.searchCalls = (acc.searchCalls ?? 0) + cell.searchCalls
+  mergePlanTierTokens(acc, cell.planTierTokens)
 }
 
 /** 分位数（0..1）：先拷贝排序，再线性插值；空数组返回 0。 */

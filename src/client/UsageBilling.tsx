@@ -39,6 +39,11 @@ import {
   QUICK_QUEUE_PREF_EVENT,
   subscribeBillingCardPrefs,
   loadBillingCardPrefs,
+  loadPlanEstimatePrefs,
+  savePlanEstimatePrefs,
+  subscribePlanEstimatePrefs,
+  PLAN_BENCHMARK_IDS,
+  type PlanEstimatePrefs,
   loadKpiRange,
   loadKpiCustomRange,
   type KpiCustomRange,
@@ -82,6 +87,7 @@ import {
   type SiteListPrefs,
   type UserPriceMap,
 } from './usage-billing-settings.ts'
+import { summarizePlanEstimates, type PlanEstimateSummary } from './domain/plan-benchmark.ts'
 import { TrendChart, type TrendMetric, type TrendPoint } from './TrendChart.tsx'
 import { PerfPanel } from './PerfPanel.tsx'
 import { PluginInfoCard } from './PluginInfoCard.tsx'
@@ -99,7 +105,7 @@ import { pickerPrice, convertFromCny,
   formatMoney, formatPercent, formatSwitchCountdown, formatTokens, formatUnitPrice, getRateInfo, isPromoActive,
   localDayStamp, modelOf, rateChannelOf, tierAt, type CostCurrency, type TokenUsageBuckets,
 } from './pricing.ts'
-import type { ProviderBalance, ReconcileNotice, RelayQuota } from '../pricing-shared.ts'
+import type { PlanBenchmarkId, ProviderBalance, ReconcileNotice, RelayQuota } from '../pricing-shared.ts'
 import type { SubscriptionQuota } from '../pricing-shared.ts'
 import { DEEPSEEK_PLATFORM_ROUTE } from '../pricing-shared.ts'
 import { NS, zh, en, type UsageBillingKey } from './locales.ts'
@@ -287,6 +293,10 @@ function UsageBillingTrigger(
     budgetPressure: 'none' | 'warn' | 'over'
     /** 取数失败原因（issue #119）：非空时速览卡显示「读取失败」而不是一片 0。 */
     statsError?: string
+    /** 订阅套餐折算偏好与汇总（仅启用时注入到触发卡与速览窗展示）。 */
+    planEstimatePrefs: PlanEstimatePrefs
+    planSummary: PlanEstimateSummary
+    cashCosts: { today: number; week: number; month: number }
   },
 ): React.ReactNode {
   // 币种跟随仪表盘选择：与 heatmap / round-chart / TrendChart 同一句式，先换算再格式化。
@@ -294,8 +304,20 @@ function UsageBillingTrigger(
   const {
     wide, t, onOpen, monthCost, todayCost, weekCost, days, vendorStatus, dash,
     floatPrefs, subscriptions, cardPrefs, monthTokens, todayTokens, weekTokens, budgetPressure, deltaPct = 0,
-    statsError,
+    statsError, planEstimatePrefs, planSummary, cashCosts,
   } = props
+  const activePlanSpan = cardPrefs.span === 'day'
+    ? planSummary.today
+    : cardPrefs.span === 'week'
+      ? planSummary.week
+      : planSummary.month
+  const activeCashSpan = cardPrefs.span === 'day'
+    ? cashCosts.today
+    : cardPrefs.span === 'week'
+      ? cashCosts.week
+      : cashCosts.month
+  const showPlanOnCard = planEstimatePrefs.enabled && !cardPrefs.metric.startsWith('tokens') && activePlanSpan.total > 0
+  const planBenchmarkShort = t(PLAN_BENCHMARK_LABEL_KEYS[planEstimatePrefs.benchmark].short)
 
   // 「指定订阅卡」浮窗：可用订阅列表 + 当前展示索引（每次一张，可前后切换）。
   const targetSubs = useMemo(
@@ -517,10 +539,17 @@ function UsageBillingTrigger(
             副行删除（issue #47 反馈：只显示一个值）。tokens 视角：无币符，K/M/B 缩写。 */}
         <span className={css.triggerMain}>
           <span className={css.triggerPrimary}>
-            <span className={css.triggerLabel}>
-              {tokenView
-                ? (cardPrefs.span === 'day' ? t('triggerTodayTokens') : cardPrefs.span === 'week' ? t('triggerWeekTokens') : t('triggerMonthTokens'))
-                : (cardPrefs.span === 'day' ? t('triggerToday') : cardPrefs.span === 'week' ? t('weekCost') : t('triggerMonth'))}
+            <span className={css.triggerLabelRow}>
+              <span className={css.triggerLabel}>
+                {tokenView
+                  ? (cardPrefs.span === 'day' ? t('triggerTodayTokens') : cardPrefs.span === 'week' ? t('triggerWeekTokens') : t('triggerMonthTokens'))
+                  : (cardPrefs.span === 'day' ? t('triggerToday') : cardPrefs.span === 'week' ? t('weekCost') : t('triggerMonth'))}
+              </span>
+              {showPlanOnCard && (
+                <span className={css.triggerPlanBadge} data-testid="billing-trigger-plan-badge">
+                  {t(activeCashSpan > 0 ? 'planQuotaMixedBadge' : 'planQuotaBadge')}
+                </span>
+              )}
             </span>
             {(() => {
               const spanValue = cardPrefs.span === 'day'
@@ -541,6 +570,13 @@ function UsageBillingTrigger(
                     <span className={css.triggerYen} aria-hidden="true">{money(spanValue).charAt(0)}</span>
                     <span className={css.triggerMetric} data-testid="billing-trigger-span-money">{money(spanValue).slice(1)}</span>
                   </span>
+                  {showPlanOnCard && (
+                    <span className={css.triggerPlanSub} data-testid="billing-trigger-plan-sub">
+                      {planBenchmarkShort} · {t('planPeakOffShort')
+                        .replace('{peak}', money(activePlanSpan.peak))
+                        .replace('{offPeak}', money(activePlanSpan.offPeak))}
+                    </span>
+                  )}
                   {/* 涨跌徽章：设置里「今日环比」开关（issue #93）+ 非 zero delta 才显示 */}
                   {cardPrefs.showDelta && deltaValue !== 0 && (
                     <span
@@ -653,6 +689,23 @@ function UsageBillingTrigger(
                 </span>
               </span>
             </span>
+            {planEstimatePrefs.enabled && (planSummary.today.total > 0 || planSummary.month.total > 0) && (
+              <span className={css.popPlanBox} data-testid="billing-trigger-pop-plan">
+                <span className={css.popPlanHead}>
+                  {t('planPopHeader').replace('{benchmark}', planBenchmarkShort)}
+                </span>
+                <span className={css.popPlanRow}>
+                  {t('planPopCashLine')
+                    .replace('{cash}', money(cashCosts.today))
+                    .replace('{plan}', money(planSummary.today.total))}
+                </span>
+                <span className={css.popPlanMeta}>
+                  {t('planPeakOffShort')
+                    .replace('{peak}', money(planSummary.today.peak))
+                    .replace('{offPeak}', money(planSummary.today.offPeak))}
+                </span>
+              </span>
+            )}
             <span className={css.popModel}>
               <span className={css.popModelLabel}>
                 {t('popTodayModel')} · {t(cardPrefs.span === 'day' ? 'cardSpanDay' : cardPrefs.span === 'week' ? 'cardSpanWeek' : 'cardSpanMonth')}
@@ -804,6 +857,10 @@ interface BillingDashboardProps {
    * 会话 id 短码——没有这个能力也不影响队列其余功能。
    */
   sessionTitleOf?: (sessionId: string) => string | undefined
+  /** 订阅套餐折算偏好、更新器与汇总数据。 */
+  planEstimatePrefs: PlanEstimatePrefs
+  onPlanEstimatePrefs: (next: PlanEstimatePrefs) => void
+  planSummary: PlanEstimateSummary
 }
 
 /**
@@ -1181,6 +1238,7 @@ function BillingDashboard({
   modelBudgets, monthModelCost, onModelBudget, balanceNotify, onBalanceNotify,
   peakConfig, onPeakConfig, onPreviewPeak, floatPrefs, onFloatPrefs, cardPrefs, onCardPrefs, displayPlacement, onDisplayPlacement, leftPanelAvailable, recoveryEntryAvailable, sitePrefs, onSitePrefs, channelPrefs, onChannelPrefs, channelGroups,
   liveCostPrefs, onLiveCostPrefs, quickQueuePrefs, onQuickQueuePrefs, quotasStale, balanceStale, navigateToSession, sessionTitleOf,
+  planEstimatePrefs, onPlanEstimatePrefs, planSummary,
 }: BillingDashboardProps): React.ReactNode {
   const dashboardRoot = useRef<HTMLDivElement>(null)
   const dashboardBody = useRef<HTMLDivElement>(null)
@@ -1573,12 +1631,25 @@ function BillingDashboard({
     [turns],
   )
 
-  // 峰谷费用分摊：服务端全量逐调用判档的 byTier（1.0.8 起）；旧快照缺失时不渲染峰谷条。
-  const peakShare = { peak: stats.byTier?.peak.cost ?? 0, offPeak: stats.byTier?.offPeak.cost ?? 0 }
+  // 峰谷费用分摊：服务端全量逐调用判档的 byTier（1.0.8 起）；开启订阅折算后叠加套餐按实际时刻分出的峰/谷金额。
+  const planPeak = planEstimatePrefs.enabled ? planSummary.all.peak : 0
+  const planOffPeak = planEstimatePrefs.enabled ? planSummary.all.offPeak : 0
+  const peakShare = {
+    peak: (stats.byTier?.peak.cost ?? 0) + planPeak,
+    offPeak: (stats.byTier?.offPeak.cost ?? 0) + planOffPeak,
+  }
 
-  // 挪谷省钱额：峰时费用若全部按低谷单价（高峰的一半）计，可省下的金额。
-  // 仅峰谷分档模型受影响；保守按峰时费用的一半计（与官方 2x 刊例一致）。
-  const offPeakSavings = peakShare.peak / 2
+  // 挪谷省钱额：峰时费用若全部按低谷单价计，可省下的金额；官方分档按峰时折半或按套餐实算省额。
+  const offPeakSavings = ((stats.byTier?.peak.cost ?? 0) / 2) + (planEstimatePrefs.enabled ? planSummary.all.peakSavings : 0)
+
+  // 设置页四口径实时横向对比：基于同一份 stats 与当前通道筛选，切基准前即可并排预览金额。
+  const planCompareSummaries = useMemo(
+    () => PLAN_BENCHMARK_IDS.map(id => ({
+      id,
+      summary: summarizePlanEstimates(stats, { benchmark: id, sites: planEstimatePrefs.sites }, localDayStamp()),
+    })),
+    [stats, planEstimatePrefs.sites, planSummary],
+  )
 
   // A1: 日均消耗（最近 7 天）——余额列据此估算可用天数；无消耗记录时 0（不显示天数）。
   const dailyBurn = dailyBurnRate(byDay, localDayStamp())
@@ -1841,6 +1912,10 @@ function BillingDashboard({
           const uncatalogued = entry.key === 'other'
           // 未收录模型保留 id 反推的品牌（行内徽标/副标），不再决定分组。
           const provider = uncatalogued ? providerFromModelKey(modelKey) ?? entry.provider : entry.provider
+          const planSiteMap = providersTodayOnly ? planSummary.todayBySiteModel : planSummary.bySiteModel
+          const planEstimated = planEstimatePrefs.enabled && cell.allPlan
+            ? planSiteMap[siteKey]?.[modelKey]?.total
+            : undefined
           return {
             key: modelKey,
             name: uncatalogued ? modelKey : entry.name,
@@ -1850,8 +1925,8 @@ function BillingDashboard({
             input: cell.input,
             output: cell.output,
             cacheHitRate: cell.cacheHit + cell.cacheMiss > 0 ? (cell.cacheHit / (cell.cacheHit + cell.cacheMiss)) * 100 : 0,
-            // 目录价预估：订阅通道行即「套餐内预估开销」，按量行即未重估前的目录口径。
-            estimated: unknownChannel ? 0 : computeCost(entry, { input: cell.input, cacheHit: cell.cacheHit, cacheMiss: cell.cacheMiss, cacheWrite: cell.cacheWrite, output: cell.output }),
+            // 目录价预估：开启套餐折算时复用选定基准的真实峰谷结果，关闭时沿用默认目录口径。
+            estimated: unknownChannel ? 0 : (planEstimated ?? computeCost(entry, { input: cell.input, cacheHit: cell.cacheHit, cacheMiss: cell.cacheMiss, cacheWrite: cell.cacheWrite, output: cell.output })),
             plan: cell.allPlan,
             ...(cell.cost > 0 ? { actual: cell.cost } : {}),
             uncatalogued,
@@ -1971,7 +2046,7 @@ function BillingDashboard({
         if (a.models.length === 0) return 1
         return a.name.localeCompare(b.name, 'zh')
       })
-  }, [stats.byDayModelsSite, stats.byModel, quotas, balances, health, lang, t, providersTodayOnly, sitePrefs.hideUnidentified])
+  }, [stats.byDayModelsSite, stats.byModel, quotas, balances, health, lang, t, providersTodayOnly, sitePrefs.hideUnidentified, planEstimatePrefs.enabled, planSummary])
 
   /* v1.5 Tab 徽章数据信号：从已聚合的 providerGroups / stats / pricingSyncedAt 派生。
      放这里是为了引用顺序正确（providerGroups 在 line 2406 才声明）。
@@ -2089,7 +2164,10 @@ function BillingDashboard({
 
   // Range summary for the hero delta.
   const prevDayCost = trend.length >= 2 ? (trend.at(-2)?.cost ?? 0) : 0
-  const deltaPct = prevDayCost > 0 ? ((todayCost - prevDayCost) / prevDayCost) * 100 : 0
+  const heroTodayCost = planEstimatePrefs.enabled ? todayCost + planSummary.today.total : todayCost
+  const heroPrevDayCost = planEstimatePrefs.enabled ? prevDayCost + planSummary.yesterday.total : prevDayCost
+  const deltaPct = heroPrevDayCost > 0 ? ((heroTodayCost - heroPrevDayCost) / heroPrevDayCost) * 100 : 0
+  const planBenchmarkShort = t(PLAN_BENCHMARK_LABEL_KEYS[planEstimatePrefs.benchmark].short)
 
   const dashboard = (
     <div
@@ -2349,13 +2427,28 @@ function BillingDashboard({
                   <div className={css.heroSideItem}>
                     <span className={css.heroSideLabel}>
                       {t('todayCost')}
+                      {planEstimatePrefs.enabled && planSummary.today.total > 0 && (
+                        <>
+                          {' '}
+                          <span className={css.triggerPlanBadge} data-testid="billing-hero-plan-badge">
+                            {t(todayCost > 0 ? 'planQuotaMixedBadge' : 'planQuotaBadge')}
+                          </span>
+                        </>
+                      )}
                     </span>
                     <span className={css.heroSideValue}>
-                      {money(todayCost)}
+                      {money(heroTodayCost)}
                       <span className={clsx(css.delta, deltaPct >= 0 ? css.deltaUp : css.deltaDown)}>
                         {deltaPct >= 0 ? '▲' : '▼'} {Math.abs(deltaPct).toFixed(1)}%
                       </span>
                     </span>
+                    {planEstimatePrefs.enabled && planSummary.today.total > 0 && (
+                      <span className={css.heroPlanSub} data-testid="billing-hero-plan-sub">
+                        {planBenchmarkShort} · {t('planPeakOffShort')
+                          .replace('{peak}', money(planSummary.today.peak))
+                          .replace('{offPeak}', money(planSummary.today.offPeak))}
+                      </span>
+                    )}
                   </div>
                   {monthCostProjected > 0 && (
                     <div className={css.heroSideItem} title={t('monthProjectedHint')}>
@@ -3406,6 +3499,121 @@ function BillingDashboard({
                     </div>
                   </div>
                 </div>
+                <div className={css.setDivider} />
+                <div className={css.setCell} data-testid="billing-plan-estimate-setting">
+                  <div className={css.setCardHead}>
+                    <div className={css.setCardMeta}>
+                      <h3 className={css.setCardTitle}>{t('planEstimateTitle')}<HelpTip label={t('planEstimateHint')} t={t} /></h3>
+                    </div>
+                  </div>
+                  <div className={css.ctlCol}>
+                    <div className={css.ctlRow}>
+                      <span className={css.ctlLabel}>{t('planEstimateEnable')}</span>
+                      <div className={css.ctlGroup} data-testid="billing-plan-estimate-toggle">
+                        <button
+                          type="button"
+                          className={clsx(css.floatModeBtn, planEstimatePrefs.enabled && css.floatModeBtnOn)}
+                          data-testid="billing-plan-estimate-on"
+                          aria-pressed={planEstimatePrefs.enabled}
+                          onClick={() => onPlanEstimatePrefs({ ...planEstimatePrefs, enabled: true })}
+                        >
+                          {t('planEstimateOn')}
+                        </button>
+                        <button
+                          type="button"
+                          className={clsx(css.floatModeBtn, !planEstimatePrefs.enabled && css.floatModeBtnOn)}
+                          data-testid="billing-plan-estimate-off"
+                          aria-pressed={!planEstimatePrefs.enabled}
+                          onClick={() => onPlanEstimatePrefs({ ...planEstimatePrefs, enabled: false })}
+                        >
+                          {t('planEstimateOff')}
+                        </button>
+                      </div>
+                    </div>
+                    <div className={css.ctlRow}>
+                      <span className={css.ctlLabel}>{t('planEstimateBenchmark')}</span>
+                      <div className={css.ctlGroup} data-testid="billing-plan-benchmark">
+                        {PLAN_BENCHMARK_IDS.map((id) => (
+                          <button
+                            key={id}
+                            type="button"
+                            className={clsx(css.floatModeBtn, planEstimatePrefs.benchmark === id && css.floatModeBtnOn)}
+                            data-testid={`billing-plan-benchmark-${id}`}
+                            aria-pressed={planEstimatePrefs.benchmark === id}
+                            onClick={() => onPlanEstimatePrefs({ ...planEstimatePrefs, benchmark: id })}
+                          >
+                            {t(PLAN_BENCHMARK_LABEL_KEYS[id].full)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className={css.planCompareWrap} data-testid="billing-plan-compare">
+                      <span className={css.planCompareHead}>{t('planEstimateCompareToday')}</span>
+                      <div className={css.planCompareGrid}>
+                        {planCompareSummaries.map(({ id, summary }) => (
+                          <button
+                            key={id}
+                            type="button"
+                            className={clsx(css.planCompareCard, planEstimatePrefs.benchmark === id && css.planCompareCardActive)}
+                            data-testid={`billing-plan-compare-${id}`}
+                            onClick={() => onPlanEstimatePrefs({ ...planEstimatePrefs, benchmark: id })}
+                          >
+                            <span className={css.planCompareName}>{t(PLAN_BENCHMARK_LABEL_KEYS[id].short)}</span>
+                            <span className={css.planCompareToday}>{money(summary.today.total)}</span>
+                            <span className={css.planCompareMeta}>
+                              {t('planPeakOffShort').replace('{peak}', money(summary.today.peak)).replace('{offPeak}', money(summary.today.offPeak))}
+                            </span>
+                            <span className={css.planCompareMeta}>
+                              {t('planEstimateCompareAll')} {money(summary.all.total)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {planSummary.fallbackModels.length > 0 && (
+                      <p className={css.setCardDesc} data-testid="billing-plan-fallback-hint">
+                        {t('planEstimateFallbackHint').replace('{models}', planSummary.fallbackModels.join(language === 'zh' ? '、' : ', '))}
+                      </p>
+                    )}
+                    <div className={css.ctlRow}>
+                      <span className={css.ctlLabel}>{t('planEstimateChannels')}</span>
+                      <div className={css.ctlGroup} data-testid="billing-plan-channels">
+                        <button
+                          type="button"
+                          className={clsx(css.floatModeBtn, planEstimatePrefs.sites.length === 0 && css.floatModeBtnOn)}
+                          data-testid="billing-plan-channel-all"
+                          aria-pressed={planEstimatePrefs.sites.length === 0}
+                          onClick={() => onPlanEstimatePrefs({ ...planEstimatePrefs, sites: [] })}
+                        >
+                          {t('planEstimateAllChannels')}
+                        </button>
+                        {planSummary.availableSites.map((siteKey) => {
+                          const selected = planEstimatePrefs.sites.includes(siteKey)
+                          return (
+                            <button
+                              key={siteKey}
+                              type="button"
+                              className={clsx(css.floatModeBtn, selected && css.floatModeBtnOn)}
+                              data-testid={`billing-plan-channel-${siteKey}`}
+                              aria-pressed={selected}
+                              onClick={() => onPlanEstimatePrefs({
+                                ...planEstimatePrefs,
+                                sites: selected
+                                  ? planEstimatePrefs.sites.filter(item => item !== siteKey)
+                                  : [...planEstimatePrefs.sites, siteKey],
+                              })}
+                            >
+                              {channelNameOf(siteKey)}
+                            </button>
+                          )
+                        })}
+                        {planSummary.availableSites.length === 0 && (
+                          <span className={css.setCardDesc}>{t('planEstimateNoChannels')}</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </section>
 
               {/* 5. 自定义单价：set-card——已存价列表 + 新增行；显示层重估，口径差异见说明。 */}
@@ -3524,7 +3732,7 @@ function BillingDashboard({
               )}
 
               {/* 3. 峰谷时段占比：ub-card —— 头部 + 分摊条 + 图例（+ 挪谷省钱提示）。 */}
-              {stats.byTier !== undefined && (() => {
+              {(stats.byTier !== undefined || planPeak + planOffPeak > 0) && (() => {
                 const shareTotal = peakShare.peak + peakShare.offPeak
                 if (shareTotal <= 0) return null
                 const peakPct = (peakShare.peak / shareTotal) * 100
@@ -3536,6 +3744,9 @@ function BillingDashboard({
                       </h3>
                       <span className={css.ubCardSub}>
                         {t('peakSharePerCall')}
+                        {planEstimatePrefs.enabled && planSummary.all.total > 0 && (
+                          <> · {t('peakShareWithPlan').replace('{benchmark}', planBenchmarkShort)}</>
+                        )}
                       </span>
                     </div>
                     <div className={css.shareTrack} data-testid="billing-share-track">
@@ -4447,6 +4658,13 @@ function walletStatus(row: ProviderBalance, t: (key: UsageBillingKey) => string)
   return undefined
 }
 
+const PLAN_BENCHMARK_LABEL_KEYS: Record<PlanBenchmarkId, { full: UsageBillingKey; short: UsageBillingKey }> = {
+  official: { full: 'planBenchmarkOfficial', short: 'planBenchmarkOfficialShort' },
+  'opencode-go': { full: 'planBenchmarkOpencodeGo', short: 'planBenchmarkOpencodeGoShort' },
+  opencode: { full: 'planBenchmarkOpencode', short: 'planBenchmarkOpencodeShort' },
+  'alibaba-cn': { full: 'planBenchmarkAlibabaCn', short: 'planBenchmarkAlibabaCnShort' },
+}
+
 /** U-4 设置页分区关键词：搜索查询对每组分词做大小写不敏感子串匹配，
  *  覆盖分区标题、说明与常见同义词（中英双份，避免依赖当前界面语言）。 */
 const SETTINGS_KEYWORDS = {
@@ -4454,7 +4672,7 @@ const SETTINGS_KEYWORDS = {
   budget: ['预算', '金额', '本月', '花费', '进度', 'budget', 'amount', 'spend', 'progress'],
   alert: ['峰谷', '峰', '谷', '提醒', '通知', '预览', '切换', '余额', '不足', 'peak', 'off-peak', 'alert', 'notify', 'preview', 'balance', 'low'],
   display: ['usage_stats', '工具', '即时代费', '胶囊', '中转站', '站点', '隐藏', '低谷', '队列', 'relay', 'site', 'live', 'cost', 'hide', 'queue', 'off-peak'],
-  'display-extra': ['悬浮', '订阅', '计费卡', '指标', '环比', '主数字', '侧栏', '入口', '位置', '左侧', '底部', '均显示', '隐藏', '通道', '可见', 'float', 'subscription', 'card', 'metric', 'delta', 'sidebar', 'trigger', 'placement', 'left', 'footer', 'panel', 'both', 'hidden', 'channel', 'visibility'],
+  'display-extra': ['悬浮', '订阅', '计费卡', '指标', '环比', '主数字', '侧栏', '入口', '位置', '左侧', '底部', '均显示', '隐藏', '通道', '可见', '套餐', '折算', 'opencode', 'deepseek', '阿里云', '百炼', '官网', '按量', '额度', 'float', 'subscription', 'card', 'metric', 'delta', 'sidebar', 'trigger', 'placement', 'left', 'footer', 'panel', 'both', 'hidden', 'channel', 'visibility', 'plan', 'benchmark', 'official', 'console', 'alibaba', 'estimate'],
   advanced: ['自定义', '单价', '价格', '低谷', 'custom', 'price'],
   about: ['关于', '版本', '作者', '许可', '仓库', 'about', 'version', 'author', 'license', 'repo'],
 } as const
@@ -4674,6 +4892,17 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
     saveBillingCardPrefs(safeNext)
     window.dispatchEvent(new CustomEvent(BILLING_CARD_PREF_EVENT))
   }, [recoveryEntryAvailable])
+  // 订阅套餐按量折算偏好：localStorage 持久化，跨侧栏卡与原生设置页实时同步。
+  const [planEstimatePrefs, setPlanEstimatePrefs] = useState<PlanEstimatePrefs>(() => loadPlanEstimatePrefs())
+  useEffect(() => subscribePlanEstimatePrefs(() => { setPlanEstimatePrefs(loadPlanEstimatePrefs()) }), [])
+  const updatePlanEstimatePrefs = useCallback((next: PlanEstimatePrefs): void => {
+    setPlanEstimatePrefs(next)
+    savePlanEstimatePrefs(next)
+  }, [])
+  const [pricingTick, setPricingTick] = useState(0)
+  const refreshPricingState = useCallback((): void => {
+    void loadLivePricing().then(() => { setPricingTick(n => n + 1) })
+  }, [])
   // 展示位置与卡片形态正交；宿主能力缺失时只改有效表现，不覆盖用户保存的选择。
   const [displayPlacement, setDisplayPlacement] = useState<BillingDisplayPlacement>(() => loadBillingDisplayPlacement())
   const [leftPanelAvailable, setLeftPanelAvailable] = useState(() => readLeftPanelAvailable())
@@ -4792,15 +5021,15 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
   const openDashboard = useCallback(() => {
     // 打开弹窗时先刷新一次统计与定价，避免看到的是上次挂载的旧数据。
     void reloadStats(true)
-    void loadLivePricing()
+    refreshPricingState()
     setOpen(true)
-  }, [reloadStats])
+  }, [reloadStats, refreshPricingState])
 
   // Load stats on mount; also apply the live pricing snapshot in parallel.
   useEffect(() => {
     void reloadStats()
-    void loadLivePricing()
-  }, [reloadStats])
+    refreshPricingState()
+  }, [reloadStats, refreshPricingState])
 
   // 页面可见性：隐藏时暂停常驻轮询（后台标签页不该持续打宿主聚合），恢复
   // 可见时立即补一次刷新再回到节拍。jsdom 之外无 document 的环境视为可见。
@@ -4812,12 +5041,12 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
       // 重新可见：立即补一次（隐藏期间可能错过多个节拍）。
       if (!document.hidden) {
         void reloadStats(true)
-        void loadLivePricing()
+        refreshPricingState()
       }
     }
     document.addEventListener('visibilitychange', onVisibility)
     return () => { document.removeEventListener('visibilitychange', onVisibility) }
-  }, [reloadStats])
+  }, [reloadStats, refreshPricingState])
 
   // 常驻定时刷新统计与定价：左下角触发器与弹窗都保持最新，无需退出重进。
   // 弹窗打开 30s（用户正看，新鲜度优先）；关闭后降到 5 分钟；页面隐藏暂停。
@@ -4825,10 +5054,10 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
     if (!visible) return
     const timer = setInterval(() => {
       void reloadStats()
-      void loadLivePricing()
+      refreshPricingState()
     }, open || embeddedPanel ? STATS_REFRESH_INTERVAL_MS : STATS_REFRESH_CLOSED_MS)
     return () => { clearInterval(timer) }
-  }, [reloadStats, open, embeddedPanel, visible])
+  }, [reloadStats, refreshPricingState, open, embeddedPanel, visible])
 
   // Probe connected models: the sidebar dot turns green when any provider
   // answers its model catalog (live credentials), red when none do. 探活的
@@ -4855,7 +5084,6 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
   yesterday.setDate(yesterday.getDate() - 1)
   const yesterdayKey = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`
   const prevDayCost = displayStats.byDay[yesterdayKey]?.cost ?? 0
-  const deltaPct = prevDayCost > 0 ? ((todayCost - prevDayCost) / prevDayCost) * 100 : 0
   // 触发卡 hover 速览：本周累计 + 近 7 天迷你柱。
   // 「本周」按自然周（周一起算，与标签语义一致，issue #39）：周一时它 ≈ 当日，
   // 不再是「近 7 天」把上周用量卷进来、与当月几乎相等的错位。
@@ -5129,6 +5357,21 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
 
   // 每轮费用明细：服务端按起始时间倒序下发；旧快照缺失时为空数组（面板不出现）。
   const turns: readonly RoundChartRow[] = useMemo(() => stats.byTurn ?? [], [stats.byTurn])
+  const planSummary = useMemo(
+    () => summarizePlanEstimates(displayStats, planEstimatePrefs, today),
+    [displayStats, planEstimatePrefs, today, pricingTick],
+  )
+  const shownTodayCost = planEstimatePrefs.enabled ? todayCost + planSummary.today.total : todayCost
+  const shownWeekCost = planEstimatePrefs.enabled ? weekCost + planSummary.week.total : weekCost
+  const shownMonthCost = planEstimatePrefs.enabled ? monthCost + planSummary.month.total : monthCost
+  const shownPrevDayCost = planEstimatePrefs.enabled ? prevDayCost + planSummary.yesterday.total : prevDayCost
+  const shownDeltaPct = shownPrevDayCost > 0 ? ((shownTodayCost - shownPrevDayCost) / shownPrevDayCost) * 100 : 0
+  const shownLast7 = useMemo(
+    () => (planEstimatePrefs.enabled
+      ? last7.map(item => ({ ...item, cost: item.cost + (planSummary.byDay[item.date]?.total ?? 0) }))
+      : last7),
+    [planEstimatePrefs.enabled, last7, planSummary.byDay],
+  )
 
   return (
     <>
@@ -5138,10 +5381,10 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
           t={t}
           currency={currency}
           onOpen={openDashboard}
-          monthCost={monthCost}
-          todayCost={todayCost}
-          weekCost={weekCost}
-          days={last7}
+          monthCost={shownMonthCost}
+          todayCost={shownTodayCost}
+          weekCost={shownWeekCost}
+          days={shownLast7}
           vendorStatus={vendorStatus}
           dash={dash}
           cardPrefs={effectiveCardPrefs}
@@ -5151,7 +5394,10 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
           floatPrefs={floatPrefs}
           subscriptions={quotas}
           budgetPressure={budgetPressure}
-          deltaPct={deltaPct}
+          deltaPct={shownDeltaPct}
+          planEstimatePrefs={planEstimatePrefs}
+          planSummary={planSummary}
+          cashCosts={{ today: todayCost, week: weekCost, month: monthCost }}
           {...(statsError === undefined ? {} : { statsError })}
         />
       )}
@@ -5210,6 +5456,9 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
           onQuickQueuePrefs={updateQuickQueuePrefs}
           quotasStale={quotasStale}
           balanceStale={balanceStale}
+          planEstimatePrefs={planEstimatePrefs}
+          onPlanEstimatePrefs={updatePlanEstimatePrefs}
+          planSummary={planSummary}
         />
       )}
       {!embeddedPanel && (peakHit !== null || peakPreview !== null) && (
