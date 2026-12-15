@@ -312,6 +312,10 @@ export interface UsageStats {
     cost: number
     startedAt: number
     endedAt?: number
+    /** 该轮包含订阅套餐调用（实付 cost 为 0 时供按基准折算）。 */
+    plan?: boolean
+    /** 订阅通道桶 key。 */
+    planSite?: string
   }[]
   /** 工作区聚合（按 cwd 末级目录）；旧快照可能缺失。 */
   byWorkspace?: readonly {

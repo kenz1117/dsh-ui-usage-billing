@@ -1,10 +1,17 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createElement } from 'react'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import { BUILTIN_MODEL_CATALOG, BUILTIN_MODEL_KEY_ALIASES } from '../src/builtin-catalog.ts'
 import { applyBuiltinCatalog, applyLivePricing, USD_TO_CNY } from '../src/client/pricing.ts'
+import { UsageHeatmap } from '../src/client/heatmap.tsx'
+import { TrendChart } from '../src/client/TrendChart.tsx'
+import { RoundCostChart } from '../src/client/round-chart.tsx'
 import {
   BUILTIN_BENCHMARK_PRICES,
   pricePlanCell,
+  pricePlanTurn,
+  sumPlanRange,
   summarizePlanEstimates,
 } from '../src/client/domain/plan-benchmark.ts'
 import type { UsageStats } from '../src/client/domain/types.ts'
@@ -35,6 +42,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  cleanup()
   applyLivePricing({ source: 'builtin' })
   vi.restoreAllMocks()
 })
@@ -214,5 +222,163 @@ describe('summarizePlanEstimates', () => {
     expect(onlyGo.availableSites).toEqual(['direct:kimi-coding', 'direct:opencode-go'])
     expect(onlyGo.today.total).toBeCloseTo(2.62, 6)
     expect(onlyGo.week.total).toBeCloseTo(3.93, 6)
+    expect(onlyGo.year.total).toBeCloseTo(5.24, 6)
+    expect(onlyGo.byDayModel[today]?.flash).toBeCloseTo(2.62, 6)
+
+    expect(sumPlanRange(onlyGo, today, 'today').total).toBeCloseTo(2.62, 6)
+    expect(sumPlanRange(onlyGo, today, '7d').total).toBeCloseTo(5.24, 6)
+    expect(sumPlanRange(onlyGo, today, 'week').total).toBeCloseTo(3.93, 6)
+    expect(sumPlanRange(onlyGo, today, 'month').total).toBeCloseTo(5.24, 6)
+    expect(sumPlanRange(onlyGo, today, 'all').total).toBeCloseTo(5.24, 6)
+    expect(sumPlanRange(onlyGo, today, 'custom', { start: '2026-12-09', end: '2026-12-14' }).total).toBeCloseTo(2.62, 6)
+  })
+})
+
+describe('pricePlanTurn', () => {
+  it('prices subscription turns by exact peak/offPeak timestamp while leaving cash turns untouched', () => {
+    const stats = emptyStats()
+    const peakMs = new Date(2026, 11, 15, 10, 0, 0).getTime()
+    const offPeakMs = new Date(2026, 11, 15, 20, 0, 0).getTime()
+
+    const peakTurn = pricePlanTurn({
+      model: 'flash',
+      cost: 0,
+      input: 1_000_000,
+      output: 200_000,
+      cacheHit: 500_000,
+      cacheMiss: 500_000,
+      startedAt: peakMs,
+      plan: true,
+      planSite: 'site:https://opencode.ai',
+    }, stats, { benchmark: 'official', sites: [] })
+    expect(peakTurn.isPlan).toBe(true)
+    expect(peakTurn.planCost).toBeCloseTo(2.62, 6)
+
+    const offTurn = pricePlanTurn({
+      model: 'flash',
+      cost: 0,
+      input: 1_000_000,
+      output: 200_000,
+      cacheHit: 500_000,
+      cacheMiss: 500_000,
+      startedAt: offPeakMs,
+      plan: true,
+      planSite: 'site:https://opencode.ai',
+    }, stats, { benchmark: 'official', sites: [] })
+    expect(offTurn.isPlan).toBe(true)
+    expect(offTurn.planCost).toBeCloseTo(1.31, 6)
+
+    // 通道过滤生效时不计入非选中通道的轮次
+    const filteredOut = pricePlanTurn({
+      model: 'flash',
+      cost: 0,
+      input: 1_000_000,
+      output: 200_000,
+      cacheHit: 500_000,
+      cacheMiss: 500_000,
+      startedAt: peakMs,
+      plan: true,
+      planSite: 'site:https://opencode.ai',
+    }, stats, { benchmark: 'official', sites: ['direct:minimax-cn'] })
+    expect(filteredOut).toEqual({ planCost: 0, isPlan: false })
+
+    // 已有现金支出的轮次绝不重复叠加
+    const cashTurn = pricePlanTurn({
+      model: 'flash',
+      cost: 1.5,
+      input: 1_000_000,
+      output: 200_000,
+      cacheHit: 500_000,
+      cacheMiss: 500_000,
+      startedAt: peakMs,
+      plan: true,
+      planSite: 'site:https://opencode.ai',
+    }, stats, { benchmark: 'official', sites: [] })
+    expect(cashTurn).toEqual({ planCost: 0, isPlan: false })
+
+    // 旧快照无 turn.plan 字段时，可从 byDayModelsSite 自动识别
+    stats.byDayModelsSite = {
+      '2026-12-15': {
+        flash: {
+          'site:https://opencode.ai': { calls: 1, input: 1000, output: 200, cacheHit: 0, cacheMiss: 1000, cost: 0, plan: true },
+        },
+      },
+    }
+    const legacyTurn = pricePlanTurn({
+      model: 'flash',
+      cost: 0,
+      input: 1_000_000,
+      output: 200_000,
+      cacheHit: 500_000,
+      cacheMiss: 500_000,
+      startedAt: offPeakMs,
+    }, stats, { benchmark: 'official', sites: [] })
+    expect(legacyTurn.isPlan).toBe(true)
+    expect(legacyTurn.planCost).toBeCloseTo(1.31, 6)
+  })
+})
+
+describe('plan split annotations in heatmap, trend, and round chart', () => {
+  it('renders out-of-plan and in-plan split labels when plan amounts exist', () => {
+    const hm = render(createElement(UsageHeatmap, {
+      days: [
+        { date: '2026-12-15', value: 15.68, cashValue: 0, planValue: 15.68 },
+        { date: '2026-12-14', value: 20, cashValue: 5, planValue: 15 },
+      ],
+      currency: 'cny',
+      now: new Date(2026, 11, 15, 12, 0, 0),
+      t: (k) => k,
+    }))
+    const cells = hm.getAllByTestId('heatmap-cell')
+    const day15 = cells.find(c => c.getAttribute('aria-label')?.startsWith('2026-12-15:'))
+    const day14 = cells.find(c => c.getAttribute('aria-label')?.startsWith('2026-12-14:'))
+    expect(day15?.getAttribute('aria-label')).toContain('（套餐内额度）')
+    expect(day14?.getAttribute('aria-label')).toContain('（套餐外 ¥5.00 · 套餐内 ¥15.0')
+
+    cleanup()
+
+    const tc = render(createElement(TrendChart, {
+      data: [{
+        date: '2026-12-15',
+        cost: 20,
+        calls: 10,
+        byModel: { flash: 20 },
+        cashCost: 5,
+        planCost: 15,
+        planByModel: { flash: 15 },
+      }],
+      models: [{ key: 'flash', name: 'DeepSeek V4.1 Flash', color: '#4f8cff' }],
+      currency: 'cny',
+    }))
+    const svg = tc.container.querySelector('svg')!
+    svg.getBoundingClientRect = () => new DOMRect(0, 0, 680, 220)
+    fireEvent.mouseMove(svg, { clientX: 340, clientY: 110 })
+    expect(tc.container.textContent).toContain('外 ¥5.00 · 内 ¥15.0')
+    expect(tc.container.textContent).toContain('（套餐外 ¥5.00 · 套餐内 ¥15.0')
+
+    cleanup()
+
+    const rc = render(createElement(RoundCostChart, {
+      rounds: [{
+        sessionId: 's1',
+        turn: 1,
+        model: 'flash',
+        cost: 1.31,
+        cashCost: 0,
+        planCost: 1.31,
+        plan: true,
+        input: 1000,
+        output: 200,
+        cacheHit: 500,
+        cacheMiss: 500,
+        startedAt: new Date(2026, 11, 15, 20, 0, 0).getTime(),
+      }],
+      flags: [],
+      currency: 'cny',
+      t: (k) => k,
+      planLabels: { parenBoth: '（套餐外 {cash} · 套餐内 {plan}）', parenOnly: '（套餐内额度）', legend: '浅蓝柱 = 套餐内额度（官网价）' },
+    }))
+    expect(rc.getByTestId('round-bar').getAttribute('title')).toContain('¥1.31（套餐内额度）')
+    expect(rc.getByTestId('rounds-plan-legend').textContent).toContain('浅蓝柱 = 套餐内额度')
   })
 })

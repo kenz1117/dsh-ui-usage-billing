@@ -20,7 +20,7 @@ import {
   resolveCatalogKey,
 } from '../pricing.ts'
 import type { PlanEstimatePrefs } from '../usage-billing-settings.ts'
-import type { UsageStats } from './types.ts'
+import type { AvgCostRange, UsageStats } from './types.ts'
 import { sinceMondayOf } from './week.ts'
 
 /** 内置基准价兜底（models.dev 2026-12 实测单价，USD / 1M tokens）；服务端拉取 live 后优先用 live。 */
@@ -92,8 +92,10 @@ export interface PlanEstimateSummary {
   yesterday: PlanPeriodSummary
   week: PlanPeriodSummary
   month: PlanPeriodSummary
+  year: PlanPeriodSummary
   all: PlanPeriodSummary
   byDay: Readonly<Record<string, PlanSiteModelCost>>
+  byDayModel: Readonly<Record<string, Readonly<Record<string, number>>>>
   bySiteModel: Readonly<Record<string, Readonly<Record<string, PlanSiteModelCost>>>>
   todayBySiteModel: Readonly<Record<string, Readonly<Record<string, PlanSiteModelCost>>>>
   availableSites: readonly string[]
@@ -256,15 +258,18 @@ export function summarizePlanEstimates(
   const availableSiteSet = new Set<string>()
   const siteFilter = prefs.sites.length > 0 ? new Set(prefs.sites) : undefined
   const byDay: Record<string, PlanSiteModelCost> = {}
+  const byDayModel: Record<string, Record<string, number>> = {}
   const bySiteModel: Record<string, Record<string, PlanSiteModelCost>> = {}
   const todayBySiteModel: Record<string, Record<string, PlanSiteModelCost>> = {}
   const fallbackSet = new Set<string>()
   const yesterday = yesterdayStampOf(today)
   const monthPrefix = today.slice(0, 7)
+  const yearPrefix = today.slice(0, 4)
 
   const todaySummary = emptyPeriod()
   const yesterdaySummary = emptyPeriod()
   const monthSummary = emptyPeriod()
+  const yearSummary = emptyPeriod()
   const allSummary = emptyPeriod()
   const dayPeriods: Record<string, PlanPeriodSummary> = {}
 
@@ -294,6 +299,9 @@ export function summarizePlanEstimates(
         dayRow.peak += priced.peak
         dayRow.offPeak += priced.offPeak
 
+        const dayModelRow = byDayModel[day] ??= {}
+        dayModelRow[modelKey] = (dayModelRow[modelKey] ?? 0) + priced.total
+
         const dayPeriod = dayPeriods[day] ??= emptyPeriod()
         addPeriod(dayPeriod, priced, billedCalls)
 
@@ -301,6 +309,7 @@ export function summarizePlanEstimates(
         if (day === today) addPeriod(todaySummary, priced, billedCalls)
         if (day === yesterday) addPeriod(yesterdaySummary, priced, billedCalls)
         if (day.startsWith(monthPrefix)) addPeriod(monthSummary, priced, billedCalls)
+        if (day.startsWith(yearPrefix)) addPeriod(yearSummary, priced, billedCalls)
 
         addSiteModel(bySiteModel, siteKey, modelKey, priced)
         if (day === today) addSiteModel(todayBySiteModel, siteKey, modelKey, priced)
@@ -323,11 +332,125 @@ export function summarizePlanEstimates(
     yesterday: yesterdaySummary,
     week: weekSummary,
     month: monthSummary,
+    year: yearSummary,
     all: allSummary,
     byDay,
+    byDayModel,
     bySiteModel,
     todayBySiteModel,
     availableSites: [...availableSiteSet].sort(),
     fallbackModels: [...fallbackSet].sort(),
   }
+}
+
+/** 按概览 Hero / KPI 选定范围（今日/近7天/本周/本月/累计/自定义）提取订阅套餐折算合计。 */
+export function sumPlanRange(
+  summary: PlanEstimateSummary,
+  today: string,
+  range: AvgCostRange,
+  custom?: { start: string; end: string },
+): PlanSiteModelCost {
+  if (range === 'today') return { total: summary.today.total, peak: summary.today.peak, offPeak: summary.today.offPeak }
+  if (range === 'week') return { total: summary.week.total, peak: summary.week.peak, offPeak: summary.week.offPeak }
+  if (range === 'month') return { total: summary.month.total, peak: summary.month.peak, offPeak: summary.month.offPeak }
+  if (range === 'all') return { total: summary.all.total, peak: summary.all.peak, offPeak: summary.all.offPeak }
+  let start = ''
+  let end = today
+  if (range === '7d') {
+    const d = new Date(`${today}T00:00:00`)
+    if (Number.isFinite(d.getTime())) {
+      d.setDate(d.getDate() - 6)
+      start = localDayStamp(d.getTime())
+    }
+  } else if (custom !== undefined) {
+    start = custom.start
+    end = custom.end
+  }
+  if (start === '' || end === '') return { total: 0, peak: 0, offPeak: 0 }
+  let total = 0
+  let peak = 0
+  let offPeak = 0
+  for (const [date, row] of Object.entries(summary.byDay)) {
+    if (date >= start && date <= end) {
+      total += row.total
+      peak += row.peak
+      offPeak += row.offPeak
+    }
+  }
+  return { total, peak, offPeak }
+}
+
+/** 逐轮折算入参（`byTurn` 行的结构子集）。 */
+export interface PlanTurnInput {
+  model: string
+  cost: number
+  input: number
+  output: number
+  cacheHit: number
+  cacheMiss: number
+  startedAt: number
+  plan?: boolean
+  planSite?: string
+}
+
+/**
+ * 按选定基准折算单轮订阅调用的等价按量花费（精确使用该轮 `startedAt` 判定峰/谷）。
+ * 仅对 `cost === 0` 的订阅轮生效；实际按量付费的轮次返回 `{ planCost: 0, isPlan: false }`。
+ */
+export function pricePlanTurn(
+  turn: PlanTurnInput,
+  stats: UsageStats,
+  prefs: Pick<PlanEstimatePrefs, 'benchmark' | 'sites'>,
+): { planCost: number; isPlan: boolean } {
+  if (turn.cost > 0) return { planCost: 0, isPlan: false }
+  const day = localDayStamp(turn.startedAt)
+  let isPlan = turn.plan === true
+  let site = turn.planSite
+  if (!isPlan) {
+    const resolvedKey = resolveCatalogKey(turn.model)
+    const sites = stats.byDayModelsSite?.[day]?.[turn.model] ?? stats.byDayModelsSite?.[day]?.[resolvedKey]
+    if (sites !== undefined) {
+      const subSites: string[] = []
+      let hasCash = false
+      for (const [siteKey, cell] of Object.entries(sites)) {
+        if (siteKey === 'unknown' || cell.calls <= 0) continue
+        if (cell.cost > 0) {
+          hasCash = true
+          break
+        }
+        const modelPlan = cell.plan === true || (cell.plan === undefined && (stats.byModel?.[turn.model]?.plan === true || stats.byModel?.[resolvedKey]?.plan === true))
+        if (modelPlan) subSites.push(siteKey)
+      }
+      if (!hasCash && subSites.length > 0) {
+        isPlan = true
+        site = subSites[0]
+      }
+    }
+  }
+  if (!isPlan) return { planCost: 0, isPlan: false }
+  if (prefs.sites.length > 0 && site !== undefined && !prefs.sites.includes(site)) {
+    return { planCost: 0, isPlan: false }
+  }
+  const resolved = resolveCatalogKey(turn.model)
+  const latencyOnly = modelOf(resolved, { includeUserPrice: false }).tierSemantics === 'latency'
+  const buckets: PlanTokenBuckets = {
+    input: turn.input,
+    output: turn.output,
+    cacheHit: turn.cacheHit,
+    cacheMiss: turn.cacheMiss,
+    cacheWrite: 0,
+  }
+  const tier = effectiveTierAt(turn.startedAt)
+  const syntheticCell: PlanCellInput = {
+    calls: 1,
+    input: turn.input,
+    output: turn.output,
+    cacheHit: turn.cacheHit,
+    cacheMiss: turn.cacheMiss,
+    cost: 0,
+    plan: true,
+    ...(latencyOnly ? {} : { planTierTokens: tier === 'peak' ? { peak: buckets } : { offPeak: buckets } }),
+  }
+  const priced = pricePlanCell(turn.model, syntheticCell, day, prefs.benchmark)
+  return { planCost: priced.total, isPlan: priced.total > 0 }
 }

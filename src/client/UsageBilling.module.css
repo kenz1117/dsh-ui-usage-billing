@@ -1377,6 +1377,13 @@ body {
   white-space: nowrap;
 }
 
+.heroPlanSplit {
+  color: var(--ds-blue);
+  font-size: 11px;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
 /* 环形余量表：弧 = 剩余预算比例，中心 = 剩余金额 + 标签，下方「已用/总额」读数。
    SVG viewBox 120 等比缩放，表盘 96px 档。 */
 .heroGauge {
@@ -1818,6 +1825,20 @@ body {
 .kpiDeltaFlat {
   color: var(--ds-t-3);
   background: var(--dsb-3);
+}
+
+.kpiPlanBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 9px;
+  line-height: 14px;
+  font-weight: 600;
+  color: var(--ds-blue);
+  background: color-mix(in srgb, var(--ds-blue) 12%, transparent);
+  white-space: nowrap;
+  flex: none;
 }
 
 .kpiSpark {
@@ -2266,6 +2287,13 @@ body {
 .chartTooltipRow strong {
   font-weight: 600;
   color: var(--ds-t-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.chartTooltipPlan {
+  font-size: 10px;
+  color: var(--ds-blue);
+  font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
 }
 
@@ -3999,6 +4027,10 @@ span.bandDot { cursor: default; }
   max-width: 100%;
 }
 
+.roundsBarLabelPlan {
+  color: var(--ds-blue);
+}
+
 /* 柱子生长区：占满标签之外的剩余高度，柱子从底部向上。 */
 .roundsBarWrap {
   flex: 1;
@@ -4012,6 +4044,15 @@ span.bandDot { cursor: default; }
   min-height: 2px;
   border-radius: 2px 2px 0 0;
   background: var(--ds-blue);
+  position: relative;
+}
+
+.roundsBarPlan {
+  width: 100%;
+  min-height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: color-mix(in srgb, var(--ds-blue) 45%, var(--ds-cyan));
+  border-top: 1px dashed var(--ds-blue);
   position: relative;
 }
 
@@ -4036,9 +4077,14 @@ span.bandDot { cursor: default; }
 .roundsAxis {
   display: flex;
   justify-content: space-between;
+  gap: 8px;
   margin-top: 6px;
   font-size: 10px;
   color: var(--ds-t-3);
+}
+
+.roundsPlanLegend {
+  color: var(--ds-blue);
 }
 
 .roundsEmpty {

@@ -2698,6 +2698,8 @@ describe('subscription planTierTokens tracking', () => {
     expect(siteCell?.planTierTokens?.offPeak).toEqual({
       input: 7_000, output: 400, cacheHit: 5_000, cacheMiss: 2_000, cacheWrite: 0,
     })
+    expect(stats.byTurn?.[0]?.plan).toBe(true)
+    expect(stats.byTurn?.[0]?.planSite).toBe('direct:opencode-go')
   })
 
   it('backfills planTierTokens from byTier for legacy deleted subscription ledger rows', async () => {
@@ -2718,6 +2720,9 @@ describe('subscription planTierTokens tracking', () => {
     fold.byTier = {
       peak: { ...emptyUsage(), calls: 1, input: 11_000, output: 600, cacheHit: 8_000, cacheMiss: 3_000, cost: 0 },
     }
+    fold.turns = [
+      { turn: 1, model: 'flash', input: 11_000, output: 600, cacheHit: 8_000, cacheMiss: 3_000, cost: 0, startedAt: Date.UTC(2026, 11, 15, 2, 0, 0) },
+    ]
     fold.planCalls = { flash: 2 }
     fold.planSiteCalls = { '["2026-12-15","flash","direct:opencode-go"]': 2 }
 
@@ -2729,5 +2734,7 @@ describe('subscription planTierTokens tracking', () => {
       input: 11_000, output: 600, cacheHit: 8_000, cacheMiss: 3_000, cacheWrite: 0,
     })
     expect(siteCell?.planTierTokens?.offPeak).toBeUndefined()
+    expect(stats.byTurn?.[0]?.plan).toBe(true)
+    expect(stats.byTurn?.[0]?.planSite).toBe('direct:opencode-go')
   })
 })

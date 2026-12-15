@@ -792,6 +792,10 @@ export interface TurnUsageRow {
   startedAt: number
   /** 轮结束时刻（毫秒）；未结束轮缺失。 */
   endedAt?: number
+  /** 该轮包含订阅套餐通道调用（实际计费 cost 仍为 0，供每轮图按基准折算）。 */
+  plan?: boolean
+  /** 订阅通道桶 key（如 `site:https://opencode.ai` / `direct:opencode-go`）。 */
+  planSite?: string
 }
 
 /** 会话内折叠的每轮行（不含 sessionId，合并时补齐）。 */
@@ -1610,6 +1614,14 @@ function reconcileLedgerFold(fold: SessionFold, officialProviderIds: ReadonlySet
     }
     if (needsPlanBackfill) break
   }
+  if (!needsPlanBackfill) {
+    for (const row of fold.turns) {
+      if (row.cost === 0 && row.plan !== true && inferredTurnPlanSite(fold, dayStamp(row.startedAt), row.model) !== undefined) {
+        needsPlanBackfill = true
+        break
+      }
+    }
+  }
   if (!rekey && repriceKeys.size === 0 && !needsPlanBackfill) return fold
 
   const tierPeakWeight = (fold.byTier.get('peak')?.input ?? 0) + (fold.byTier.get('peak')?.output ?? 0)
@@ -1788,14 +1800,16 @@ function reconcileLedgerFold(fold: SessionFold, officialProviderIds: ReadonlySet
   //（每轮行带真实时刻，比按日估算更准；已计价的轮次不动——其 token 可能混着别的模型）。
   const turns = fold.turns.map(row => {
     const resolved = resolvedKeyOf(row.model)
-    if (!repriceKeys.has(row.model) || row.cost > 0) return { ...row, model: resolved }
     const day = dayStamp(row.startedAt)
+    const backfilledPlanSite = row.cost === 0 && row.plan !== true ? inferredTurnPlanSite(fold, day, row.model) : undefined
+    const withPlan = backfilledPlanSite !== undefined ? { plan: true as const, planSite: backfilledPlanSite } : {}
+    if (!repriceKeys.has(row.model) || row.cost > 0) return { ...row, ...withPlan, model: resolved }
     const sites = fold.byDayModelsSite.get(day)?.get(row.model)
     const onlySite = sites?.size === 1 ? sites.keys().next().value : undefined
     const dayCell = fold.byDayModels.get(day)?.get(row.model)
     const homogeneous = onlySite && sites?.get(onlySite)?.calls === dayCell?.calls
     const source = row.unpricedSource ?? (homogeneous && safeLegacySource(onlySite) ? onlySite : undefined)
-    if (row.unpricedSource === null || (!row.unpricedSource && (fold.planCalls.get(row.model) || onlySite === 'unknown'))) return { ...row, model: resolved }
+    if (row.unpricedSource === null || (!row.unpricedSource && (fold.planCalls.get(row.model) || onlySite === 'unknown'))) return { ...row, ...withPlan, model: resolved }
     const entry = modelOf(resolved)
     const override = scheduleTier(schedule, source, entry, resolved, row.startedAt)
     const cost = computeCostAt(entry, {
@@ -1805,7 +1819,7 @@ function reconcileLedgerFold(fold: SessionFold, officialProviderIds: ReadonlySet
       cacheWrite: 0,
       output: row.output,
     }, row.startedAt, undefined, override)
-    return { ...row, model: resolved, cost, ...(override && { scheduleTier: override }) }
+    return { ...row, ...withPlan, model: resolved, cost, ...(override && { scheduleTier: override }) }
   })
 
   // ⑥ 角色归因：输入/输出侧拆分随补价同步，否则 byRole 合计会小于总费用。
@@ -2006,6 +2020,8 @@ interface TurnState {
   cost: number
   startedAt: number
   endedAt?: number
+  plan?: boolean
+  planSite?: string
 }
 
 /** Get-or-create one turn's accumulation state. */
@@ -2315,6 +2331,10 @@ function foldInto(
     if (thisCost !== undefined && entry !== undefined) {
       state.cost += thisCost
     }
+    if (subscription && siteBucket !== 'unknown') {
+      state.plan = true
+      state.planSite = siteBucket
+    }
     if (state.startedAt === Number.MAX_SAFE_INTEGER) state.startedAt = event.time
     // 性能样本：该 step 的 TTFT / 生成速度 / 总延迟；无效样本不入集。
     // 工具续写步骤无独立 request/header（perfState.requestTime 缺失）时以 step/start 估算。
@@ -2355,6 +2375,8 @@ function refreshTurns(fold: SessionFold, machine: FoldMachine): void {
       cost: state.cost,
       startedAt: state.startedAt === Number.MAX_SAFE_INTEGER ? fold.lastActive : state.startedAt,
       ...(state.endedAt === undefined ? {} : { endedAt: state.endedAt }),
+      ...(state.plan === true ? { plan: true } : {}),
+      ...(state.planSite === undefined ? {} : { planSite: state.planSite }),
     }))
 }
 
@@ -2437,6 +2459,24 @@ function mergePlanTierTokens(acc: ModelUsage, source: PlanTierTokens | undefined
   if (source === undefined) return
   if (source.peak !== undefined) addPlanTierTokens(acc, 'peak', source.peak)
   if (source.offPeak !== undefined) addPlanTierTokens(acc, 'offPeak', source.offPeak)
+}
+
+/** 若旧账本行同日同模型仅有一个订阅通道且无按量实付通道，反推该免费轮次的订阅 siteKey。 */
+function inferredTurnPlanSite(fold: SessionFold, day: string, rawModelKey: string): string | undefined {
+  const sites = fold.byDayModelsSite.get(day)?.get(rawModelKey)
+  if (sites === undefined) return undefined
+  let subSite: string | undefined
+  for (const [site, cell] of sites) {
+    if (site === 'unknown') continue
+    if (cell.cost > 0) return undefined
+    const planCount = fold.planSiteCalls.get(planSiteKey(day, rawModelKey, site))
+      ?? (fold.planSiteCalls.size === 0 ? (fold.planCalls.get(rawModelKey) ?? 0) : 0)
+    if (planCount > 0) {
+      if (subSite !== undefined) return undefined
+      subSite = site
+    }
+  }
+  return subSite
 }
 
 /** 按会话 `byTier` 实测占比为旧账本订阅格拆分近似 `planTierTokens`（保持各桶总和守恒）。 */

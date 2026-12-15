@@ -194,6 +194,12 @@ export type UsageBillingKey =
   | 'planPopHeader'
   | 'planPopCashLine'
   | 'peakShareWithPlan'
+  | 'planSplitBoth'
+  | 'planSplitBothShort'
+  | 'planSplitOnlyShort'
+  | 'planSplitParenBoth'
+  | 'planSplitParenOnly'
+  | 'planRoundLegend'
   | 'triggerMonthTokens'
   | 'triggerTodayTokens'
   | 'triggerWeekTokens'
@@ -704,12 +710,18 @@ export const zh: Record<UsageBillingKey, string> = {
   'planEstimateCompareToday': '今日四口径折算对比',
   'planEstimateCompareAll': '累计',
   'planEstimateFallbackHint': '部分模型在该平台未收录，已自动回退原厂官方价：{models}',
-  'planQuotaBadge': '套餐额度',
-  'planQuotaMixedBadge': '含套餐额度',
+  'planQuotaBadge': '套餐内额度',
+  'planQuotaMixedBadge': '含套餐内额度',
   'planPeakOffShort': '峰 {peak} · 谷 {offPeak}',
   'planPopHeader': '套餐额度折算 · {benchmark}',
-  'planPopCashLine': '实际按量 {cash} + 套餐折算 {plan}',
-  'peakShareWithPlan': '含套餐额度（{benchmark}）',
+  'planPopCashLine': '套餐外 {cash} · 套餐内 {plan}',
+  'peakShareWithPlan': '含套餐内额度（{benchmark}）',
+  'planSplitBoth': '套餐外 {cash} · 套餐内 {plan}',
+  'planSplitBothShort': '外 {cash} · 内 {plan}',
+  'planSplitOnlyShort': '套餐内',
+  'planSplitParenBoth': '（套餐外 {cash} · 套餐内 {plan}）',
+  'planSplitParenOnly': '（套餐内额度）',
+  'planRoundLegend': '浅蓝柱 = 套餐内额度（{benchmark}）',
   'floatNoTargets': '未指定订阅通道，请在设置中勾选要展示的订阅。',
   'floatNoTargetsHint': '暂无可选的订阅通道。',
   'subscriptionsStale': '订阅额度刷新失败，以下为缓存数据',
@@ -1225,12 +1237,18 @@ export const en: Record<UsageBillingKey, string> = {
   'planEstimateCompareToday': 'Today’s 4-way benchmark comparison',
   'planEstimateCompareAll': 'Total',
   'planEstimateFallbackHint': 'Models unlisted on this provider fall back to official rates: {models}',
-  'planQuotaBadge': 'Plan quota',
-  'planQuotaMixedBadge': 'Incl. plan',
+  'planQuotaBadge': 'In-plan quota',
+  'planQuotaMixedBadge': 'Incl. in-plan',
   'planPeakOffShort': 'Peak {peak} · Off {offPeak}',
   'planPopHeader': 'Plan benchmark · {benchmark}',
-  'planPopCashLine': 'Cash {cash} + Plan {plan}',
-  'peakShareWithPlan': 'Incl. plan ({benchmark})',
+  'planPopCashLine': 'Out-of-plan {cash} · In-plan {plan}',
+  'peakShareWithPlan': 'Incl. in-plan ({benchmark})',
+  'planSplitBoth': 'Out-of-plan {cash} · In-plan {plan}',
+  'planSplitBothShort': 'Out {cash} · In {plan}',
+  'planSplitOnlyShort': 'In-plan',
+  'planSplitParenBoth': ' (Out-of-plan {cash} · In-plan {plan})',
+  'planSplitParenOnly': ' (In-plan quota)',
+  'planRoundLegend': 'Soft-blue bar = In-plan quota ({benchmark})',
   'floatNoTargets': 'No subscription selected — pick some in Settings.',
   'floatNoTargetsHint': 'No subscription channel available.',
   'subscriptionsStale': 'Subscription refresh failed — showing cached data',

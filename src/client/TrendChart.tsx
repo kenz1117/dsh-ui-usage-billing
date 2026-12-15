@@ -37,6 +37,12 @@ export interface TrendPoint {
   tokens?: number
   /** Per-model cost that day (stats key → CNY); absent entries plot zero. */
   byModel?: Readonly<Record<string, number>>
+  /** 套餐外（实付按量）当日金额，与 `planCost` 合计时携带。 */
+  cashCost?: number
+  /** 套餐内（折算额度）当日金额。 */
+  planCost?: number
+  /** 各模型当日套餐内折算金额，用于悬停明细标注套餐内/外分账。 */
+  planByModel?: Readonly<Record<string, number>>
 }
 
 /** Fixed viewBox; the SVG scales to its container. */
@@ -87,9 +93,15 @@ export type TrendMetric = 'cost' | 'tokens'
  * @param props.currency - display currency for the cost labels.
  * @param props.metric - `cost` (stacked per-model CNY, default) or `tokens` (single-color total tokens).
  */
-export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost', t }: { data: readonly TrendPoint[]; models?: readonly TrendSeriesModel[]; currency?: CostCurrency; metric?: TrendMetric; t?: (key: 'trendEmpty' | 'trendTotal' | 'calls') => string }): React.ReactNode {
+export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost', t, planLabels }: { data: readonly TrendPoint[]; models?: readonly TrendSeriesModel[]; currency?: CostCurrency; metric?: TrendMetric; t?: (key: 'trendEmpty' | 'trendTotal' | 'calls') => string; planLabels?: { parenBoth: string; parenOnly: string; shortBoth: string; shortOnly: string } }): React.ReactNode {
   // 省略 t 时回落到中文词典，保持既有调用方（含测试）行为不变。
   const tr = t ?? ((key: 'trendEmpty' | 'trendTotal' | 'calls'): string => zh[key])
+  const pLabels = planLabels ?? {
+    parenBoth: zh.planSplitParenBoth,
+    parenOnly: zh.planSplitParenOnly,
+    shortBoth: zh.planSplitBothShort,
+    shortOnly: zh.planSplitOnlyShort,
+  }
   const [hover, setHover] = useState<number | null>(null)
   const money = (cny: number): string => formatMoney(convertFromCny(cny, currency), currency)
   const axisOf = (value: number): string => metric === 'tokens' ? shortNumber(value) : money(value)
@@ -194,6 +206,8 @@ export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost
       {bars.map(bar => {
         // 费用=0 但调用>0 的当天，画一个 1px 高的占位空柱，避免「没柱=没调用」的误解。
         if (bar.value > 0) {
+          const day = metric === 'cost' ? data.find(d => d.date === bar.date) : undefined
+          const purePlan = day !== undefined && (day.planByModel?.[bar.model.key] ?? 0) >= bar.value - 1e-9
           return (
             <rect
               key={`${bar.date}-${bar.model.key}`}
@@ -204,6 +218,7 @@ export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost
               rx={bar.topRounded ? 2 : 0}
               className={bar.model.color === '' ? css.chartBar : css.chartStack}
               style={bar.model.color === '' ? undefined : { fill: bar.model.color }}
+              fillOpacity={purePlan ? 0.78 : undefined}
             />
           )
         }
@@ -300,15 +315,34 @@ export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost
           style={{ left: `${(inner(hover) / W) * 100}%`, top: `${(yCost(activePoint.cost) / H) * 100}%` }}
         >
           <div className={css.chartTooltipDate}>{activePoint.date}</div>
-          {metric !== 'tokens' && models.filter(model => (activePoint.byModel?.[model.key] ?? 0) > 0).map(model => (
-            <div key={model.key} className={css.chartTooltipRow}>
-              <span className={css.chartTooltipSwatch} style={{ background: model.color }} />
-              {model.name} <strong>{money(activePoint.byModel?.[model.key] ?? 0)}</strong>
-            </div>
-          ))}
+          {metric !== 'tokens' && models.filter(model => (activePoint.byModel?.[model.key] ?? 0) > 0).map(model => {
+            const val = activePoint.byModel?.[model.key] ?? 0
+            const pVal = activePoint.planByModel?.[model.key] ?? 0
+            const cVal = Math.max(0, val - pVal)
+            return (
+              <div key={model.key} className={css.chartTooltipRow}>
+                <span className={css.chartTooltipSwatch} style={{ background: model.color }} />
+                {model.name} <strong>{money(val)}</strong>
+                {pVal > 0 && (
+                  <span className={css.chartTooltipPlan}>
+                    ({cVal <= 1e-9
+                      ? pLabels.shortOnly
+                      : pLabels.shortBoth.replace('{cash}', money(cVal)).replace('{plan}', money(pVal))})
+                  </span>
+                )}
+              </div>
+            )
+          })}
           <div className={css.chartTooltipRow}>
             <span className={css.chartLegendBar} />
             {tr('trendTotal')} <strong>{metric === 'tokens' ? shortNumber(activePoint.tokens ?? 0) : money(activePoint.cost)}</strong>
+            {metric !== 'tokens' && (activePoint.planCost ?? 0) > 0 && (
+              <span className={css.chartTooltipPlan}>
+                {(activePoint.cashCost ?? 0) > 0
+                  ? pLabels.parenBoth.replace('{cash}', money(activePoint.cashCost ?? 0)).replace('{plan}', money(activePoint.planCost ?? 0))
+                  : pLabels.parenOnly}
+              </span>
+            )}
           </div>
           <div className={css.chartTooltipRow}>
             <span className={css.chartLegendLine} />
