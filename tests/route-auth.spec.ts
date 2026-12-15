@@ -13,6 +13,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { registerUsageStatsRoute } from '../src/routes/usage-stats.ts'
+import { registerSessionUsageRoute } from '../src/routes/session-usage.ts'
 import { registerBalanceRoute } from '../src/routes/balance.ts'
 import { registerNotifyClaimRoute } from '../src/routes/notify-claim.ts'
 import { registerRelayQuotasRoute } from '../src/routes/relay-quotas.ts'
@@ -53,6 +54,7 @@ function captureRoutes(register: (ctx: Context) => void): CapturedRoute[] {
 
 const REGISTRARS: { name: string; register: (ctx: Context) => void }[] = [
   { name: 'usage-stats', register: (ctx) => registerUsageStatsRoute(ctx, {} as never) },
+  { name: 'session-usage', register: (ctx) => registerSessionUsageRoute(ctx, {} as never) },
   { name: 'balance', register: (ctx) => registerBalanceRoute(ctx, {} as never) },
   { name: 'notify-claim', register: (ctx) => registerNotifyClaimRoute(ctx, {} as never) },
   { name: 'relay-quotas', register: (ctx) => registerRelayQuotasRoute(ctx, {} as never) },
@@ -65,9 +67,9 @@ const REGISTRARS: { name: string; register: (ctx: Context) => void }[] = [
 ]
 
 describe('web route admission (host 0.2.3-alpha.1+)', () => {
-  it('registers twelve routes', () => {
+  it('registers thirteen routes', () => {
     const routes = REGISTRARS.flatMap(registrar => captureRoutes(registrar.register))
-    expect(routes).toHaveLength(12)
+    expect(routes).toHaveLength(13)
     expect(routes.map(route => route.path).sort()).toEqual([
       '/api/billing/balance',
       '/api/billing/notify-claim',
@@ -76,6 +78,7 @@ describe('web route admission (host 0.2.3-alpha.1+)', () => {
       '/api/billing/pricing-models',
       '/api/billing/pricing/refresh',
       '/api/billing/relay-quotas',
+      '/api/billing/session-usage',
       '/api/billing/subscriptions',
       '/api/billing/task-queue',
       '/api/billing/task-queue-summary',

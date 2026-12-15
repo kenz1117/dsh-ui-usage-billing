@@ -46,6 +46,7 @@
     "src/routes/subscriptions.ts",
     "src/routes/relay-quotas.ts",
     "src/routes/usage-stats.ts",
+    "src/routes/session-usage.ts",
     "src/routes/task-queue.ts"
   ],
   "references": []

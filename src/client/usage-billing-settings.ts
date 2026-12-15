@@ -572,9 +572,18 @@ export function loadUserPrices(): UserPriceMap {
   return out
 }
 
-/** 写入用户自定义价。失败静默（展示偏好非关键）。 */
+/**
+ * 自定义价变更事件（issue #157）：仪表盘设置页保存后广播，输入框旁的即时代费条
+ * （另一棵 React 树）据此重读价表并重估「本轮 / 会话」费用。
+ */
+export const USER_PRICES_EVENT = 'dsh.ui-usage-billing.prices-changed'
+
+/** 写入用户自定义价并广播变更。写入失败静默（展示偏好非关键）。 */
 export function saveUserPrices(prices: UserPriceMap): void {
   writeStored(USER_PRICES_STORAGE_KEY, JSON.stringify(prices))
+  if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(USER_PRICES_EVENT))
+  }
 }
 
 /** 性能曲线的指标视角。 */

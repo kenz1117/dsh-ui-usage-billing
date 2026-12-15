@@ -17,19 +17,37 @@
  * tier with a switch countdown (DeepSeek time-of-day pricing), and quota chips
  * for subscription plans running low (≤20% remaining), so cost pressure is
  * visible without opening the dashboard.
+ *
+ * 自定义单价（issue #157）：会话 / 本轮两笔费用按用户在设置里填的自定义单价重估，
+ * 与仪表盘用同一个重估函数。聚合文档的 `bySession` 只有宿主按内置目录算的 cost，
+ * 且按费用封顶 100 行——所以会话累计走单会话端点按会话 id 现取 token 桶
+ * （`sessionCostOfSlice`），本轮费用用 `byTurn` 自带的 token 桶重估。
  */
 
 import { useEffect, useMemo, useState } from 'react'
 import clsx from 'clsx'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { convertFromCny, formatMoney, formatSwitchCountdown, rateChannelOf, type tierCountdown, type CostCurrency } from './pricing.ts'
+import { applyUserPrices, convertFromCny, formatMoney, formatSwitchCountdown, getUserPrices, rateChannelOf, type tierCountdown, type CostCurrency } from './pricing.ts'
 import type { PeakSchedule } from '../peak-schedule.ts'
 import { modelBand, ruleForTurn, scheduleFields, scheduledCountdown, type ScheduledTurn } from './scheduled-band.ts'
 import { fetchBilling } from './api/http.ts'
+import { loadSessionUsage } from './api/session-usage.ts'
+import { recostSliceCost, repriceTurnCost } from './domain/recost.ts'
+import type { SessionUsageSlice } from './domain/types.ts'
 import { bandStateOf } from './band-dot.ts'
 import { loadPeakAlertConfig } from './peak-alert.ts'
-import { CURRENCY_PREF_EVENT, LIVE_COST_BAR_PREF_EVENT, PINNED_MODELS_EVENT, loadCurrency, loadLiveCostBarPrefs, loadPinnedModels } from './usage-billing-settings.ts'
+import {
+  CURRENCY_PREF_EVENT,
+  LIVE_COST_BAR_PREF_EVENT,
+  PINNED_MODELS_EVENT,
+  USER_PRICES_EVENT,
+  USER_PRICES_STORAGE_KEY,
+  loadCurrency,
+  loadLiveCostBarPrefs,
+  loadPinnedModels,
+  loadUserPrices,
+} from './usage-billing-settings.ts'
 import type { LiveCostBarPrefs } from './usage-billing-settings.ts'
 import type { UsageBillingKey } from './locales.ts'
 import { BILLING_ROOT_CLASS } from './constants.ts'
@@ -38,8 +56,23 @@ import css from './UsageBilling.module.css'
 /** The usage-stats shape the composer bar needs (a thin slice, not the whole doc). */
 export interface LiveStats {
   bySession?: readonly { id: string; cost: number; subCost?: number }[]
-  byTurn?: readonly (ScheduledTurn & { sessionId: string; turn: number; cost: number })[]
+  /** 每轮明细：带 token 桶，「本轮」费用据此按自定义单价重估（issue #157）。 */
+  byTurn?: readonly (ScheduledTurn & TurnCostRow)[]
+  /** 本期全部走订阅通道（不计费）的模型键：这些模型的轮次不按用户价重估。 */
+  planModels?: readonly string[]
   peakSchedule?: PeakSchedule
+}
+
+/** 每轮明细里代费条读的字段（`repriceTurnCost` 的输入形状）。 */
+interface TurnCostRow {
+  sessionId: string
+  turn: number
+  model: string
+  cost: number
+  cacheHit: number
+  cacheMiss: number
+  output: number
+  scheduleTier?: 'peak' | 'offPeak'
 }
 
 /** 订阅额度的薄切片（/api/billing/subscriptions 响应的行）。 */
@@ -77,25 +110,52 @@ export function sessionSubCostOf(stats: LiveStats | null, sessionId: string | un
 }
 
 /**
- * 当前轮费用：byTurn 里该会话最新一轮的 cost；缺省为 0。
- * byTurn 服务端按起始时间倒序下发，但求 max(turn) 更稳健（不依赖顺序）。
+ * 当前轮费用：byTurn 里该会话最新一轮的 cost，按自定义单价重估（issue #157）；
+ * 缺省为 0。byTurn 服务端按起始时间倒序下发，但求 max(turn) 更稳健（不依赖顺序）。
  * 导出供测试：纯函数。
  * @param stats - 薄统计切片。
  * @param sessionId - 当前会话 id。
  * @returns 最新一轮费用（人民币元）。
  */
 export function turnCostOf(stats: LiveStats | null, sessionId: string | undefined): number {
-  if (sessionId === undefined || stats?.byTurn === undefined) return 0
-  let latest = 0
-  let latestTurn = -1
-  for (const item of stats.byTurn) {
-    if (item.sessionId !== sessionId) continue
-    if (latestTurn === -1 || item.turn > latestTurn) {
-      latestTurn = item.turn
-      latest = item.cost
-    }
-  }
-  return latest
+  const latest = sessionTurnOf(stats, sessionId)
+  if (latest === undefined) return 0
+  // 与仪表盘逐轮图同一个 repriceTurnCost；订阅通道的模型不计费，不重估。
+  return repriceTurnCost(latest, stats?.planModels?.includes(latest.model) === true).cost
+}
+
+/**
+ * 会话累计（本体 + 后代子智能体）按自定义单价重估（issue #157）。
+ * 有单会话切片时走切片——`recostWithUserPrices` 与仪表盘总览 / 日趋势同一个重估
+ * 函数，且切片按会话 id 现取、不受 bySession 封顶影响；端点不可达时回落聚合文档
+ * 的 bySession 行（宿主目录价，即本端点出现之前的数字）。
+ * 导出供测试：纯函数。
+ * @param slice - 单会话端点的切片（须属于当前会话）；null = 未取到，走回落。
+ * @param stats - 薄统计切片。
+ * @param sessionId - 当前会话 id。
+ * @returns 会话累计费用与其中后代子智能体的部分（人民币元）。
+ */
+export function sessionCostOfSlice(
+  slice: SessionUsageSlice | null,
+  stats: LiveStats | null,
+  sessionId: string | undefined,
+): { cost: number; subCost: number } {
+  if (slice === null) return { cost: sessionCostOf(stats, sessionId), subCost: sessionSubCostOf(stats, sessionId) }
+  const subCost = slice.family === undefined ? 0 : recostSliceCost(slice.family)
+  return { cost: recostSliceCost(slice.own) + subCost, subCost }
+}
+
+/**
+ * 是否要按会话 id 现取单会话切片：配了自定义单价（bySession 行只有宿主目录价），
+ * 或该会话的行被挤出聚合文档的前 100 行（否则会话费用只能显示 0）。
+ * 导出供测试：纯函数（读取当前注入的用户价）。
+ * @param stats - 薄统计切片。
+ * @param sessionId - 当前会话 id。
+ */
+export function needSessionSlice(stats: LiveStats | null, sessionId: string | undefined): boolean {
+  if (getUserPrices() !== undefined) return true
+  if (sessionId === undefined || stats === null) return false
+  return stats.bySession?.some(item => item.id === sessionId) !== true
 }
 
 /**
@@ -155,11 +215,14 @@ async function loadLiveStats(): Promise<LiveStats | null> {
     const text = await response.text()
     const parsed = JSON.parse(text) as unknown
     if (parsed === null || typeof parsed !== 'object') return null
-    const doc = parsed as LiveStats
+    const doc = parsed as LiveStats & { byModel?: Record<string, { plan?: boolean }> }
+    // 订阅通道（不计费）的模型键：这些模型的轮次不按自定义单价重估。
+    const planModels = Object.entries(doc.byModel ?? {}).filter(([, cell]) => cell?.plan === true).map(([key]) => key)
     return {
       ...scheduleFields(doc.peakSchedule),
       ...(Array.isArray(doc.bySession) ? { bySession: doc.bySession } : {}),
       ...(Array.isArray(doc.byTurn) ? { byTurn: doc.byTurn } : {}),
+      ...(planModels.length === 0 ? {} : { planModels }),
     }
   } catch {
     return null
@@ -299,6 +362,35 @@ function useLiveCostPrefs(): { visible: boolean; position: CapsulePosition } {
   return { visible, position }
 }
 
+/**
+ * 自定义单价订阅（issue #157）：价表存在 localStorage，此前只有仪表盘挂载时才注入
+ * 计价层——代费条渲染在弹窗之外，必须自己注入，并跟随设置页的保存动作（同文档
+ * CustomEvent）与其它标签页的改动（storage 事件）重读。返回值只是个版本号：
+ * 重估函数读的是计价层的模块状态，版本号变化才触发重新派生与重新取数。
+ */
+function useUserPrices(): number {
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    // 首次只注入、不升版本：紧随其后的取数 effect 直接带着价表启动。
+    applyUserPrices(loadUserPrices())
+    const reread = (): void => {
+      applyUserPrices(loadUserPrices())
+      setTick(value => value + 1)
+    }
+    // 只认价表自己的键：别的偏好的 storage 事件不该触发一次重新取数。
+    const onStorage = (event: StorageEvent): void => {
+      if (event.key === USER_PRICES_STORAGE_KEY || event.key === null) reread()
+    }
+    window.addEventListener(USER_PRICES_EVENT, reread)
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.removeEventListener(USER_PRICES_EVENT, reread)
+      window.removeEventListener('storage', onStorage)
+    }
+  }, [])
+  return tick
+}
+
 /** 即时代费数据：挂载/会话切换时拉取 + 周期刷新，派生会话/本轮费用、峰谷档与额度预警。
  *  @param active - 调用方实际渲染与否：dock 条与工具行 chip 按位置互斥，
  *  不渲染的座位（渲染 null）不应各跑一条 30s 双端点轮询。 */
@@ -313,8 +405,14 @@ function useLiveCostData(sessionId: SessionId, active: boolean): {
   hasBandPlan: boolean
   current: ScheduledTurn | undefined
   schedule: PeakSchedule | undefined
+  /** 会话累计的数据来源：`slice` = 单会话端点（按自定义价重估）/ `doc` = 聚合文档的
+   *  bySession 行（宿主目录价）。只作诊断标识，界面不展示。 */
+  sessionSource: 'slice' | 'doc'
 } {
+  const pricesTick = useUserPrices()
   const [stats, setStats] = useState<LiveStats | null>(null)
+  // 单会话切片连同它所属的会话 id 一起存：会话切换后旧会话的切片不得被新会话读到。
+  const [sliceState, setSliceState] = useState<{ sessionId: SessionId; slice: SessionUsageSlice | null } | null>(null)
   const [quotas, setQuotas] = useState<readonly QuotaSlice[]>([])
   // 峰谷倒计时独立跳动（30 秒粒度足够，与数据轮询同频但无数据时也刷新）。
   const [nowMs, setNowMs] = useState(() => Date.now())
@@ -336,10 +434,15 @@ function useLiveCostData(sessionId: SessionId, active: boolean): {
       if (inFlight) return
       inFlight = true
       if (!cancelled) setNowMs(Date.now())
-      void Promise.all([loadLiveStats(), loadQuotas()]).then(([data, list]) => {
+      void Promise.all([loadLiveStats(), loadQuotas()]).then(async ([data, list]) => {
         if (cancelled) return
         if (data !== null) setStats(data)
         setQuotas(list)
+        // 单会话切片（issue #157）：配了自定义单价、或该会话的行被挤出 bySession 时
+        // 按会话 id 现取 token 桶。取不到（端点不可达 / 会话还没计入）存 null，
+        // 派生时回落聚合文档的 bySession 行。
+        const slice = data !== null && needSessionSlice(data, sessionId) ? await loadSessionUsage(sessionId) : null
+        if (!cancelled) setSliceState({ sessionId, slice })
       }).catch(() => {
         // 兜底：取数失败已在各自链路里降级，这里只防未处理拒绝。
       }).finally(() => { inFlight = false })
@@ -350,12 +453,17 @@ function useLiveCostData(sessionId: SessionId, active: boolean): {
       cancelled = true
       clearInterval(timer)
     }
-    // sessionId 变化时重新订阅，以对齐当前会话。
-  }, [sessionId, visible, active])
+    // sessionId 变化时重新订阅，以对齐当前会话；自定义单价变化时重取（首次配价
+    // 后会话累计要从 bySession 行切到单会话切片）。
+  }, [sessionId, visible, active, pricesTick])
   // 当前会话累计费用与当前轮费用：由纯函数派生，便于测试。
-  const sessionCost = useMemo(() => sessionCostOf(stats, sessionId), [stats, sessionId])
-  const subCost = useMemo(() => sessionSubCostOf(stats, sessionId), [stats, sessionId])
-  const turnCost = useMemo(() => turnCostOf(stats, sessionId), [stats, sessionId])
+  const slice = sliceState?.sessionId === sessionId ? sliceState.slice : null
+  // 重估读的是计价层的模块状态（用户价），pricesTick 变化必须重新派生。
+  const { cost: sessionCost, subCost } = useMemo(
+    () => sessionCostOfSlice(slice, stats, sessionId),
+    [slice, stats, sessionId, pricesTick],
+  )
+  const turnCost = useMemo(() => turnCostOf(stats, sessionId), [stats, sessionId, pricesTick])
   // 峰谷窗口跟随当前会话最近一轮的模型：DeepSeek 按量分时；智谱模型在持有
   // Z.ai Coding Plan（status ok）时走积分分时；其余模型 null——档位 UI 整段隐藏。
   const chips = useMemo(() => lowQuotaChips(quotas), [quotas])
@@ -364,7 +472,7 @@ function useLiveCostData(sessionId: SessionId, active: boolean): {
   const hasBandPlan = quotas.some(q => q.displayName === 'Z.ai Coding Plan' && q.status === 'ok')
   const channel = rateChannelOf(current?.model, hasBandPlan)
   const tier = useMemo(() => scheduledCountdown(nowMs, channel, ruleForTurn(current, schedule)), [nowMs, channel, current, schedule])
-  return { sessionCost, subCost, turnCost, tier, chips, hasBandPlan, current, schedule }
+  return { sessionCost, subCost, turnCost, tier, chips, hasBandPlan, current, schedule, sessionSource: slice === null ? 'doc' : 'slice' }
 }
 
 /**
@@ -377,7 +485,7 @@ export function LiveCostBar({ sessionId, t, seat, session }: LiveCostBarProps): 
   // 座位与位置偏好互斥：另一座位（以及工具行 chip）此时渲染 null，不各跑轮询。
   // 「上方」座位额外复刻宿主 hero 门控——空白新会话页宿主不出下方 dock，上方同样不出。
   const active = visible && position === seat && !(seat === 'above' && session !== undefined && isBlankPhase(session))
-  const { sessionCost, subCost, turnCost, tier, chips, hasBandPlan, current, schedule } = useLiveCostData(sessionId, active)
+  const { sessionCost, subCost, turnCost, tier, chips, hasBandPlan, current, schedule, sessionSource } = useLiveCostData(sessionId, active)
 
   const currency = useCurrencyPref()
   const money = (cny: number): string => formatMoney(convertFromCny(cny, currency), currency)
@@ -396,6 +504,7 @@ export function LiveCostBar({ sessionId, t, seat, session }: LiveCostBarProps): 
       className={seat === 'above' ? clsx(css.feeBar, css.feeBarAbove, BILLING_ROOT_CLASS) : clsx(css.feeBar, BILLING_ROOT_CLASS)}
       data-testid="billing-live-cost-bar"
       data-seat={seat}
+      data-session-source={sessionSource}
     >
       <PinnedBandDots hasBandPlan={hasBandPlan} current={current} schedule={schedule} />
       {tier !== null && (

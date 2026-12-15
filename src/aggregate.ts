@@ -801,6 +801,121 @@ export const SESSION_ROW_LIMIT = 100
 /** 每轮费用行的响应封顶：同样控制 payload 体积。 */
 export const TURN_ROW_LIMIT = 200
 
+/**
+ * 单会话用量切片（issue #157）：与聚合文档**同形**的 total / byModel / byDay /
+ * byDayModels（+ 可选 byDayModelsSite）桶，但只装一个会话（或一族会话）的用量。
+ *
+ * 为什么需要它：聚合发生在宿主进程、按内置目录计价，用户在设置里填的自定义单价
+ * 只存在浏览器 localStorage——客户端拿到 token 桶才能按用户价重估。聚合文档里只有
+ * day×model 维度带桶，会话 / 每轮明细只带宿主算好的 cost；而 `bySession` 按费用
+ * 倒序只下发前 {@link SESSION_ROW_LIMIT} 行，纯自定义价模型的会话在宿主侧费用为
+ * 0、排在末尾，会话数一多连行都被挤掉。切片按会话 id 现取，不受封顶影响；客户端
+ * 把它直接喂给 `recostWithUserPrices`（与仪表盘同一个重估函数，不另写一套）。
+ */
+export interface UsageSlice {
+  total: ModelUsage
+  byModel: Record<string, ModelUsage>
+  byDay: Record<string, ModelUsage>
+  byDayModels: Record<string, Record<string, ModelUsage>>
+  /** 三维桶（按 origin 绑定自定义价的数据源）；1.0.10 前的账本行没有，此时缺省。 */
+  byDayModelsSite?: Record<string, Record<string, Record<string, ModelUsage>>>
+}
+
+/** 一个会话的用量切片：`own` 是本体，`family` 是全部后代子会话合计。 */
+export interface SessionUsageSlice {
+  own: UsageSlice
+  /** 全部后代子会话合计（多级委派整链）；无后代调用时缺省。 */
+  family?: UsageSlice
+}
+
+/** 一轮聚合里的一个会话条目：折叠结果 + 归并标记（子智能体归到哪个父会话）。 */
+interface FoldedSession {
+  id: string
+  cwd?: string
+  /** 直接父会话 id（仅子智能体会话携带）。 */
+  subOf?: string
+  fold: SessionFold
+  staleLedger?: true
+}
+
+/**
+ * 把若干会话折叠合成一份用量切片：合并规则与聚合文档逐条一致（`plan` 与格级
+ * `planCalls` 共用同一对记录函数）。导出供测试：纯函数。
+ * @param folds - 参与合计的会话折叠。
+ * @returns 与聚合文档同形的切片。
+ */
+export function usageSliceOf(folds: readonly SessionFold[]): UsageSlice {
+  const total = emptyUsage()
+  const byModel = new Map<string, ModelUsage>()
+  const byDay = new Map<string, ModelUsage>()
+  const byDayModels = new Map<string, Map<string, ModelUsage>>()
+  const byDayModelsSite = new Map<string, Map<string, Map<string, ModelUsage>>>()
+  const planCalls = new Map<string, number>()
+  const planSiteCalls = new Map<string, number>()
+  for (const fold of folds) {
+    mergeUsageInto(total, fold.total)
+    for (const [modelKey, cell] of fold.byModel) mergeUsageInto(usageCell(byModel, modelKey), cell)
+    for (const [day, cell] of fold.byDay) mergeUsageInto(usageCell(byDay, day), cell)
+    for (const [day, models] of fold.byDayModels) {
+      for (const [modelKey, cell] of models) mergeUsageInto(modelDayCell(byDayModels, day, modelKey), cell)
+    }
+    for (const [day, models] of fold.byDayModelsSite) {
+      for (const [modelKey, sites] of models) {
+        for (const [siteKey, cell] of sites) mergeUsageInto(modelDaySiteCell(byDayModelsSite, day, modelKey, siteKey), cell)
+      }
+    }
+    for (const [key, count] of fold.planCalls) planCalls.set(key, (planCalls.get(key) ?? 0) + count)
+    for (const [key, count] of fold.planSiteCalls) planSiteCalls.set(key, (planSiteCalls.get(key) ?? 0) + count)
+  }
+  return {
+    total,
+    byModel: modelUsageRecord(byModel, planCalls),
+    byDay: Object.fromEntries(byDay),
+    byDayModels: Object.fromEntries([...byDayModels].map(([day, models]) => [day, Object.fromEntries(models)])),
+    // exactOptionalPropertyTypes：没有任何三维桶时不带 key（与聚合文档同一姿态）。
+    ...(byDayModelsSite.size === 0 ? {} : { byDayModelsSite: modelSiteUsageRecord(byDayModelsSite, planSiteCalls) }),
+  }
+}
+
+/**
+ * 从一轮聚合的会话条目里取一个会话及其全部后代（多级委派整链）。
+ * 归并规则与 {@link foldSubagentFamilies} 一致：按 `subOf` 建子索引，环引用
+ * （异常数据）按 visited 跳过。导出供测试：纯函数。
+ * @param sessions - 最近一轮聚合的全部会话条目。
+ * @param sessionId - 目标会话 id。
+ * @returns 本体与其后代；目标不在条目里时 undefined。
+ */
+export function sessionFamilyOf(
+  sessions: readonly FoldedSession[],
+  sessionId: string,
+): { own: FoldedSession; family: FoldedSession[] } | undefined {
+  const byId = new Map<string, FoldedSession>()
+  const childrenOf = new Map<string, string[]>()
+  for (const session of sessions) {
+    byId.set(session.id, session)
+    if (session.subOf === undefined) continue
+    const siblings = childrenOf.get(session.subOf)
+    if (siblings !== undefined) siblings.push(session.id)
+    else childrenOf.set(session.subOf, [session.id])
+  }
+  const own = byId.get(sessionId)
+  if (own === undefined) return undefined
+  const family: FoldedSession[] = []
+  const visited = new Set([sessionId])
+  const queue = [...childrenOf.get(sessionId) ?? []]
+  while (queue.length > 0) {
+    const id = queue.shift()
+    if (id === undefined) break
+    if (visited.has(id)) continue
+    visited.add(id)
+    const member = byId.get(id)
+    if (member === undefined) continue
+    family.push(member)
+    queue.push(...childrenOf.get(id) ?? [])
+  }
+  return { own, family }
+}
+
 /** 聚合文档的短 TTL（毫秒）：合并密集轮询，TTL 内直接复用上次的合并结果。 */
 export const AGGREGATE_TTL_MS = 5000
 
@@ -1790,6 +1905,42 @@ function modelDaySiteCell(
   return usageCell(sites, siteKey)
 }
 
+/**
+ * 模型桶 → 下发记录：全部调用都走订阅通道的桶带 `plan`（exactOptionalPropertyTypes：
+ * 其余不带 key）。聚合文档与单会话切片（{@link usageSliceOf}）共用——`plan` 的
+ * 判定规则只此一处。
+ */
+function modelUsageRecord(map: Map<string, ModelUsage>, planCalls: Map<string, number>): Record<string, ModelUsage> {
+  const record: Record<string, ModelUsage> = {}
+  for (const [key, cell] of map) {
+    if (planCalls.get(key) === cell.calls && cell.calls > 0) record[key] = { ...cell, plan: true }
+    else record[key] = cell
+  }
+  return record
+}
+
+/**
+ * 模型×日×站点桶 → 下发记录：格级 `plan` / `planCalls` 按 {@link planSiteKey} 的
+ * 三维订阅计数判定（provider 视图的行 plan 按本格判定，不借模型全局口径）。
+ * 旧账本行无 planSiteCalls 计数 → 保守不置位，客户端回退模型全局 plan。
+ */
+function modelSiteUsageRecord(
+  map: Map<string, Map<string, Map<string, ModelUsage>>>,
+  planSiteCalls: Map<string, number>,
+): Record<string, Record<string, Record<string, ModelUsage>>> {
+  return Object.fromEntries([...map].map(([day, models]) =>
+    [day, Object.fromEntries([...models].map(([model, sites]) =>
+      [model, Object.fromEntries([...sites].map(([site, cell]): [string, ModelUsage] => {
+        // 格级 plan：该格全部调用都走订阅通道才置位（provider 行徽标按通道判，
+        // 不再借模型全局口径）。旧账本行无 planSiteCalls 计数 → 保守不置位，
+        // 客户端回退模型全局 plan（byModel.plan）。
+        const count = planSiteCalls.get(planSiteKey(day, model, site)) ?? 0
+        if (count === cell.calls && count > 0) return [site, { ...cell, plan: true }]
+        if (count > 0 && count < cell.calls) return [site, { ...cell, planCalls: count }]
+        return [site, cell]
+      }))]))]))
+}
+
 /** 每轮折叠的中间状态：turn/start 设起点，turn/end 设终点，调用累加桶与成本。 */
 interface TurnState {
   unpricedSource?: string | null
@@ -2333,6 +2484,16 @@ export interface UsageAggregator {
    */
   sessionUsageOf(sessionId: string): Promise<SessionUsageSummary | undefined>
   /**
+   * 按会话 id 取该会话（含全部后代子会话）的用量切片（issue #157）。
+   *
+   * 供输入框旁的即时代费条按自定义单价重估：切片带 token 桶，且**不受 bySession
+   * 封顶影响**——聚合文档只下发花费前 {@link SESSION_ROW_LIMIT} 行，宿主侧费用
+   * 为 0 的会话（自定义价模型）排在末尾，会话数一多连行都取不到。
+   * @param sessionId - 会话 id（String(SessionId) 形态，与账本键同口径）。
+   * @returns 本体与后代的切片；该会话没有任何已计入的调用时 undefined（调用方兜底）。
+   */
+  sessionUsageSliceOf(sessionId: string): Promise<SessionUsageSlice | undefined>
+  /**
    * 最近一次**已完成**的聚合文档（不触发新的折叠）。
    *
    * 供路由的 stale-while-revalidate 兜底用：当本轮折叠超过响应预算（宿主单进程
@@ -2474,6 +2635,7 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
   // 加载边界跑迁移后留下的已应用 id；save 透传，避免每次重启都把迁移重跑一遍。
   let ledgerAppliedMigrations: string[] | undefined
   let lastDoc: UsageStatsDocument | undefined
+  let lastFolds: readonly FoldedSession[] | undefined
   let lastHistory: ScheduleHistory | undefined
   let lastAt = 0
   // 账本行反序列化按行内容身份记忆（自审计 2026-10-14）：快路径/兜底段每轮都对
@@ -2699,7 +2861,7 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
       const included = new Set<string>()
       // subOf：子智能体归并标记（header origin/parentSession；账本兜底行出自
       // 持久化的 subOf 字段）——只进 bySession 行的 parentId，不影响任何总额桶。
-      const folds: { id: string; cwd?: string; subOf?: string; fold: SessionFold; staleLedger?: true }[] = []
+      const folds: FoldedSession[] = []
       // skipped：记录本轮新失败的会话 id（stderr 明细；负缓存命中不重复打印），
       // 聚合末尾统一告警。carriedUnreadable 计负缓存命中的历史失败会话，与本轮
       // 新失败合成 unreadableSessions——计数跨轮次稳定，面板的「未统计」通知
@@ -2960,6 +3122,9 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
       if (skipped.length > 0) {
         console.warn(`[usage-billing] aggregated ${folds.length} sessions, skipped ${skipped.length} unreadable:`, skipped)
       }
+      // 最近一轮聚合的会话条目留给单会话切片（issue #157）：按会话 id 现取，不受
+      // bySession 封顶影响。只是引用数组——折叠对象本就由 cache / 账本行持有。
+      lastFolds = folds
 
       const total = emptyUsage()
       const byModel = new Map<string, ModelUsage>()
@@ -3080,29 +3245,12 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
       turnRows.sort((a, b) => b.startedAt - a.startedAt)
       const workspaces = [...workspaceMap.values()].sort((a, b) => b.cost - a.cost || b.lastActive - a.lastActive)
 
-      const toRecord = (map: Map<string, ModelUsage>): Record<string, ModelUsage> => {
-        // exactOptionalPropertyTypes：只有全部调用都走订阅通道时才带 plan 字段。
-        const record: Record<string, ModelUsage> = {}
-        for (const [key, cell] of map) {
-          if (planCalls.get(key) === cell.calls && cell.calls > 0) record[key] = { ...cell, plan: true }
-          else record[key] = cell
-        }
-        return record
-      }
+      // plan / 格级 planCalls 的判定在模块级记录函数里（与单会话切片共用同一规则）。
+      const toRecord = (map: Map<string, ModelUsage>): Record<string, ModelUsage> => modelUsageRecord(map, planCalls)
       const toModelDayRecord = (map: Map<string, Map<string, ModelUsage>>): Record<string, Record<string, ModelUsage>> =>
         Object.fromEntries([...map].map(([day, models]) => [day, Object.fromEntries(models)]))
       const toModelDaySiteRecord = (map: Map<string, Map<string, Map<string, ModelUsage>>>): Record<string, Record<string, Record<string, ModelUsage>>> =>
-        Object.fromEntries([...map].map(([day, models]) =>
-          [day, Object.fromEntries([...models].map(([model, sites]) =>
-            [model, Object.fromEntries([...sites].map(([site, cell]): [string, ModelUsage] => {
-              // 格级 plan：该格全部调用都走订阅通道才置位（provider 行徽标按通道判，
-              // 不再借模型全局口径）。旧账本行无 planSiteCalls 计数 → 保守不置位，
-              // 客户端回退模型全局 plan（byModel.plan）。
-              const count = planSiteCalls.get(planSiteKey(day, model, site)) ?? 0
-              if (count === cell.calls && count > 0) return [site, { ...cell, plan: true }]
-              if (count > 0 && count < cell.calls) return [site, { ...cell, planCalls: count }]
-              return [site, cell]
-            }))]))]))
+        modelSiteUsageRecord(map, planSiteCalls)
 
       // 性能指标：按模型（含 P90）、按小时×模型聚合；无任何可测样本时整个 perf 字段缺失。
       // 活样本先归一为摘要再与账本恢复行合并——纯活数据下加权合并退化为精确插值
@@ -3245,6 +3393,18 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
       } catch {
         // 账本行损坏（deserialize 抛错）：视为无数据，调用方走 doc 兜底。
         return undefined
+      }
+    },
+    async sessionUsageSliceOf(sessionId: string): Promise<SessionUsageSlice | undefined> {
+      // 与 sessionUsageOf 同口径：先等一次聚合（TTL/并发共享），保证切片反映
+      // 最近一轮折叠，而非空态。
+      await this.aggregate()
+      const family = sessionFamilyOf(lastFolds ?? [], sessionId)
+      if (family === undefined) return undefined
+      return {
+        own: usageSliceOf([family.own.fold]),
+        // exactOptionalPropertyTypes：无后代调用时不带 family 键。
+        ...(family.family.length === 0 ? {} : { family: usageSliceOf(family.family.map(member => member.fold)) }),
       }
     },
     async flush(): Promise<void> {

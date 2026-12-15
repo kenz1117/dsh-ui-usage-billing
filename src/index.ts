@@ -65,6 +65,7 @@ import { registerUsageToolRoute } from './routes/usage-tool.ts'
 import { registerSubscriptionsRoute } from './routes/subscriptions.ts'
 import { registerRelayQuotasRoute } from './routes/relay-quotas.ts'
 import { registerUsageStatsRoute } from './routes/usage-stats.ts'
+import { registerSessionUsageRoute } from './routes/session-usage.ts'
 import { registerTaskQueueRoute } from './routes/task-queue.ts'
 import { TaskQueueEngine, type TaskQueueControllerFace } from './task-queue.ts'
 import { queueRouteChannel } from './queue-route-channel.ts'
@@ -1489,5 +1490,8 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
     // 落盘受 5 分钟节流约束，内存文档只落后一个聚合周期）。
     lastDoc: () => aggregator.lastDocOf() as unknown as Record<string, unknown> | undefined,
   })
+  // 单会话用量切片（issue #157）：输入框旁的即时代费条按会话 id 取 token 桶，按
+  // 自定义单价重估——聚合文档的 bySession 只带宿主目录价，且按费用封顶 100 行。
+  registerSessionUsageRoute(ctx, { trustedHosts, aggregator })
 
 }

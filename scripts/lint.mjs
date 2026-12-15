@@ -673,9 +673,110 @@ function checkRelayExclusionGuard() {
 }
 checkRelayExclusionGuard()
 
+/**
+ * 守卫 16（issue #157）：即时代费条按自定义单价重估，且与仪表盘共用同一套重估。
+ *
+ * 背景：报告者实测输入框下方的代费条对「自定义价格模型」恒为 0。根因两层——
+ * ①聚合文档的 bySession / byTurn 只有宿主按内置目录算的 cost，而用户在设置里填的
+ * 自定义单价只存在浏览器 localStorage（此前只有仪表盘挂载时才注入计价层）；
+ * ②bySession 按费用倒序只下发前 100 行，自定义价模型在宿主侧费用为 0、排在末尾，
+ * 会话数一多连行都被挤掉。
+ *
+ * 契约（jsdom 覆盖不到「行被挤出 / 另一棵 React 树的价表注入」，故在源码层钉死）：
+ * 1. 「本轮」与「会话」两笔费用都必须走重估（`repriceTurnCost` / `recostSliceCost`），
+ *    不得回退成直读 byTurn.cost / bySession.cost；
+ * 2. 重估只有一份实现：切片与每轮都复用仪表盘的 `recostWithUserPrices` / 同一个
+ *    `repriceTurnCost`——不许在代费条里另写一套单价公式；
+ * 3. 会话累计按会话 id 现取（`needSessionSlice`）：配了自定义价、或该会话的行被挤出
+ *    bySession 时都必须取，否则只能显示 0；
+ * 4. 代费条自己注入价表（`applyUserPrices(loadUserPrices())`）——它渲染在仪表盘弹窗
+ *    之外，不能依赖「仪表盘挂载过」；保存价表必须广播 `USER_PRICES_EVENT`；
+ * 5. 切片与聚合文档共用同一对记录函数（`modelUsageRecord` / `modelSiteUsageRecord`），
+ *    `plan` 的判定不许两处各写一套；新路由必须带匿名准入声明并过回环守卫。
+ */
+function checkLiveCostUserPriceGuard() {
+  const live = readFileSync('src/client/live-cost.tsx', 'utf8')
+  const recost = readFileSync('src/client/domain/recost.ts', 'utf8')
+  const settings = readFileSync('src/client/usage-billing-settings.ts', 'utf8')
+  const aggregate = readFileSync('src/aggregate.ts', 'utf8')
+  const route = readFileSync('src/routes/session-usage.ts', 'utf8')
+  const api = readFileSync('src/client/api/session-usage.ts', 'utf8')
+  const P = '即时代费条按自定义价重估'
+
+  // 1 + 2：本轮 / 会话都走重估；重估复用仪表盘那一份。
+  const turnCostOf = /export function turnCostOf\([\s\S]*?\n}/.exec(live)
+  if (turnCostOf === null) {
+    VIOLATIONS.push(`src/client/live-cost.tsx  ${P}：找不到 turnCostOf`)
+  } else if (!/repriceTurnCost\(latest/.test(turnCostOf[0])) {
+    VIOLATIONS.push(`src/client/live-cost.tsx  ${P}：「本轮」必须走 repriceTurnCost（与仪表盘逐轮图同一个函数），不得直读 byTurn.cost`)
+  }
+  const sessionCostOfSlice = /export function sessionCostOfSlice\([\s\S]*?\n}/.exec(live)
+  if (sessionCostOfSlice === null) {
+    VIOLATIONS.push(`src/client/live-cost.tsx  ${P}：找不到 sessionCostOfSlice`)
+  } else if (!/recostSliceCost\(slice\.own\)/.test(sessionCostOfSlice[0]) || !/recostSliceCost\(slice\.family\)/.test(sessionCostOfSlice[0])) {
+    VIOLATIONS.push(`src/client/live-cost.tsx  ${P}：「会话」的本体与后代都必须走 recostSliceCost，不得直读 bySession.cost`)
+  }
+  const recostSliceCost = /export function recostSliceCost\([\s\S]*?\n}/.exec(recost)
+  if (recostSliceCost === null) {
+    VIOLATIONS.push('src/client/domain/recost.ts  即时代费条按自定义价重估：找不到 recostSliceCost')
+  } else if (!/recostWithUserPrices\(/.test(recostSliceCost[0])) {
+    VIOLATIONS.push('src/client/domain/recost.ts  即时代费条按自定义价重估：切片必须喂给仪表盘同一个 recostWithUserPrices，不许另写一套单价公式')
+  }
+  if (!/byTurn: stats\.byTurn\.map\(turn => repriceTurnCost\(turn/.test(recost)) {
+    VIOLATIONS.push('src/client/domain/recost.ts  即时代费条按自定义价重估：仪表盘每轮明细必须走同一个 repriceTurnCost（两处不许各算一套）')
+  }
+
+  // 3：按会话 id 现取的两条触发条件。
+  const need = /export function needSessionSlice\([\s\S]*?\n}/.exec(live)
+  if (need === null) {
+    VIOLATIONS.push('src/client/live-cost.tsx  即时代费条按自定义价重估：找不到 needSessionSlice')
+  } else if (!/getUserPrices\(\) !== undefined\) return true/.test(need[0]) || !/stats\.bySession\?\.some\(item => item\.id === sessionId\) !== true/.test(need[0])) {
+    VIOLATIONS.push('src/client/live-cost.tsx  即时代费条按自定义价重估：配了自定义价、或该会话的行被挤出 bySession 时都必须按会话 id 现取（否则会话费用只能显示 0）')
+  }
+  if (!/needSessionSlice\(data, sessionId\) \? await loadSessionUsage\(sessionId\)/.test(live)) {
+    VIOLATIONS.push('src/client/live-cost.tsx  即时代费条按自定义价重估：取数路径必须经 needSessionSlice 判定后调 loadSessionUsage')
+  }
+
+  // 4：代费条自己注入价表 + 保存即广播。
+  if (!/applyUserPrices\(loadUserPrices\(\)\)/.test(live)) {
+    VIOLATIONS.push('src/client/live-cost.tsx  即时代费条按自定义价重估：代费条渲染在仪表盘之外，必须自己 applyUserPrices(loadUserPrices())，不能依赖仪表盘挂载过')
+  }
+  const save = /export function saveUserPrices\([\s\S]*?\n}/.exec(settings)
+  if (save === null || !/dispatchEvent\(new CustomEvent\(USER_PRICES_EVENT\)\)/.test(save[0])) {
+    VIOLATIONS.push('src/client/usage-billing-settings.ts  即时代费条按自定义价重估：saveUserPrices 必须广播 USER_PRICES_EVENT（另一棵 React 树据此即时重估）')
+  }
+  if (!/window\.addEventListener\(USER_PRICES_EVENT, reread\)/.test(live)) {
+    VIOLATIONS.push('src/client/live-cost.tsx  即时代费条按自定义价重估：必须监听 USER_PRICES_EVENT（设置页保存后代费条即时跟随）')
+  }
+
+  // 5：切片与文档共用记录函数；路由准入与守卫。
+  const sliceFn = /export function usageSliceOf\([\s\S]*?\n}/.exec(aggregate)
+  if (sliceFn === null) {
+    VIOLATIONS.push('src/aggregate.ts  即时代费条按自定义价重估：找不到 usageSliceOf')
+  } else if (!/modelUsageRecord\(byModel, planCalls\)/.test(sliceFn[0]) || !/modelSiteUsageRecord\(byDayModelsSite, planSiteCalls\)/.test(sliceFn[0])) {
+    VIOLATIONS.push('src/aggregate.ts  即时代费条按自定义价重估：切片必须用 modelUsageRecord / modelSiteUsageRecord（plan 判定与聚合文档只此一份）')
+  }
+  if (!/=> modelUsageRecord\(map, planCalls\)/.test(aggregate) || !/=>\s*modelSiteUsageRecord\(map, planSiteCalls\)/.test(aggregate)) {
+    VIOLATIONS.push('src/aggregate.ts  即时代费条按自定义价重估：聚合文档的 toRecord / toModelDaySiteRecord 必须走同一对记录函数（否则 plan 判定会两处漂移）')
+  }
+  const sessionSlice = /async sessionUsageSliceOf\([\s\S]*?\n    },/.exec(aggregate)
+  if (sessionSlice === null || !/sessionFamilyOf\(lastFolds/.test(sessionSlice[0]) || !/usageSliceOf\(\[family\.own\.fold\]\)/.test(sessionSlice[0])) {
+    VIOLATIONS.push('src/aggregate.ts  即时代费条按自定义价重估：sessionUsageSliceOf 必须经 sessionFamilyOf + usageSliceOf（后代归并与文档同一规则）')
+  }
+  if (!/\.\.\.ANONYMOUS_ROUTE_AUTH/.test(route) || !/guardLoopback\(req, res, deps\.trustedHosts\)/.test(route)) {
+    VIOLATIONS.push('src/routes/session-usage.ts  即时代费条按自定义价重估：路由必须声明匿名准入并过回环守卫（宿主 0.2.3-alpha.1 起默认 required）')
+  }
+  if (!/path: '\/api\/billing\/session-usage'/.test(route) || !/SESSION_USAGE_PATH = '\/api\/billing\/session-usage'/.test(api)) {
+    VIOLATIONS.push('session-usage 路由与客户端常量的路径必须一致（/api/billing/session-usage）')
+  }
+
+  console.log('[lint] 即时代费条按自定义价重估：本轮 / 会话都走重估 / 复用仪表盘同一份 / 行被挤出也按 id 现取 / 代费条自注价表 / 切片与文档共用 plan 规则')
+}
+checkLiveCostUserPriceGuard()
+
 if (VIOLATIONS.length > 0) {
   console.error(`[lint] ${VIOLATIONS.length} 项纪律违规：`)
   for (const v of VIOLATIONS) console.error(`  ${v}`)
   process.exit(1)
 }
-console.log('[lint] 纪律守卫全绿（类型 / 日志 / 空 catch 注释 / CSS parity / 令牌 parity / 字体纪律 / 面板压缩防线 / 费率表 sticky 表头 / 座位浮层 portal / 全局属性与动效作用域 / 通道名可读 / 座位字体 / 侧栏形态四档 / 低谷队列按来源判档 / 中转站额度排除项）')
+console.log('[lint] 纪律守卫全绿（类型 / 日志 / 空 catch 注释 / CSS parity / 令牌 parity / 字体纪律 / 面板压缩防线 / 费率表 sticky 表头 / 座位浮层 portal / 全局属性与动效作用域 / 通道名可读 / 座位字体 / 侧栏形态四档 / 低谷队列按来源判档 / 中转站额度排除项 / 即时代费条按自定义价重估）')
