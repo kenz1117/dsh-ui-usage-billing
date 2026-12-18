@@ -12,7 +12,7 @@ applyBuiltinCatalog(BUILTIN_MODEL_CATALOG, BUILTIN_MODEL_KEY_ALIASES)
  */
 
 import { describe, expect, it } from 'vitest'
-import { buildExtraModels } from '../src/pricing-fetch.ts'
+import { buildBenchmarkPrices, buildExtraModels } from '../src/pricing-fetch.ts'
 
 describe('buildExtraModels', () => {
   const DATA = {
@@ -106,4 +106,38 @@ describe('buildExtraModels', () => {
     expect(extras.find(e => e.key === 'qwen/thing-1')?.provider).toBe('阿里通义')
   })
 
+})
+
+describe('buildBenchmarkPrices', () => {
+  it('extracts opencode-go, opencode, and alibaba-cn rates while skipping free slugs and prioritizing direct keys', () => {
+    const benchmarks = buildBenchmarkPrices({
+      'opencode-go': {
+        models: {
+          'deepseek-v4.1-flash': { cost: { input: 0.15, cache_read: 0.003, output: 0.6 } },
+          'free-sample-free': { cost: { input: 1, output: 2 } },
+        },
+      },
+      opencode: {
+        models: {
+          'deepseek-v4.1-flash': { cost: { input: 0.12, cache_read: 0.0024, output: 0.48 } },
+          'glm-5.3': { cost: { input: 0.56, cache_read: 0.104, output: 1.76 } },
+          'zero-free': { cost: { input: 0, output: 0 } },
+        },
+      },
+      'alibaba-cn': {
+        models: {
+          'vanchin/deepseek-v4.1-flash': { cost: { input: 0.99, output: 2.99 } },
+          'deepseek-v4.1-flash': { cost: { input: 0.29754, cache_read: 0.01488, output: 1.19015 } },
+          'ZHIPU/GLM-5.3-Flash': { cost: { input: 0.11985, cache_read: 0.034457, output: 0.419476 } },
+        },
+      },
+    })
+
+    expect(benchmarks?.['opencode-go']?.flash).toMatchObject({ input: 0.15, cacheHit: 0.003, output: 0.6 })
+    expect(benchmarks?.['opencode-go']?.['free-sample-free']).toBeUndefined()
+    expect(benchmarks?.opencode?.flash).toMatchObject({ input: 0.12, cacheHit: 0.0024, output: 0.48 })
+    expect(benchmarks?.opencode?.['glm-5.3']).toMatchObject({ input: 0.56, cacheHit: 0.104, output: 1.76 })
+    expect(benchmarks?.['alibaba-cn']?.flash).toMatchObject({ input: 0.29754, cacheHit: 0.01488, output: 1.19015 })
+    expect(benchmarks?.['alibaba-cn']?.['glm-5.3-flash']).toMatchObject({ input: 0.11985, cacheHit: 0.034457, output: 0.419476 })
+  })
 })

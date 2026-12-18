@@ -11,6 +11,7 @@
 
 // type-only import：`UserPriceEntry` 是结构契约，运行时无依赖、不引入 node 侧耦合。
 import type { CostCurrency, UserPriceEntry } from './pricing.ts'
+import type { PlanBenchmarkId } from '../pricing-shared.ts'
 import { swallowed } from '../silent.ts'
 
 /** 设置命名空间 id（小写 kebab-case）。 */
@@ -747,5 +748,74 @@ export function saveQuickQueuePrefs(patch: Partial<QuickQueuePrefs>): void {
   writeStored(QUICK_QUEUE_STORAGE_KEY, JSON.stringify({ ...loadQuickQueuePrefs(), ...patch }))
   if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
     window.dispatchEvent(new CustomEvent(QUICK_QUEUE_PREF_EVENT))
+  }
+}
+
+/** 订阅套餐折算对照的可选价目基准（依次对应：原厂官方 API、OpenCode Go、OpenCode 按量、阿里云百炼）。 */
+export const PLAN_BENCHMARK_IDS: readonly PlanBenchmarkId[] = ['official', 'opencode-go', 'opencode', 'alibaba-cn']
+
+/**
+ * 订阅套餐按量折算偏好：仅影响客户端展示层估算，不改动真实记账费用。
+ * 默认关闭以保持上游存量行为不变；开启后默认按原厂官方 API（含峰谷时段）折算。
+ */
+export interface PlanEstimatePrefs {
+  enabled: boolean
+  benchmark: PlanBenchmarkId
+  /** 仅纳入选中的订阅通道 siteKey（如 `direct:opencode-go`）；空数组表示全部订阅通道。 */
+  sites: readonly string[]
+}
+
+export const DEFAULT_PLAN_ESTIMATE_PREFS: PlanEstimatePrefs = {
+  enabled: false,
+  benchmark: 'official',
+  sites: [],
+}
+
+export const PLAN_ESTIMATE_STORAGE_KEY = 'dsh.ui-usage-billing.plan-estimate'
+export const PLAN_ESTIMATE_PREF_EVENT = 'dsh.ui-usage-billing.plan-estimate-changed'
+
+function isPlanBenchmarkId(value: unknown): value is PlanBenchmarkId {
+  return value === 'official' || value === 'opencode-go' || value === 'opencode' || value === 'alibaba-cn'
+}
+
+/** 读取订阅套餐折算偏好（损坏/缺失回退默认关闭 + 原厂官方基准）。 */
+export function loadPlanEstimatePrefs(): PlanEstimatePrefs {
+  const parsed = readJson(PLAN_ESTIMATE_STORAGE_KEY)
+  if (parsed === null || typeof parsed !== 'object') return { ...DEFAULT_PLAN_ESTIMATE_PREFS, sites: [] }
+  const prefs = parsed as Partial<PlanEstimatePrefs>
+  const sites = Array.isArray(prefs.sites)
+    ? [...new Set(prefs.sites.filter((item): item is string => typeof item === 'string' && item.trim() !== ''))]
+    : []
+  return {
+    enabled: prefs.enabled === true,
+    benchmark: isPlanBenchmarkId(prefs.benchmark) ? prefs.benchmark : 'official',
+    sites,
+  }
+}
+
+/** 写入订阅套餐折算偏好并广播变更事件，使侧栏触发卡与宿主原生设置页实时同步。 */
+export function savePlanEstimatePrefs(prefs: PlanEstimatePrefs): void {
+  const normalized: PlanEstimatePrefs = {
+    enabled: prefs.enabled,
+    benchmark: isPlanBenchmarkId(prefs.benchmark) ? prefs.benchmark : 'official',
+    sites: [...new Set(prefs.sites.filter(item => item.trim() !== ''))],
+  }
+  writeStored(PLAN_ESTIMATE_STORAGE_KEY, JSON.stringify(normalized))
+  if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(PLAN_ESTIMATE_PREF_EVENT))
+  }
+}
+
+/** 订阅同标签页 CustomEvent 与跨标签页 storage 变更。 */
+export function subscribePlanEstimatePrefs(listener: () => void): () => void {
+  if (typeof window === 'undefined') return () => {}
+  const onStorage = (event: StorageEvent): void => {
+    if (event.key === PLAN_ESTIMATE_STORAGE_KEY) listener()
+  }
+  window.addEventListener(PLAN_ESTIMATE_PREF_EVENT, listener)
+  window.addEventListener('storage', onStorage)
+  return () => {
+    window.removeEventListener(PLAN_ESTIMATE_PREF_EVENT, listener)
+    window.removeEventListener('storage', onStorage)
   }
 }

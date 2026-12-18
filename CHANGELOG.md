@@ -8,6 +8,14 @@
 
 > 安装建议钉具体版本号，避免包管理器的发布冷静期解析到其他版本。
 
+### Unreleased（PR #159）
+
+- **新增：订阅套餐按量折算（默认关闭，PR #159）**：在「设置 → 订阅套餐按量折算」新增「并列显示折算额」开关，支持四套按量基准（原厂官方 API、OpenCode Go、OpenCode Console 按量、阿里云百炼）及按通道筛选。
+- **实付口径零侵扰 + 并列展示（A1）**：实付金额、侧栏 7 日迷你图、涨跌环比、热力图色阶、每日趋势实付堆叠柱、每轮实付柱与异常检测（`flagAnomalies`）及峰谷实付占比一律保持实付原值；折算金额仅以并列形态呈现——侧栏卡在实付后括号标注 `（折算 …）`（跟随当前币种与实时汇率，窄卡自然换行不截断）、概览 Hero/KPI/热力图在实付旁或悬停中列出、每日趋势图在实付柱旁绘独立浅蓝虚顶对比柱、每轮图对纯订阅轮以浅蓝虚顶柱单独展示且不触发异常、趋势峰谷占比卡片新增独立订阅折算峰谷块。
+- **实时价源、三档精度与零全量重折（A2–A4）**：移除客户端硬编码第三方价表，OpenCode Go / OpenCode Console / 阿里云百炼价目仅随服务端 `models.dev` 实时拉取（离线或未拉取时显示「基准价暂不可用」，按全天统一费率折算、不套 DeepSeek 中国法定节假日峰谷窗口）；峰谷分档按 `exact`（逐调用实测）/ `session-ratio`（无日志历史行按会话 `byTier` 占比近似）/ `approx`（无分档旧格工作日固定比例）三档精度独立透传并标注；保持 `FOLD_VERSION = 24`（不触发全量旧账本重折），`reconcileLedgerFold` 仅在存在 `peakShareRatio` 且非仅耗时行时才回填 `planTierTokens`。
+- **性能与体积（A5–A8）**：功能关闭时 `planSummary` 与基准对比短路跳过账本扫描；逐轮明细移除冗余 `byTurn[].plan`、省略 `cacheWrite: 0`、混合轮不输出 `planSite`。实测体积：`lib/client.js` **456,678 字节（446.0 KiB，自设强线 500 KiB，余量 54.0 KiB；较 `origin/main` 424,354 字节 +32,324 字节 / +7.62%）**；`lib/index.js` **480,358 字节（+9,534 字节）**；`usage-stats` 响应体积增量实测：真实桌面账本（36,801 调用、22 个 `planTierTokens` 格）`91,087` → `102,494` 字节（`+11,407` 字节 / `+12.52%`），纯订阅密集型 30 天合成样本（360 调用、90 格）`68,670` → `88,462` 字节（`+19,792` 字节 / `+28.82%`）。
+- **验收**：`tsc -b` 零错误、`pnpm lint` 17 条纪律守卫全绿、双次 `pnpm build` 逐字节一致（`lib/client.js` SHA-256 `AEBA0C1E7AFDDEE0F5DA153C485FE37AB072995C7DB2A594D30B0846E6356175`）；`vitest` 116 / 118 文件（1,267 / 1,270 用例）通过（仅余 Windows 既有 POSIX `0o600` / 锁语义 3 项：`tests/ledger.spec.ts` 2 项、`tests/task-queue.spec.ts` 1 项），新增 `tests/plan-benchmark.client.spec.tsx` 组件 DOM 测试及 `reconcileLedgerFold` / 混合轮单测。
+
 ### v1.8.3-alpha.31（2026-12-18）
 
 **预览版**：issue #161 的修复。正式通道仍停 `1.8.15`，本版只走 npm `alpha` 与 GitHub Pre-release。
