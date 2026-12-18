@@ -32,7 +32,7 @@ export interface BalanceRef {
  * Require complete site coverage and exclude unrelated routes before comparing. */
 export declare function platformSpend(doc: UsageStatsDocument, day: string, providers: Readonly<Record<string, {
     baseURL?: string;
-}>>, allowDirect?: boolean): number | undefined;
+}>>, allowDirect?: boolean, routes?: readonly string[]): number | undefined;
 /** 一次对账的结果类别。 */
 export type ReconcileKind = 'baseline' | 'structure-reset' | 'flat' | 'ok' | 'drift';
 /** 对账事件：`ok`/`drift`/`flat` 携带有意义的结果，`baseline`/`structure-reset` 仅为无消费的基准刷新。 */

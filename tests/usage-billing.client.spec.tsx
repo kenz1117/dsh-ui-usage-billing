@@ -8,9 +8,10 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ComponentProps } from 'react'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { bindSnapshotSelector } from './bind-snapshot-selector'
 import { UsageBilling } from '../src/client/UsageBilling.tsx'
+import { billingDay, shiftDay } from '../src/client/domain/period.ts'
 import { providerFromModelKey } from '../src/client/domain/provider-aliases.ts'
 import { rechargeUrlOf } from '../src/client/domain/recharge.ts'
 import { createBillingBudgetStore } from '../src/client/budget-store.ts'
@@ -24,6 +25,11 @@ afterEach(() => {
 })
 
 const t = (key: string): string => (zh as Record<string, string>)[key] ?? key
+
+function stubZeroUsage(): void {
+  const total = { calls: 0, input: 0, output: 0, cacheHit: 0, cacheMiss: 0, cost: 0 }
+  vi.stubGlobal('fetch', async () => Response.json({ total, balances: [], quotas: [] }))
+}
 
 describe('UsageBilling surface', () => {
   // 共享 props：预算 store 真实实例、装饰孔位空实现、zh 字典 t。
@@ -43,6 +49,45 @@ describe('UsageBilling surface', () => {
       actions: budgetStore.actions,
     } as unknown as ComponentProps<typeof UsageBilling>
   }
+
+  it('keeps the week preview independent of the KPI range and opens the matching cost chart', async () => {
+    const today = billingDay(undefined)
+    const row = { calls: 2, input: 120, output: 10, cacheHit: 20, cacheMiss: 100, cost: 2 }
+    const prior = shiftDay(today, -1)
+    vi.stubGlobal('fetch', async () => Response.json({
+      total: row, byDay: { [prior]: row }, balances: [], quotas: [],
+    }))
+    render(<UsageBilling {...makeProps()} />)
+    fireEvent.click(screen.getByTestId('billing-trigger'))
+    await screen.findByTestId('billing-week-spend')
+    fireEvent.click(screen.getByTestId('billing-tab-trends'))
+    fireEvent.click(screen.getByTestId('billing-trend-30d'))
+    fireEvent.click(screen.getByTestId('billing-trend-metric-tokens'))
+    const panel = screen.getByRole('tabpanel')
+    panel.scrollTop = 230
+    fireEvent.click(screen.getByTestId('billing-tab-overview'))
+    expect(panel.scrollTop).toBe(0)
+    fireEvent.click(screen.getByTestId('billing-kpi-range-today'))
+    expect(Number(screen.getByTestId('billing-hero-range-value').textContent)).toBe(0)
+    const preview = screen.getByTestId('billing-week-spend')
+    expect(preview.textContent).toContain(shiftDay(today, -6).slice(5).replace('-', '/'))
+    fireEvent.keyDown(preview, { key: 'ArrowLeft' })
+    expect(preview.textContent).toContain(prior.slice(5).replace('-', '/') + ' · ¥2.00')
+    fireEvent.keyDown(preview, { key: 'ArrowRight' })
+    expect(preview.textContent).toContain(today.slice(5).replace('-', '/') + ' · ¥0')
+    fireEvent.click(preview)
+    expect(document.activeElement).toBe(screen.getByTestId('billing-tab-trends'))
+    expect(screen.getByTestId('billing-trend-7d').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('billing-trend-metric-cost').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('does not draw a cost curve without a recorded expense', async () => {
+    stubZeroUsage()
+    render(<UsageBilling {...makeProps()} />)
+    fireEvent.click(screen.getByTestId('billing-trigger'))
+    await screen.findByTestId('billing-kpi-grid')
+    expect(screen.queryByTestId('billing-week-spend')).toBeNull()
+  })
 
   it('opens the dashboard modal on trigger click without throwing', async () => {
     const { container } = render(<UsageBilling {...makeProps()} />)
@@ -91,10 +136,12 @@ describe('UsageBilling surface', () => {
   })
 
   it('switches the trigger card main metric between cost and token usage from the settings tab', async () => {
+    stubZeroUsage()
     render(<UsageBilling {...makeProps()} />)
     const card = screen.getByTestId('billing-trigger')
     // 默认 money 视角：主数字带 ¥ 币符，tokens 主数字不渲染（单值卡面，issue #47 反馈）。
-    expect(card.textContent).toContain('¥')
+    expect(card.textContent).toContain('—')
+    await waitFor(() => expect(card.textContent).toContain('¥'))
     expect(screen.queryByTestId('billing-trigger-span-tokens')).toBeNull()
     // 设置 Tab → 计费卡显示：切到 Token 消耗。
     fireEvent.click(card)
@@ -163,14 +210,15 @@ describe('UsageBilling surface', () => {
     }
   })
 
-  it('shows the hover quick-view cache-hit cell as a hit-rate percentage (issue #47 feedback)', () => {
+  it('shows the hover quick-view cache-hit cell as a hit-rate percentage (issue #47 feedback)', async () => {
+    stubZeroUsage()
     const { container } = render(<UsageBilling {...makeProps()} />)
     const trigger = container.querySelector('button')!
     fireEvent.mouseEnter(trigger)
     const pop = document.body.querySelector('[data-testid="billing-trigger-pop"]') as HTMLElement
     expect(pop).not.toBeNull()
     // 悬浮卡行2「缓存命中」显示命中率百分比（无数据为 0.0%），不再是 Token 量。
-    expect(pop.textContent).toContain('0.0%')
+    await waitFor(() => expect(pop.textContent).toContain('0.0%'))
   })
 
   it('persists the overview KPI global range across remounts (issue #47 feedback)', async () => {
@@ -241,6 +289,7 @@ describe('UsageBilling surface', () => {
   })
 
   it('renders the hero gauge as a remaining-budget dial with used/total beneath (issue #47 feedback)', async () => {
+    stubZeroUsage()
     render(<UsageBilling {...makeProps()} />)
     fireEvent.click(screen.getByTestId('billing-trigger'))
     await screen.findByText('使用统计')

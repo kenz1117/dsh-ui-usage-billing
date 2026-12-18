@@ -31,6 +31,8 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { applyUserPrices, convertFromCny, formatMoney, formatSwitchCountdown, getUserPrices, rateChannelOf, type tierCountdown, type CostCurrency } from './pricing.ts'
 import type { PeakSchedule } from '../peak-schedule.ts'
 import { modelBand, ruleForTurn, scheduleFields, scheduledCountdown, type ScheduledTurn } from './scheduled-band.ts'
+import { useReading, subscriptionsReading } from './api/use-billing-data.ts'
+import { USAGE_STATS_PATH } from './api/usage-stats.ts'
 import { fetchBilling } from './api/http.ts'
 import { loadSessionUsage } from './api/session-usage.ts'
 import { recostSliceCost, repriceTurnCost } from './domain/recost.ts'
@@ -55,6 +57,7 @@ import css from './UsageBilling.module.css'
 
 /** The usage-stats shape the composer bar needs (a thin slice, not the whole doc). */
 export interface LiveStats {
+  updatedAt?: number
   bySession?: readonly { id: string; cost: number; subCost?: number }[]
   /** 每轮明细：带 token 桶，「本轮」费用据此按自定义单价重估（issue #157）。 */
   byTurn?: readonly (ScheduledTurn & TurnCostRow)[]
@@ -198,49 +201,32 @@ export function sessionTurnOf(stats: LiveStats | null, sessionId: string | undef
   return latest
 }
 
-/** Endpoint the node half serves (same constant the dashboard uses). */
-const USAGE_STATS_PATH = '/api/billing/usage-stats'
-
-/** 订阅额度端点（额度预警 chips 的数据源）。 */
-const SUBSCRIPTIONS_PATH = '/api/billing/subscriptions'
-
 /** Refresh cadence (ms): matching the dashboard so the bar stays current. */
 const REFRESH_INTERVAL_MS = 30_000
 
-/** Load the thin stats slice; null when the endpoint does not answer valid JSON. */
-async function loadLiveStats(): Promise<LiveStats | null> {
-  try {
-    const response = await fetchBilling(USAGE_STATS_PATH)
-    if (!response.ok) return null
-    const text = await response.text()
-    const parsed = JSON.parse(text) as unknown
-    if (parsed === null || typeof parsed !== 'object') return null
-    const doc = parsed as LiveStats & { byModel?: Record<string, { plan?: boolean }> }
-    // 订阅通道（不计费）的模型键：这些模型的轮次不按自定义单价重估。
-    const planModels = Object.entries(doc.byModel ?? {}).filter(([, cell]) => cell?.plan === true).map(([key]) => key)
-    return {
-      ...scheduleFields(doc.peakSchedule),
-      ...(Array.isArray(doc.bySession) ? { bySession: doc.bySession } : {}),
-      ...(Array.isArray(doc.byTurn) ? { byTurn: doc.byTurn } : {}),
-      ...(planModels.length === 0 ? {} : { planModels }),
-    }
-  } catch {
-    return null
-  }
-}
+const liveTimestamp = (doc: LiveStats) => doc.updatedAt
 
-/** Load subscription quota slices; empty list on any failure. */
-async function loadQuotas(): Promise<readonly QuotaSlice[]> {
-  try {
-    const response = await fetchBilling(SUBSCRIPTIONS_PATH)
-    if (!response.ok) return []
-    const parsed = JSON.parse(await response.text()) as unknown
-    if (parsed === null || typeof parsed !== 'object' || !('quotas' in parsed)) return []
-    const quotas = (parsed as { quotas: unknown }).quotas
-    return Array.isArray(quotas) ? quotas as QuotaSlice[] : []
-  } catch {
-    return []
+/** The composer only needs session and turn rows. Older hosts may omit the other maps. */
+async function loadLiveStats(signal: AbortSignal) {
+  const response = await fetchBilling(USAGE_STATS_PATH, { signal })
+  if (!response.ok) throw new Error('Usage unavailable')
+  const doc = JSON.parse(await response.text()) as LiveStats & {
+    byModel?: Record<string, { plan?: boolean }>; staleSnapshot?: boolean; sessionListError?: string
   }
+  if ((!Array.isArray(doc.bySession) && !Array.isArray(doc.byTurn))
+    || (doc.bySession !== undefined && (!Array.isArray(doc.bySession) || doc.bySession.some(row =>
+      !row || typeof row.id !== 'string' || !Number.isFinite(row.cost) || !Number.isFinite(row.subCost ?? 0))))
+    || (doc.byTurn !== undefined && (!Array.isArray(doc.byTurn) || doc.byTurn.some(row =>
+      !row || typeof row.sessionId !== 'string' || !Number.isFinite(row.cost))))) throw new Error('Invalid session data')
+  const planModels = Object.entries(doc.byModel ?? {}).filter(([, cell]) => cell?.plan === true).map(([key]) => key)
+  const data: LiveStats = {
+    ...scheduleFields(doc.peakSchedule),
+    ...(doc.updatedAt !== undefined && Number.isFinite(doc.updatedAt) ? { updatedAt: doc.updatedAt } : {}),
+    ...(doc.bySession && { bySession: doc.bySession }),
+    ...(doc.byTurn && { byTurn: doc.byTurn }),
+    planModels,
+  }
+  return { data, stale: !!(doc.staleSnapshot || doc.sessionListError) }
 }
 
 /** 额度窗口类型 → 文案 key（本次 / 本周 / 本月 / 计费周期）。 */
@@ -407,13 +393,16 @@ function useLiveCostData(sessionId: SessionId, active: boolean): {
   schedule: PeakSchedule | undefined
   /** 会话累计的数据来源：`slice` = 单会话端点（按自定义价重估）/ `doc` = 聚合文档的
    *  bySession 行（宿主目录价）。只作诊断标识，界面不展示。 */
+  status: 'loading' | 'failed' | 'cached' | 'fresh'
   sessionSource: 'slice' | 'doc'
 } {
   const pricesTick = useUserPrices()
-  const [stats, setStats] = useState<LiveStats | null>(null)
+  const [usage, refreshUsage] = useReading(loadLiveStats, liveTimestamp)
+  const [quota, refreshQuotas] = useReading(subscriptionsReading)
+  const stats = usage.data ?? null
+  const quotas = quota.data ?? []
   // 单会话切片连同它所属的会话 id 一起存：会话切换后旧会话的切片不得被新会话读到。
   const [sliceState, setSliceState] = useState<{ sessionId: SessionId; slice: SessionUsageSlice | null } | null>(null)
-  const [quotas, setQuotas] = useState<readonly QuotaSlice[]>([])
   // 峰谷倒计时独立跳动（30 秒粒度足够，与数据轮询同频但无数据时也刷新）。
   const [nowMs, setNowMs] = useState(() => Date.now())
   // 审计 S3：后台标签页暂停轮询（与主面板同一策略），可见时立即补一次再回节拍。
@@ -426,36 +415,27 @@ function useLiveCostData(sessionId: SessionId, active: boolean): {
   }, [])
   useEffect(() => {
     if (!visible || !active) return
-    let cancelled = false
-    // 在途闸门（issue #104）：上一轮还没落地就跳过本轮——服务端被上游拖住时
-    // 旧实现一轮接一轮地叠请求，浏览器同源连接（6 条）被占满，界面卡死。
-    let inFlight = false
-    const load = (): void => {
-      if (inFlight) return
-      inFlight = true
-      if (!cancelled) setNowMs(Date.now())
-      void Promise.all([loadLiveStats(), loadQuotas()]).then(async ([data, list]) => {
-        if (cancelled) return
-        if (data !== null) setStats(data)
-        setQuotas(list)
-        // 单会话切片（issue #157）：配了自定义单价、或该会话的行被挤出 bySession 时
-        // 按会话 id 现取 token 桶。取不到（端点不可达 / 会话还没计入）存 null，
-        // 派生时回落聚合文档的 bySession 行。
-        const slice = data !== null && needSessionSlice(data, sessionId) ? await loadSessionUsage(sessionId) : null
-        if (!cancelled) setSliceState({ sessionId, slice })
-      }).catch(() => {
-        // 兜底：取数失败已在各自链路里降级，这里只防未处理拒绝。
-      }).finally(() => { inFlight = false })
+    const load = (force = false): void => {
+      setNowMs(Date.now())
+      refreshUsage(force)
+      refreshQuotas(force)
     }
-    load()
-    const timer = setInterval(load, REFRESH_INTERVAL_MS)
-    return () => {
-      cancelled = true
-      clearInterval(timer)
+    load(true)
+    const timer = setInterval(() => load(), REFRESH_INTERVAL_MS)
+    return () => clearInterval(timer)
+  }, [sessionId, visible, active, pricesTick, refreshUsage, refreshQuotas])
+
+  useEffect(() => {
+    if (!active || !visible || !stats || usage.stale) return
+    const controller = new AbortController()
+    const data = stats
+    const load = async () => {
+      const slice = needSessionSlice(data, sessionId) ? await loadSessionUsage(sessionId, controller.signal) : null
+      if (!controller.signal.aborted) setSliceState({ sessionId, slice })
     }
-    // sessionId 变化时重新订阅，以对齐当前会话；自定义单价变化时重取（首次配价
-    // 后会话累计要从 bySession 行切到单会话切片）。
-  }, [sessionId, visible, active, pricesTick])
+    void load()
+    return () => controller.abort()
+  }, [stats, usage.stale, sessionId, active, visible, pricesTick])
   // 当前会话累计费用与当前轮费用：由纯函数派生，便于测试。
   const slice = sliceState?.sessionId === sessionId ? sliceState.slice : null
   // 重估读的是计价层的模块状态（用户价），pricesTick 变化必须重新派生。
@@ -472,7 +452,8 @@ function useLiveCostData(sessionId: SessionId, active: boolean): {
   const hasBandPlan = quotas.some(q => q.displayName === 'Z.ai Coding Plan' && q.status === 'ok')
   const channel = rateChannelOf(current?.model, hasBandPlan)
   const tier = useMemo(() => scheduledCountdown(nowMs, channel, ruleForTurn(current, schedule)), [nowMs, channel, current, schedule])
-  return { sessionCost, subCost, turnCost, tier, chips, hasBandPlan, current, schedule, sessionSource: slice === null ? 'doc' : 'slice' }
+  const status = !stats ? (usage.stale ? 'failed' : 'loading') : usage.stale ? 'cached' : 'fresh'
+  return { sessionCost, subCost, turnCost, tier, chips: quota.stale ? [] : chips, hasBandPlan, current, schedule, status, sessionSource: slice === null ? 'doc' : 'slice' }
 }
 
 /**
@@ -485,7 +466,7 @@ export function LiveCostBar({ sessionId, t, seat, session }: LiveCostBarProps): 
   // 座位与位置偏好互斥：另一座位（以及工具行 chip）此时渲染 null，不各跑轮询。
   // 「上方」座位额外复刻宿主 hero 门控——空白新会话页宿主不出下方 dock，上方同样不出。
   const active = visible && position === seat && !(seat === 'above' && session !== undefined && isBlankPhase(session))
-  const { sessionCost, subCost, turnCost, tier, chips, hasBandPlan, current, schedule, sessionSource } = useLiveCostData(sessionId, active)
+  const { status, sessionCost, subCost, turnCost, tier, chips, hasBandPlan, current, schedule, sessionSource } = useLiveCostData(sessionId, active)
 
   const currency = useCurrencyPref()
   const money = (cny: number): string => formatMoney(convertFromCny(cny, currency), currency)
@@ -518,6 +499,8 @@ export function LiveCostBar({ sessionId, t, seat, session }: LiveCostBarProps): 
           </>}
         </>
       )}
+      {status === 'failed' && <span>{t('usageUnavailable')}</span>}
+      {status === 'cached' && <span>{t('staleShort')}</span>}
       {hasCost && (
         <>
           <span className={css.feeSep} aria-hidden="true">·</span>
@@ -565,7 +548,7 @@ export function LiveCostChip({ sessionId, t }: LiveCostChipProps): React.ReactNo
   const currency = useCurrencyPref()
   const money = (cny: number): string => formatMoney(convertFromCny(cny, currency), currency)
   const { visible, position } = useLiveCostPrefs()
-  const { sessionCost, subCost, turnCost, tier, chips, hasBandPlan, current, schedule } = useLiveCostData(sessionId, visible && position === 'toolbar')
+  const { status, sessionCost, subCost, turnCost, tier, chips, hasBandPlan, current, schedule } = useLiveCostData(sessionId, visible && position === 'toolbar')
   // 非工具行位置时 chip 让位给 bar（同 id 双槽互斥由位置偏好门控）。
   if (!visible || position !== 'toolbar') return null
   // 档位小徽章仅在当前会话模型涉及峰谷时渲染；额度预警压到 chip 上：
@@ -581,8 +564,10 @@ export function LiveCostChip({ sessionId, t }: LiveCostChipProps): React.ReactNo
     ...(tier !== null && Number.isFinite(tier.nextSwitchInMs)
       ? [`${formatSwitchCountdown(tier.nextSwitchInMs)} ${isPeak ? t('tierToOff') : t('tierToPeak')}`]
       : []),
-    `${t('liveTurn')} ${money(turnCost)}`,
-    `${t('liveSession')} ${money(sessionCost)}`,
+    ...(status === 'cached' ? [t('staleShort')] : []),
+    ...(status === 'loading' || status === 'failed' ? [t('liveSession'), t(status === 'failed' ? 'usageUnavailable' : 'readingData')] : [
+      `${t('liveTurn')} ${money(turnCost)}`, `${t('liveSession')} ${money(sessionCost)}`,
+    ]),
     ...(subCost > 0 ? [t('liveSessionSub').replace('{cost}', money(subCost))] : []),
     ...chips.map(chip => `${chip.name} ${t(windowLabelKey(chip.kind))} ${chip.pct}%`),
   ].join(' · ')
@@ -599,6 +584,8 @@ export function LiveCostChip({ sessionId, t }: LiveCostChipProps): React.ReactNo
             {isPeak ? t('tierPeak') : t('tierOff')}
           </span>
         )}
+        {status === 'cached' && <span>{t('staleShort')}</span>}
+        {status === 'failed' && <span>—</span>}
         {sessionCost > 0 && <span className={css.feeInlineNum}>{money(sessionCost)}</span>}
       </span>
     </Tooltip>

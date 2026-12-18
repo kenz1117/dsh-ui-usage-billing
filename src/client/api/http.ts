@@ -45,7 +45,17 @@ export async function fetchBilling(path: string, init: BillingFetchInit = {}): P
     else signal.addEventListener('abort', forwardAbort, { once: true })
   }
   try {
-    return await fetch(path, { ...rest, signal: controller.signal })
+    const response = await fetch(path, { ...rest, signal: controller.signal })
+    // fetch resolves at the headers. All billing routes are bounded JSON responses.
+    // Keep cancellation alive until the body is drained, including error documents.
+    if (!response.body) return response
+    const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
+      const abort = (): void => reject(controller.signal.reason)
+      if (controller.signal.aborted) return abort()
+      controller.signal.addEventListener('abort', abort, { once: true })
+      response.arrayBuffer().then(resolve, reject).finally(() => controller.signal.removeEventListener('abort', abort))
+    })
+    return new Response(bytes, { status: response.status, statusText: response.statusText, headers: response.headers })
   } finally {
     clearTimeout(timer)
     signal?.removeEventListener('abort', forwardAbort)

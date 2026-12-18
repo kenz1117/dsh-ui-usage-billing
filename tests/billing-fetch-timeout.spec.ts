@@ -36,6 +36,11 @@ describe('billing fetch timeout (issue #104)', () => {
     expect(aborted).toBe(true)
   })
 
+  it('still enforces the timeout after headers when the JSON body stalls', async () => {
+    vi.stubGlobal('fetch', async () => new Response(new ReadableStream()))
+    await expect(fetchBilling('/api/billing/usage-stats', { timeoutMs: 30 })).rejects.toThrow()
+  })
+
   it('keeps the request alive when it answers within the budget', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{"balances":[]}', { status: 200 })))
     const response = await fetchBilling('/api/billing/balance', { timeoutMs: 1_000 })
@@ -47,7 +52,7 @@ describe('billing fetch timeout (issue #104)', () => {
     vi.stubGlobal('fetch', hangingFetch())
     const pending = fetchBalanceDoc()
     await vi.advanceTimersByTimeAsync(16_000)
-    await expect(pending).resolves.toEqual({ balances: [] })
+    await expect(pending).resolves.toEqual({ balances: [], stale: true })
   })
 
   it('degrades to an explicit failure when the usage-stats request times out', async () => {

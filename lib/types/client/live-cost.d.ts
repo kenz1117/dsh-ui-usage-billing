@@ -31,6 +31,7 @@ import type { LiveCostBarPrefs } from './usage-billing-settings.ts';
 import type { UsageBillingKey } from './locales.ts';
 /** The usage-stats shape the composer bar needs (a thin slice, not the whole doc). */
 export interface LiveStats {
+    updatedAt?: number;
     bySession?: readonly {
         id: string;
         cost: number;

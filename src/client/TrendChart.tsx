@@ -3,13 +3,14 @@
  *
  * The columns are STACKED per day — one bar per day, with each model's cost
  * as a colored segment inside the bar, so the daily total reads at a glance
- * and the model mix stays visible. The blue line is the total call volume
+ * and the model mix stays visible. The dashed line is the total call volume
  * across all models, plotted on its own right-hand axis.
  * A hover crosshair shows the day's model breakdown. No chart library — the
  * surface stays self-contained and offline.
  */
 
 import { useMemo, useState } from 'react'
+import { dateTicks, useChartWidth } from './chart-layout.ts'
 import css from './UsageBilling.module.css'
 import { zh } from './locales.ts'
 import { convertFromCny, formatMoney, localDayStamp, type CostCurrency } from './pricing.ts'
@@ -39,10 +40,8 @@ export interface TrendPoint {
   byModel?: Readonly<Record<string, number>>
 }
 
-/** Fixed viewBox; the SVG scales to its container. */
-const W = 680
 const H = 220
-const PAD = { top: 18, right: 40, bottom: 26, left: 46 }
+const PAD = { top: 22, right: 52, bottom: 26, left: 54 }
 
 /** Split a date into `M/D` for axis labels. */
 function shortDate(iso: string): string {
@@ -51,14 +50,6 @@ function shortDate(iso: string): string {
 }
 
 /* shortNumber 复用 TokenPanel 的实现（同一 bundle，避免两份重复定义）。 */
-
-/** Ticks every `step` items for sparse axis labels. */
-function tickIndexes(length: number, step: number): number[] {
-  const out: number[] = []
-  for (let i = 0; i < length; i += step) out.push(i)
-  if (length > 0 && out[out.length - 1] !== length - 1) out.push(length - 1)
-  return out
-}
 
 /** Single-color fallback identity used when the stats carry no per-model detail. */
 const TOTAL_MODEL: TrendSeriesModel = { key: '__total__', name: '', color: '' }
@@ -87,7 +78,7 @@ export type TrendMetric = 'cost' | 'tokens'
  * @param props.currency - display currency for the cost labels.
  * @param props.metric - `cost` (stacked per-model CNY, default) or `tokens` (single-color total tokens).
  */
-export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost', t }: { data: readonly TrendPoint[]; models?: readonly TrendSeriesModel[]; currency?: CostCurrency; metric?: TrendMetric; t?: (key: 'trendEmpty' | 'trendTotal' | 'calls') => string }): React.ReactNode {
+export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost', today = localDayStamp(), label, t }: { today?: string; label?: string; data: readonly TrendPoint[]; models?: readonly TrendSeriesModel[]; currency?: CostCurrency; metric?: TrendMetric; t?: (key: 'trendEmpty' | 'trendTotal' | 'calls') => string }): React.ReactNode {
   // 省略 t 时回落到中文词典，保持既有调用方（含测试）行为不变。
   const tr = t ?? ((key: 'trendEmpty' | 'trendTotal' | 'calls'): string => zh[key])
   const [hover, setHover] = useState<number | null>(null)
@@ -96,15 +87,13 @@ export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost
   // Column value source by metric: cost (stacked) vs total tokens (single color).
   const valueOf = (d: TrendPoint): number => metric === 'tokens' ? (d.tokens ?? 0) : d.cost
 
+  const { width: W, measure } = useChartWidth()
   const layout = useMemo(() => {
     const n = data.length
     if (n === 0) return null
     const plotW = W - PAD.left - PAD.right
     const plotH = H - PAD.top - PAD.bottom
-    const inner = (i: number): number => {
-      if (n === 1) return PAD.left + plotW / 2
-      return PAD.left + (plotW * i) / (n - 1)
-    }
+    const inner = (i: number): number => PAD.left + plotW * (i + 0.5) / n
     // 刻度按「单日总费用」：堆叠柱顶端即当日总费用，直方更饱满。
     // 刻度按当前指标的最大值：费用用堆叠顶端，Token 用当日总量。
     const maxCost = metric === 'tokens'
@@ -119,7 +108,7 @@ export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost
     const yCalls = (value: number): number => PAD.top + plotH - (value / maxCalls) * plotH
 
     const groupW = plotW / n
-    const barW = Math.min(18, groupW * 0.6)
+    const barW = Math.min(26, groupW * 0.6)
 
     // 堆叠柱：每天一根柱，各模型费用自下而上拼成色段；顶部段圆角收尾。
     const bars: Bar[] = data.flatMap((d, i) => {
@@ -151,7 +140,7 @@ export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost
       return `${i === 0 ? 'M' : 'L'}${inner(i)} ${y}`
     }).join(' ')
     return { n, plotW, plotH, inner, yCost, yCalls, barW, bars, costTicks, callsTicks, linePath }
-  }, [data, models, metric])
+  }, [data, models, metric, W])
 
   if (layout === null) {
     return <div className={css.chartEmpty}>{tr('trendEmpty')}</div>
@@ -159,21 +148,34 @@ export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost
 
   const { n, plotW, plotH, inner, yCost, yCalls, barW, bars, costTicks, callsTicks, linePath } = layout
   const activePoint = hover === null ? undefined : data[hover]
-  const indices = tickIndexes(n, Math.max(1, Math.ceil(n / 8)))
+  const compact = W < 440
+  const indices = dateTicks(n, plotW)
 
   return (
-    <div className={css.chartWrap}>
+    <div ref={measure} className={css.chartWrap}>
       <svg
         viewBox={`0 0 ${W} ${H}`}
         className={css.chartSvg}
         role="img"
-        aria-label="Daily cost by model and total calls"
+        aria-label={label ?? 'Daily cost by model and total calls'}
+        tabIndex={0}
+        onFocus={() => { setHover(n - 1) }}
+        onBlur={() => { setHover(null) }}
+        onKeyDown={event => {
+          const i = hover ?? n - 1
+          const next = event.key === 'Home' ? 0 : event.key === 'End' ? n - 1
+            : event.key === 'ArrowLeft' ? Math.max(i - 1, 0)
+            : event.key === 'ArrowRight' ? Math.min(i + 1, n - 1) : undefined
+          if (next === undefined) return
+          event.preventDefault()
+          setHover(next)
+        }}
         onMouseLeave={() => { setHover(null) }}
         onMouseMove={(e) => {
           const rect = e.currentTarget.getBoundingClientRect()
           const x = ((e.clientX - rect.left) / rect.width) * W
           const ratio = (x - PAD.left) / plotW
-          const index = Math.round(ratio * (n - 1))
+          const index = Math.floor(ratio * n)
           setHover(Math.min(Math.max(index, 0), n - 1))
         }}
       >
@@ -228,23 +230,14 @@ export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost
 
         {/* Calls line (right axis): the daily call volume trend. */}
         <path d={linePath} fill="none" className={css.chartLine} />
-        {/* v1.5：今日竖虚线 + 渐变填充（面积图下垫）。 */}
+        {data.map((d, i) => <circle key={d.date} cx={inner(i)} cy={yCalls(d.calls)} r="3" className={css.chartPoint} />)}
+        <text x={PAD.left - 8} y={12} textAnchor="end" className={css.chartAxisLabel}>{metric === 'tokens' ? 'Token' : currency.toUpperCase()}</text>
+        <text x={W - PAD.right + 8} y={12} className={css.chartAxisLabel}>{tr('calls')}</text>
         {(() => {
-          const todayKey = localDayStamp()
+          const todayKey = today
           const todayIdx = data.findIndex(d => d.date === todayKey)
           return todayIdx >= 0 ? (
             <>
-              <defs>
-                <linearGradient id="chartAreaGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-                  <stop offset="0%" stopColor="var(--ds-blue)" stopOpacity="0.35" />
-                  <stop offset="100%" stopColor="var(--ds-blue)" stopOpacity="0" />
-                </linearGradient>
-              </defs>
-              {/* 面积填充：折线下方到 0 的渐变 */}
-              <path
-                d={`${linePath} L ${inner(data.length - 1)} ${yCalls(0)} L ${inner(0)} ${yCalls(0)} Z`}
-                fill="url(#chartAreaGrad)"
-              />
               {/* 今日竖虚线 + 顶部标记 */}
               <line
                 x1={inner(todayIdx)} x2={inner(todayIdx)}
@@ -255,7 +248,7 @@ export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost
                 opacity="0.6"
               />
               <text
-                x={inner(todayIdx) + 4}
+                x={Math.min(inner(todayIdx), W - PAD.right - 12)} textAnchor="middle"
                 y={PAD.top - 6}
                 fill="var(--ds-amber)"
                 fontSize="10"
@@ -296,8 +289,9 @@ export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost
       {/* Hover tooltip: the day's model breakdown. */}
       {activePoint !== undefined && hover !== null && (
         <div
-          className={css.chartTooltip}
-          style={{ left: `${(inner(hover) / W) * 100}%`, top: `${(yCost(activePoint.cost) / H) * 100}%` }}
+          role="status"
+          className={[css.chartTooltip, compact ? css.chartTooltipCompact : hover < n / 3 ? css.chartTooltipAlignLeft : hover >= n * 2 / 3 ? css.chartTooltipAlignRight : ''].join(' ')}
+          style={compact ? undefined : { left: `${(inner(hover) / W) * 100}%`, top: '74%' }}
         >
           <div className={css.chartTooltipDate}>{activePoint.date}</div>
           {metric !== 'tokens' && models.filter(model => (activePoint.byModel?.[model.key] ?? 0) > 0).map(model => (
@@ -318,7 +312,7 @@ export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost
       )}
 
       {/* Model legend: colored squares are per-model cost, the line is calls. */}
-      {models.length > 0 && metric !== 'tokens' && (
+      {metric !== 'tokens' && models.length > 0 && (
         <div className={css.chartLegend}>
           {models.map(model => (
             <span key={model.key}>

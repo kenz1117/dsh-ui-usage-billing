@@ -3,7 +3,7 @@
  *
  * The columns are STACKED per day — one bar per day, with each model's cost
  * as a colored segment inside the bar, so the daily total reads at a glance
- * and the model mix stays visible. The blue line is the total call volume
+ * and the model mix stays visible. The dashed line is the total call volume
  * across all models, plotted on its own right-hand axis.
  * A hover crosshair shows the day's model breakdown. No chart library — the
  * surface stays self-contained and offline.
@@ -40,7 +40,9 @@ export type TrendMetric = 'cost' | 'tokens';
  * @param props.currency - display currency for the cost labels.
  * @param props.metric - `cost` (stacked per-model CNY, default) or `tokens` (single-color total tokens).
  */
-export declare function TrendChart({ data, models, currency, metric, t }: {
+export declare function TrendChart({ data, models, currency, metric, today, label, t }: {
+    today?: string;
+    label?: string;
     data: readonly TrendPoint[];
     models?: readonly TrendSeriesModel[];
     currency?: CostCurrency;

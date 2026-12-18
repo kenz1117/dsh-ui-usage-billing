@@ -11,8 +11,11 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, waitFor } from '@testing-library/react'
 import type { ComponentProps } from 'react'
+import { useBillingData } from '../src/client/api/use-billing-data.ts'
+import { loadLivePricing, syncPricingNow, usePricing } from '../src/client/api/pricing.ts'
+import { modelCatalog } from '../src/client/pricing.ts'
 import { UsageBilling } from '../src/client/UsageBilling.tsx'
 import { notifiedKeys } from '../src/client/domain/notify.ts'
 import { createBillingBudgetStore } from '../src/client/budget-store.ts'
@@ -115,4 +118,110 @@ describe('轮询在途闸门与余额滞后提示（issue #104）', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(31_000) })
     expect(statsCalls).toBe(2)
   })
+})
+
+function usageDoc(cost: number, updatedAt: number) {
+  return { updatedAt, total: { calls: cost ? 1 : 0, input: 1, output: 0, cacheHit: 0, cacheMiss: 1, cost } }
+}
+
+describe('freshness boundaries', () => {
+  it.each([true, false])('rejects superseded requests including late failures (success=%s)', async success => {
+    let release!: (r: Response) => void
+    let calls = 0
+    let first: AbortSignal | undefined
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (!url.endsWith('usage-stats')) return Response.json({ balances: [], quotas: [] })
+      if (++calls === 1) {
+        first = init.signal ?? undefined
+        return new Promise<Response>(resolve => { release = resolve })
+      }
+      return Response.json(usageDoc(7.32, 200))
+    })
+    const view = render(<UsageBilling {...makeProps()} />)
+    fireEvent.click(view.getByTestId('billing-trigger'))
+    const hero = () => view.getByTestId('billing-hero-range-value').textContent
+    await waitFor(() => expect(hero()).toBe('7.32'))
+    expect(first?.aborted).toBe(true)
+    await act(async () => { release(success ? Response.json(usageDoc(0, 100)) : new Response('', { status: 503 })) })
+    expect(hero()).toBe('7.32')
+    expect(view.queryByTestId('billing-stats-error')).toBeNull()
+  })
+
+  it('does not confuse invalid data with zero and recovers on retry', async () => {
+    let valid = false
+    vi.stubGlobal('fetch', async (url: string) => Response.json(url.endsWith('usage-stats')
+      ? valid ? usageDoc(0, 10) : { total: {}, byDay: { yesterday: null } }
+      : { balances: [], quotas: [] }))
+    const view = render(<UsageBilling {...makeProps()} />)
+    fireEvent.click(view.getByTestId('billing-trigger'))
+    const error = await view.findByRole('alert')
+    expect(view.getByTestId('billing-hero-range-value').textContent).toBe('—')
+    expect(view.queryByTestId('billing-kpi-grid')).toBeNull()
+    for (const id of ['token', 'trends', 'agents']) {
+      fireEvent.click(view.getByTestId('billing-tab-' + id))
+      expect(view.getByRole('tabpanel').textContent).toContain(t('usageUnavailable'))
+      expect(view.getByRole('tabpanel').querySelector('svg')).toBeNull()
+    }
+    fireEvent.click(view.getByTestId('billing-tab-overview'))
+    valid = true
+    fireEvent.click(error.querySelector('button')!)
+    await waitFor(() => expect(view.getByTestId('billing-hero-range-value').textContent).toMatch(/^0(\.00)?$/))
+    expect(view.queryByTestId('billing-stats-error')).toBeNull()
+  })
+})
+
+it('retains failed sources, ignores timestamp regressions and accepts fresh zeroes and deletions', async () => {
+  let step = 0
+  vi.stubGlobal('fetch', async (url: string) => {
+    const row = { provider: 'route', displayName: 'Test', route: 'demo', origin: 'https://test.invalid', windows: [], status: 'ok' }
+    if (url.endsWith('/usage-stats')) return Response.json(step === 0 ? usageDoc(15, 500) : usageDoc(0, step === 1 ? 400 : 600))
+    if (step === 1 && url.endsWith('/balance')) return new Response('', { status: 503 })
+    if (step === 1 && url.endsWith('/subscriptions')) return Response.json({ quotas: [null] })
+    const list = step === 0 ? [row] : []
+    return Response.json({ quotas: list, balances: list, stale: step === 1 })
+  })
+  const { result } = renderHook(useBillingData)
+  const load = () => act(async () => { result.current.reloadStats(true) })
+  await load()
+  const initial = result.current
+  expect(initial.balance.receivedAt).toBeGreaterThan(0)
+  expect(initial.usage.data!.total.cost).toBe(15)
+  step++
+  await load()
+  for (const key of ['usage', 'balance', 'subscriptions', 'relay'] as const) {
+    expect(result.current[key].data).toBe(initial[key].data)
+    expect(result.current[key].stale).toBe(true)
+    expect(result.current[key].receivedAt).toBe(initial[key].receivedAt)
+  }
+  step++
+  await load()
+  expect(result.current.usage.data!.total.cost).toBe(0)
+  expect(result.current.balance.data?.balances).toEqual([])
+  expect(result.current.subscriptions.data).toEqual([])
+  expect(result.current.relay.data).toEqual([])
+  for (const key of ['usage', 'balance', 'subscriptions', 'relay'] as const) expect(result.current[key].stale).toBe(false)
+})
+
+it('applies the manual price document once and keeps it on a late GET or an invalid sync', async () => {
+  const entry = { key: 'demo', name: 'Demo', provider: 'Demo', colorVar: 'ds-blue', price: { currency: 'CNY', input: 1, cacheHit: 0, output: 2 } }
+  const doc = { catalog: [entry], aliases: {}, source: 'live', syncedAt: 20 }
+  let finish!: (r: Response) => void
+  let invalid = false
+  const request = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/refresh') && init.method === 'POST') return Response.json(invalid ? { ...doc, catalog: [null] } : doc)
+    return new Promise<Response>(resolve => { finish = resolve })
+  })
+  vi.stubGlobal('fetch', request)
+  const { result } = renderHook(usePricing)
+  const get = loadLivePricing()
+  await act(async () => { expect(await syncPricingNow()).toBe(true) })
+  expect(result.current).toEqual({ status: 'live', syncedAt: 20 })
+  expect(request).toHaveBeenCalledTimes(2)
+  finish(Response.json({ ...doc, syncedAt: 10, source: 'builtin' }))
+  await get
+  expect(result.current.syncedAt).toBe(20)
+  invalid = true
+  await act(async () => { expect(await syncPricingNow()).toBe(false) })
+  expect(result.current).toEqual({ status: 'failed', syncedAt: 20 })
+  expect(modelCatalog()).toEqual([entry])
 })

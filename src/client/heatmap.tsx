@@ -35,16 +35,8 @@ interface Cell {
   placeholder: boolean
 }
 
-/* v1.5 光谱：青(轻)→蓝(中)→蓝实(高)→琥珀(爆量)。
-   level 0 = 无活动（浅灰占位 / 未来日）。
-   与 hero 渐变弧、subscription 蓝底卡形成「数据光谱」统一设计语言。 */
-const LEVEL_COLORS: readonly string[] = [
-  'color-mix(in srgb, var(--dsb-3) 70%, transparent)',
-  'color-mix(in srgb, var(--ds-cyan) 30%, var(--dsb-3))',
-  'color-mix(in srgb, var(--ds-blue) 60%, var(--dsb-3))',
-  'var(--ds-blue)',
-  'var(--ds-amber)',
-]
+// Zero is neutral. Higher levels use a single ordered ramp in both themes.
+const LEVEL_COLORS = ['var(--dsb-3)', 'var(--heat-1)', 'var(--heat-2)', 'var(--heat-3)', 'var(--heat-4)']
 
 /** 月份缩写（年度热力图横轴标签，GitHub 风格）。 */
 const MONTH_ABBR: readonly string[] = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -166,13 +158,13 @@ function buildYearWeeks(days: readonly HeatmapDay[], now: Date, weekCount = 52):
  * @param props.unit - value metric: `cost` (default, money formatting) or
  *   `tokens` (compact token formatting).
  */
-export function UsageHeatmap({ days, currency, now, t, range = 'month', unit = 'cost' }: { days: readonly HeatmapDay[]; currency: CostCurrency; now?: Date; range?: 'month' | 'half' | 'year'; unit?: 'cost' | 'tokens'; t: (key: 'costAbbr' | 'noData' | 'heatmapLess' | 'heatmapMore') => string }): React.ReactNode {
+export function UsageHeatmap({ days, currency, now, t, range = 'month', unit = 'cost', language = 'en' }: { language?: 'en' | 'zh'; days: readonly HeatmapDay[]; currency: CostCurrency; now?: Date; range?: 'month' | 'half' | 'year'; unit?: 'cost' | 'tokens'; t: (key: 'costAbbr' | 'noData' | 'heatmapLess' | 'heatmapMore') => string }): React.ReactNode {
   const [hover, setHover] = useState<Cell | null>(null)
   const money = (cny: number): string => formatMoney(convertFromCny(cny, currency), currency)
   const fmt = (value: number): string => (unit === 'tokens' ? formatTokens(value) : money(value))
   // monthWeeks 无条件计算，保证跨 range 切换时 hooks 顺序稳定。
   const monthWeeks = useMemo(() => buildMonthWeeks(days, now ?? new Date()), [days, now])
-  /* v1.5：当日格子加琥珀描边。提前 dayStamp(now) 一次，渲染时字符串相等
+  /* v1.5：当日格子加描边。提前 dayStamp(now) 一次，渲染时字符串相等
      比对；跨日刷新（轮询 30s）会自然重算，cell 重新挂载 data-today。 */
   const todayKey = dayStamp(now ?? new Date())
 
@@ -187,15 +179,15 @@ export function UsageHeatmap({ days, currency, now, t, range = 'month', unit = '
     yearWeeks.forEach((week, i) => {
       const m = Number(week[0]?.date.slice(5, 7) ?? 0)
       if (m !== lastMonth) {
-        monthLabels.push({ index: i, label: MONTH_ABBR[m - 1] ?? '' })
+        monthLabels.push({ index: i, label: language === 'zh' ? m + '月' : MONTH_ABBR[m - 1] ?? '' })
         lastMonth = m
       }
     })
     // 左侧周几标注：参考图只标 Mon / Wed / Fri（周日起始，行号 1 / 3 / 5）。
     const weekdayRows: readonly { label: string; row: number }[] = [
-      { label: 'Mon', row: 1 },
-      { label: 'Wed', row: 3 },
-      { label: 'Fri', row: 5 },
+      { label: language === 'zh' ? '一' : 'Mon', row: 1 },
+      { label: language === 'zh' ? '三' : 'Wed', row: 3 },
+      { label: language === 'zh' ? '五' : 'Fri', row: 5 },
     ]
     return (
       <div
@@ -247,6 +239,9 @@ export function UsageHeatmap({ days, currency, now, t, range = 'month', unit = '
 
   return (
     <div className={css.heatmap}>
+      <div className={css.weekdays} aria-hidden="true">
+        {(language === 'zh' ? [...'日一二三四五六'] : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']).map(day => <span key={day}>{day}</span>)}
+      </div>
       <div className={css.heatmapGrid} role="img" aria-label="daily cost heatmap">
         {monthWeeks.map(week =>
           week.map((cell) => {

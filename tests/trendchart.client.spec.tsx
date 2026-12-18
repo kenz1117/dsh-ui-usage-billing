@@ -4,8 +4,9 @@
  * without throwing (a throw unmounts the whole plugin surface in the host).
  */
 
-import { describe, expect, it } from 'vitest'
-import { fireEvent, render } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render } from '@testing-library/react'
+import { dateTicks } from '../src/client/chart-layout.ts'
 import { TrendChart, type TrendPoint } from '../src/client/TrendChart.tsx'
 
 /** Seven-day window with two models and per-model cost detail. */
@@ -24,6 +25,44 @@ const MODELS = [
 ]
 
 describe('TrendChart', () => {
+  it('keeps both end dates and readable spacing when the month is narrow', () => {
+    const indices = dateTicks(30, 170)
+    expect(indices).toEqual([0, 10, 19, 29])
+    expect(dateTicks(7, 570)).toEqual([0, 1, 2, 3, 4, 5, 6])
+    expect(dateTicks(1, 180)).toEqual([0])
+    expect(dateTicks(0, 180)).toEqual([])
+  })
+
+  it('reflows the chart at the panel width without dropping any data columns', () => {
+    let resize!: () => void
+    let width = 280
+    const disconnect = vi.fn()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { resize = callback }
+      observe(el: HTMLElement) {
+        Object.defineProperty(el, 'clientWidth', { get: () => width })
+        resize()
+      }
+      disconnect = disconnect
+    })
+    try {
+      const { container, unmount } = render(<TrendChart data={DATA} today="2026-08-17" models={MODELS} />)
+      const svg = container.querySelector('svg')!
+      const dates = () => Array.from(svg.querySelectorAll('text')).filter(el => el.textContent?.includes('/'))
+      expect(svg.getAttribute('viewBox')).toBe('0 0 280 220')
+      expect(dates().length).toBeLessThan(7)
+      expect(svg.querySelectorAll('circle')).toHaveLength(7)
+      width = 720
+      act(() => { resize() })
+      expect(svg.getAttribute('viewBox')).toBe('0 0 680 220')
+      expect(dates()).toHaveLength(7)
+      unmount()
+      expect(disconnect).toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('renders stacked bars and the calls line without throwing', () => {
     const { container } = render(<TrendChart data={DATA} models={MODELS} />)
     expect(container.querySelector('svg')).not.toBeNull()
@@ -80,4 +119,18 @@ describe('TrendChart', () => {
     expect(container.textContent).toContain('No trend data yet')
   })
 
+})
+
+it('allows keyboard exploration of each day with model contributions', () => {
+  const { container } = render(<TrendChart data={DATA} models={MODELS} />)
+  const chart = container.querySelector('svg')!
+  fireEvent.focus(chart)
+  expect(container.querySelector('[role=status]')?.textContent).toContain(DATA[6]!.date)
+  fireEvent.keyDown(chart, { key: 'ArrowLeft' })
+  expect(container.querySelector('[role=status]')?.textContent).toContain(DATA[5]!.date)
+  expect(container.querySelector('[role=status]')?.textContent).toContain(MODELS[0]!.name)
+  fireEvent.keyDown(chart, { key: 'Home' })
+  expect(container.querySelector('[role=status]')?.textContent).toContain(DATA[0]!.date)
+  fireEvent.blur(chart)
+  expect(container.querySelector('[role=status]')).toBeNull()
 })

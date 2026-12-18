@@ -32,7 +32,8 @@ export interface HeatmapDay {
  * @param props.unit - value metric: `cost` (default, money formatting) or
  *   `tokens` (compact token formatting).
  */
-export declare function UsageHeatmap({ days, currency, now, t, range, unit }: {
+export declare function UsageHeatmap({ days, currency, now, t, range, unit, language }: {
+    language?: 'en' | 'zh';
     days: readonly HeatmapDay[];
     currency: CostCurrency;
     now?: Date;

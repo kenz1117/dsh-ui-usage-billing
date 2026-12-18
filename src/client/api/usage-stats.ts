@@ -10,7 +10,7 @@
  */
 
 import { scheduleFields } from '../scheduled-band.ts'
-import { EMPTY_STATS } from '../constants.ts'
+import { hasCoreNumbers } from './session-usage.ts'
 import type { ClientPerf } from '../PerfPanel.tsx'
 import type { UsageStats } from '../domain/types.ts'
 import { fetchBilling } from './http.ts'
@@ -40,10 +40,17 @@ function failureTextOf(text: string): string | undefined {
   }
 }
 
+function validBuckets(value: unknown, depth: number, valid = hasCoreNumbers): boolean {
+  if (!depth) return valid(value)
+  if (value === undefined) return true
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  return Object.values(value).every(child => validBuckets(child, depth - 1, valid))
+}
+
 /** 取统计文档；失败时带原因（不再静默返回 null）。 */
-export async function loadUsageStats(): Promise<UsageStatsLoad> {
+export async function loadUsageStats(signal?: AbortSignal): Promise<UsageStatsLoad> {
   try {
-    const response = await fetchBilling(USAGE_STATS_PATH)
+    const response = await fetchBilling(USAGE_STATS_PATH, { signal: signal ?? null })
     // The web server's SPA fallback answers unknown paths with HTML, so a
     // 200 is not proof of JSON; parse the text and only accept objects.
     const text = await response.text()
@@ -61,10 +68,31 @@ export async function loadUsageStats(): Promise<UsageStatsLoad> {
     // 缺字段快照兜底：聚合升级前的旧文件可能缺 byDay/byModel，按空统计渲染，
     // 避免渲染路径读 undefined 抛错导致整个插件 surface 被卸载。
     const candidate = parsed as Partial<UsageStats>
-    const isObj = (v: unknown): boolean => v !== null && typeof v === 'object'
+    const isObj = (v: unknown): boolean => v !== null && typeof v === 'object' && !Array.isArray(v)
+    const isPerf = (cell: unknown) => isObj(cell) && Object.values(cell as object).every(Number.isFinite)
+    if (!candidate.total || !hasCoreNumbers(candidate.total)
+      || (candidate.updatedAt !== undefined && !Number.isFinite(candidate.updatedAt))
+      || !validBuckets(candidate.byDay, 1) || !validBuckets(candidate.byModel, 1)
+      || !validBuckets(candidate.byDayModels, 2) || !validBuckets(candidate.byDayModelsSite, 3)
+      || !validBuckets(candidate.bySite ?? {}, 1)
+      || (candidate.byTier !== undefined && [candidate.byTier?.peak, candidate.byTier?.offPeak].some(
+        band => !Number.isFinite(band?.cost) || !Number.isFinite(band?.calls)))
+      || (candidate.byWorkspace !== undefined && (!Array.isArray(candidate.byWorkspace) || candidate.byWorkspace.some(
+        row => !row || typeof row.name !== 'string' || !Number.isFinite(row.cost))))
+      || (candidate.unpricedModels !== undefined && (!Array.isArray(candidate.unpricedModels)
+        || candidate.unpricedModels.some(key => typeof key !== 'string')))
+      || (candidate.bySession !== undefined && (!Array.isArray(candidate.bySession) || candidate.bySession.some(row =>
+        !row || typeof row.id !== 'string' || [row.title, row.cwd, row.parentId].some(v => v !== undefined && typeof v !== 'string')
+        || !Number.isFinite(row.subCost ?? 0) || !Number.isFinite(row.calls) || !Number.isFinite(row.cost))))
+      || (candidate.byTurn !== undefined && (!Array.isArray(candidate.byTurn) || candidate.byTurn.some(row =>
+        !row || typeof row.model !== 'string' || !Number.isFinite(row.cost))))) {
+      return { ok: false, reason: '统计文档字段异常 / Invalid usage data' }
+    }
     return { ok: true, stats: {
       ...scheduleFields(candidate.peakSchedule),
-      total: candidate.total ?? EMPTY_STATS.total,
+      total: { ...candidate.total, reasoning: candidate.total.reasoning ?? 0 },
+      ...(typeof candidate.timezone?.name === 'string' && typeof candidate.timezone.offset === 'string'
+        ? { timezone: candidate.timezone } : {}),
       byModel: candidate.byModel ?? {},
       byDay: candidate.byDay ?? {},
       ...(candidate.byDayModels !== undefined ? { byDayModels: candidate.byDayModels } : {}),
@@ -98,8 +126,8 @@ export async function loadUsageStats(): Promise<UsageStatsLoad> {
         : {}),
       // 性能指标：旧快照缺失；仅接受含 byModel/byHourModel 的对象形状。
       ...(candidate.perf !== null && typeof candidate.perf === 'object'
-        && candidate.perf.byModel !== null && typeof candidate.perf.byModel === 'object'
-        && candidate.perf.byHourModel !== null && typeof candidate.perf.byHourModel === 'object'
+        && isObj(candidate.perf.byModel) && isObj(candidate.perf.byHourModel)
+        && validBuckets(candidate.perf.byModel, 1, isPerf) && validBuckets(candidate.perf.byHourModel, 2, isPerf)
         ? { perf: candidate.perf as ClientPerf }
         : {}),
       ...(typeof candidate.pluginVersion === 'string' ? { pluginVersion: candidate.pluginVersion } : {}),

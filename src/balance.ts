@@ -549,14 +549,14 @@ export async function queryBalances(
         : (verified ? [sourceRoute, ...aliases] : [])),
       ...(aliases.length > 0 ? { sourceRouteAliases: aliases } : {}),
     }
-    // Private reconciliation identity: a rotated key invalidates the baseline.
-    if (route === 'deepseek' && key !== undefined) {
-      apiSources.set(attributed, createHash('sha256').update(key).digest('hex'))
-    }
     const owners = expectedOrigin && originOwners.get(expectedOrigin)
-    if (attributed.walletKind === 'api-key' && owners && owners.every(provider =>
+    if (attributed.walletKind === 'api-key' && expectedOrigin && owners && owners.every(provider =>
       balanceCoversSite(attributed, siteBucketKey({ kind: 'direct', provider })))) {
-      return { ...attributed, sourceOrigin: expectedOrigin }
+      attributed.sourceOrigin = expectedOrigin
+    }
+    // Keep the identity on the actual returned object, including origin-attributed rows.
+    if ((route === 'deepseek' || route === DEEPSEEK_PLATFORM_ROUTE) && key !== undefined && verified) {
+      apiSources.set(attributed, createHash('sha256').update(key).digest('hex'))
     }
     return attributed
   }))

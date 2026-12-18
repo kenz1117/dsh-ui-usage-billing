@@ -24,16 +24,17 @@ type DayModelCell = NonNullable<UsageStats['byDayModels']>[string][string]
 type SiteCell = NonNullable<UsageStats['byDayModelsSite']>[string][string][string]
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object'
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
 /** 一格 token 桶的六个核心数字字段（与聚合文档形状金丝雀的同款检查）。 */
-function hasCoreNumbers(value: unknown): boolean {
+export function hasCoreNumbers(value: unknown): boolean {
   if (!isRecord(value)) return false
   for (const key of ['calls', 'input', 'output', 'cacheHit', 'cacheMiss', 'cost']) {
-    if (typeof value[key] !== 'number') return false
+    if (!Number.isFinite(value[key])) return false
   }
-  return true
+  return ['reasoning', 'cacheWrite', 'officialCost', 'officialCalls', 'planCalls', 'searchCalls'].every(key =>
+    value[key] === undefined || Number.isFinite(value[key]))
 }
 
 /** total / byModel / byDay 的桶另带 reasoning（与 byDayModels 的格的区别所在）。 */
@@ -98,9 +99,9 @@ function sliceOf(value: unknown): UsageSlice | undefined {
  * @param sessionId - 当前会话 id。
  * @returns 本体（必带）与后代合计（无后代时缺省）的切片。
  */
-export async function loadSessionUsage(sessionId: string): Promise<SessionUsageSlice | null> {
+export async function loadSessionUsage(sessionId: string, signal?: AbortSignal): Promise<SessionUsageSlice | null> {
   try {
-    const response = await fetchBilling(`${SESSION_USAGE_PATH}?session=${encodeURIComponent(sessionId)}`)
+    const response = await fetchBilling(`${SESSION_USAGE_PATH}?session=${encodeURIComponent(sessionId)}`, { signal: signal ?? null })
     if (!response.ok) return null
     const parsed = JSON.parse(await response.text()) as unknown
     if (!isRecord(parsed)) return null

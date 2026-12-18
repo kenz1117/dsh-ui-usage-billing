@@ -4,6 +4,7 @@
  */
 
 import { BALANCE_CLIENT_HEADERS, type BalanceResponse, type ProviderBalance, type ReconcileNotice } from '../../pricing-shared.ts'
+import { validWindows } from './subscriptions.ts'
 import { fetchBilling } from './http.ts'
 
 /** Path to the account-balance endpoint served by this plugin's node half. */
@@ -23,7 +24,7 @@ export interface BalanceDocSlice {
  * 为单次 fetch；失败返回空值（余额 []、对账 undefined），由调用方降级。
  * @returns the balances and reconcile notice (both degraded on any failure).
  */
-export async function fetchBalanceDoc(): Promise<BalanceDocSlice> {
+export async function fetchBalanceDoc(signal?: AbortSignal): Promise<BalanceDocSlice> {
   try {
     // The host publishes its release in the boot graph and keeps <html lang>
     // in sync with the active UI locale. Use the UI's timezone (not the node host's).
@@ -35,19 +36,26 @@ export async function fetchBalanceDoc(): Promise<BalanceDocSlice> {
       [BALANCE_CLIENT_HEADERS.locale]: locale,
       [BALANCE_CLIENT_HEADERS.timezone]: String(-new Date().getTimezoneOffset() * 60),
     } : undefined
-    const response = await fetchBilling(BALANCE_PATH, headers === undefined ? {} : { headers })
-    if (!response.ok) return { balances: [] }
+    const response = await fetchBilling(BALANCE_PATH, { signal: signal ?? null, ...(headers && { headers }) })
+    if (!response.ok) return { balances: [], stale: true }
     const text = await response.text()
     const parsed = JSON.parse(text) as unknown
-    if (parsed === null || typeof parsed !== 'object') return { balances: [] }
+    if (parsed === null || typeof parsed !== 'object') return { balances: [], stale: true }
     const doc = parsed as Partial<BalanceResponse>
+    if (!Array.isArray(doc.balances) || doc.balances.some(row =>
+      !row || typeof row.provider !== 'string' || typeof row.displayName !== 'string'
+      || (row.windows !== undefined && !validWindows(row.windows))
+      || (row.otherBalances !== undefined && (!Array.isArray(row.otherBalances) || row.otherBalances.some((b: NonNullable<ProviderBalance['otherBalances']>[number]) =>
+        !b || typeof b.currency !== 'string' || !Number.isFinite(b.totalBalance))))
+      || [row.attributedRoutes, row.sourceRouteAliases].some(v => v !== undefined && (!Array.isArray(v) || v.some(id => typeof id !== 'string')))
+      || [row.totalBalance, row.grantedBalance, row.toppedUpBalance].some(v => v !== undefined && !Number.isFinite(v)))) return { balances: [], stale: true }
     return {
-      balances: Array.isArray(doc.balances) ? doc.balances : [],
-      ...(doc.reconcile === undefined ? {} : { reconcile: doc.reconcile }),
+      balances: doc.balances,
+      ...(doc.reconcile && (doc.reconcile.kind !== 'drift' || Number.isFinite(doc.reconcile.spent)) ? { reconcile: doc.reconcile } : {}),
       ...(doc.stale === true ? { stale: true } : {}),
     }
   } catch {
-    return { balances: [] }
+    return { balances: [], stale: true }
   }
 }
 

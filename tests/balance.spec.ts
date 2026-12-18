@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { pickTokenDanceBalanceCny, queryBalances, resolveHeaders } from '../src/balance.ts'
+import { apiBalanceSource, pickTokenDanceBalanceCny, queryBalances, resolveHeaders } from '../src/balance.ts'
 
 const client = { version: '0.2.2-rc.5', locale: 'en', timezoneOffsetSeconds: 19_800 }
 
@@ -322,6 +322,16 @@ describe('宿主内置 DeepSeek 通道的归属（issue #141）', () => {
       attributedRoutes: ['deepseek', 'deepseek-official'],
       totalBalance: 12.5,
     })
+  })
+
+  it('retains the private identity when assigning a verified wallet origin', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ balance_infos: [{ currency: 'CNY', total_balance: '100' }] })))
+    const rows = await queryBalances(ctxWith({ DEEPSEEK_API_KEY: 'sample' }), { deepseek: { baseURL: 'https://api.deepseek.com/v1' } }, client)
+    const row = rows.find(item => item.sourceOrigin === 'https://api.deepseek.com')!
+    expect(row.attributedRoutes).toContain('deepseek-official')
+    const source = apiBalanceSource(row)
+    expect(source).toBeTruthy()
+    expect(JSON.stringify(row)).not.toContain(source)
   })
 
   it('两把 key 不同时是两只钱包，各认各的路由', async () => {

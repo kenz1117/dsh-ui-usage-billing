@@ -228,7 +228,7 @@ async function loadCompositionWith(options: {
   /** 是否提供扮演宿主 llm 注册表的 `llm` 服务（缺省不提供＝旧宿主/服务缺失）。 */
   llmRegistry?: boolean
   /** credentials 替身：'unresolved'（默认，余额走 unconfigured）/ 'resolved'（可解析）。 */
-  credentials?: 'unresolved' | 'resolved'
+  credentials?: 'unresolved' | 'resolved' | 'split'
   /** 余额上游替身：fetch 桩回答 DeepSeek 官方余额接口（issue #104）。 */
   previousBalanceRef?: object
   balanceUpstream?: boolean
@@ -289,7 +289,14 @@ async function loadCompositionWith(options: {
             : persistenceDouble,
     ],
     ...(options.llmRegistry === true ? [['virtual:test-billing-llm', llmRegistryDouble] as const] : []),
-    ['virtual:test-billing-credentials', options.credentials === 'resolved' ? resolvedCredentialsDouble : credentialsDouble],
+    ['virtual:test-billing-credentials', options.credentials === 'split' ? {
+      name: 'test-billing-credentials',
+      apply(ctx: Context): void {
+        ctx.provide('credentials', {
+          resolve: async (ref: string) => ['LEGACY_WALLET', 'DEEPSEEK_API_KEY'].includes(ref) ? { value: 'sample-' + ref } : undefined,
+        } as unknown as CredentialProvider)
+      },
+    } : options.credentials === 'resolved' ? resolvedCredentialsDouble : credentialsDouble],
     ...(options.accountBalance === undefined ? [] : [['virtual:test-billing-deepseek-account', {
       apply(ctx: Context): void { ctx.provide('deepseekAccount', { getBalance: options.accountBalance }) },
     }] as const]),
@@ -607,6 +614,23 @@ describe('usage-billing real Loader composition', () => {
     expect(doc.total.calls).toBe(2)
     expect(doc.staleSnapshot).toBe(true)
     await rm(snapshotDir, { recursive: true, force: true })
+  })
+
+  it('persists separate baselines for two verified API wallets without mixing their usage', async () => {
+    const loaded = await loadCompositionWith({ credentials: 'split', balanceUpstream: true,
+      entryConfig: ['balanceApiKeyEnv: LEGACY_WALLET'] })
+    const port = loaded.webServer.port
+    const { json } = await getJson(port, '/api/billing/usage-stats')
+    const usage = json as { total: { officialCost: number } }
+    const balance = (await getJson(port, '/api/billing/balance')).json as BalanceResponse
+    expect(balance.reconcile?.kind).toBe('baseline')
+    const file = await readFile(join(root!, 'usage-reconcile.json'), 'utf8')
+    const { ref, platformRef } = JSON.parse(file)
+    expect(ref.source).not.toBe(platformRef.source)
+    expect(ref.costAtBaseline).toBeGreaterThan(0)
+    expect(ref.costAtBaseline).toBeCloseTo(usage.total.officialCost)
+    expect(platformRef.costAtBaseline).toBe(0)
+    expect(file).not.toContain('sample-')
   })
 
   it('serves both wallets to the UI during an in-flight headless refresh and clears its prior baseline', async () => {

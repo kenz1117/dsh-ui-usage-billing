@@ -32,8 +32,7 @@
  *  12.  杂项（na / close* / currency*）
  */
 
-/* 设计令牌（精致科技风）。暗亮机制：本文件无 [data-theme] 或媒体查询机制，取色全部经宿主 --dsw-* 别名（亮=body、暗=body[data-ds-dark-theme]），故表面/文字/描边令牌从宿主别名派生以自动跟随暗亮；因 var() 在声明元素上求值而宿主别名定义于 body，派生块挂 body 而非 :root。语义色/图表色/圆角/动效两主题同值，冻结硬编码。 */
-/* 语义六色挂 :root：硬编码两主题同值；宿主别名声明在 body，body 声明不向上继承、:root 读不到，故这六个只能冻结硬编码。 */
+/* 宿主别名作为回退，仪表盘与侧栏的明暗色阶仅在 .dsh-billing-root 内覆盖。 */
 :root {
   --ds-blue: #4f8cff;
   --ds-cyan: #2dd4bf;
@@ -134,9 +133,8 @@ body {
 :global([data-dsh-billing-density="compact"]) .ubTable th,
 :global([data-dsh-billing-density="compact"]) .ubTable td { padding: 4px 7px; }
 :global([data-dsh-billing-density="compact"]) .dashboardBody { padding: 12px 16px 16px; gap: 10px; }
-:global([data-dsh-billing-density="compact"]) .tabNav { margin: 10px 16px 0; }
 :global([data-dsh-billing-density="compact"]) .hero { padding: 12px 14px; gap: 8px; }
-:global([data-dsh-billing-density="compact"]) .heroValue { font-size: 42px; line-height: 46px; }
+:global([data-dsh-billing-density="compact"]) .heroValue { font-size: 36px; line-height: 42px; }
 
 :global([data-dsh-billing-density="comfortable"]) .panel { padding: 16px 18px; }
 :global([data-dsh-billing-density="comfortable"]) .kpiTile { padding: 18px 20px; }
@@ -150,7 +148,7 @@ body {
 :global([data-dsh-billing-density="comfortable"]) .ubTable td { padding: 10px 12px; }
 :global([data-dsh-billing-density="comfortable"]) .dashboardBody { padding: 20px 28px 28px; gap: 18px; }
 :global([data-dsh-billing-density="comfortable"]) .hero { padding: 22px 24px; gap: 16px; }
-:global([data-dsh-billing-density="comfortable"]) .heroValue { font-size: 56px; line-height: 60px; }
+:global([data-dsh-billing-density="comfortable"]) .heroValue { font-size: 40px; line-height: 46px; }
 
 /* ── Sidebar footer trigger ─────────────────────────────────────────── */
 
@@ -209,20 +207,18 @@ body {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
   /* 允许卡片在 footer 横向 flex 行（无 wrap）里收缩，不靠 nowrap 金额撑开兄弟按钮。 */
   min-width: 0;
   /* 容器是外层 .triggerWrap（单一命名容器）：容器查询不能作用于容器自身，
      降级档位必须挂在 wrap 上才能改到 .trigger 的换装样式（issue #76 复盘）。 */
-  padding: 10px 14px;
+  padding: 10px 12px;
   overflow: hidden;
   border: 1px solid var(--ds-border);
   border-radius: var(--ds-r-2);
-  background: var(--dsb-glass);
-  backdrop-filter: blur(14px) saturate(1.2);
-  -webkit-backdrop-filter: blur(14px) saturate(1.2);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+  background: linear-gradient(105deg, color-mix(in srgb, var(--ds-blue) 7%, var(--dsb-2)), var(--dsb-2) 75%);
+  box-shadow: var(--ds-card-shadow);
   color: var(--ds-t-1);
   cursor: pointer;
   text-align: left;
@@ -453,14 +449,9 @@ body {
   flex: none;
 }
 
-.triggerDeltaUp {
-  color: var(--ds-green);
-  background: color-mix(in srgb, var(--ds-green) 14%, transparent);
-}
-
-.triggerDeltaDown {
-  color: var(--ds-red);
-  background: color-mix(in srgb, var(--ds-red) 14%, transparent);
+.triggerDeltaUp, .triggerDeltaDown {
+  color: var(--ds-t-2);
+  background: var(--dsb-3);
 }
 
 /* count-up 光晕：数字下方一道窄扫描线，1.2s 一次性（不打扰）。 */
@@ -493,7 +484,7 @@ body {
 .triggerSparkBar,
 .triggerSparkHot {
   width: 3px;
-  border-radius: 1px 1px 0 0;
+  border-radius: 2px 2px 0 0;
   background: var(--ds-blue);
   opacity: 0.6;
 }
@@ -685,7 +676,7 @@ body {
   left: 0;
   right: 0;
   height: 1.5px;
-  background: linear-gradient(90deg, transparent 10%, var(--ds-amber) 50%, transparent 90%);
+  background: linear-gradient(90deg, var(--ds-blue), var(--ds-cyan));
   opacity: 0.65;
   pointer-events: none;
 }
@@ -708,7 +699,7 @@ body {
   gap: 8px;
 }
 .popTitle {
-  font-size: 12px;
+  font-size: 13px;
   line-height: 18px;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -735,6 +726,14 @@ body {
   word-break: break-word;
 }
 .popErrorTitle {
+  font-weight: 600;
+}
+.metricScope {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--ds-border);
+  padding-top: 6px;
+  color: var(--ds-t-2);
+  font-size: 12px;
   font-weight: 600;
 }
 .metricGrid {
@@ -839,6 +838,9 @@ body {
   width: min(760px, calc(100vw - 48px));
   /* 固定高度（不是 max-height）：切 Tab 时弹窗大小不变，避免高度随内容跳动。 */
   height: min(760px, 88vh);
+  /* Headless 宿主仍保留 24px 操作栏底距。插件自带页脚，滚动高度交还正文。 */
+  padding: 0;
+  overflow: hidden;
   border: 1px solid var(--ds-border-strong);
   border-radius: var(--ds-r-3);
   background: var(--dsb-2);
@@ -857,46 +859,112 @@ body {
   backdrop-filter: blur(8px) saturate(1.25);
 }
 
+/* 仅插件表面使用这套明暗色阶。主色文字与实底按钮分离，深色模式仍保留白字对比。 */
+:global(.dsh-billing-root) {
+  --ds-action: #265ade;
+  --ds-accent-text: #214ec5;
+  --ds-calls: #7135a7;
+  --ds-blue: #285fde;
+  --ds-cyan: #008574;
+  --ds-green: #087359;
+  --ds-amber: #935000;
+  --ds-red: #ba303e;
+  --ds-violet: #7352bd;
+  --ds-canvas: #f4f6fb;
+  --dsb: #f8f9fc;
+  --dsb-2: #fff;
+  --dsb-3: #edf1f8;
+  --dsb-glass: var(--dsb-2);
+  --dsb-glass-strong: var(--dsb-2);
+  --ds-border: #dee5ef;
+  --ds-border-strong: #bfcadd;
+  --ds-t-1: #16203a;
+  --ds-t-2: #384860;
+  --ds-t-3: #586780;
+  --ds-t-4: #6a768b;
+  --ds-card-shadow: 0 2px 4px rgb(26 48 98 / 4%);
+  --ds-shadow-2: 0 20px 64px rgb(9 26 59 / 23%), 0 3px 12px rgb(9 26 59 / 9%);
+}
+:global(body[data-ds-dark-theme] .dsh-billing-root) {
+  --ds-accent-text: #a9c8ff;
+  --ds-calls: #d5acff;
+  --ds-blue: #87b2ff;
+  --ds-cyan: #4bd5be;
+  --ds-green: #65dabc;
+  --ds-amber: #ffbf64;
+  --ds-red: #ff929d;
+  --ds-violet: #c9adff;
+  --ds-canvas: #101622;
+  --dsb: #161e2e;
+  --dsb-2: #1b2435;
+  --dsb-3: #263249;
+  --ds-border: #303e57;
+  --ds-border-strong: #4a5a74;
+  --ds-t-1: #f0f4ff;
+  --ds-t-2: #d4def1;
+  --ds-t-3: #acbcd6;
+  --ds-t-4: #96a7c1;
+  --ds-card-shadow: 0 2px 4px rgb(0 0 0 / 12%);
+  --ds-shadow-2: 0 20px 64px rgb(0 0 0 / 45%);
+}
+
+.displayChoices {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.dashboard .displayButton, .tableHint { display: none; }
 .dashboard {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   width: 100%;
-  /* 填满固定高度的弹窗；min-height:0 允许下方 body 收缩并内部滚动。 */
   height: 100%;
   min-height: 0;
+  color: var(--ds-t-1);
+  background: var(--dsb-2);
 }
-
 .dashboardHead {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 18px;
-  border-bottom: 1px solid var(--ds-border);
+  gap: 10px;
+  padding: 16px 22px 10px;
 }
-
-.dashboardHead {
-  display: flex;
+.dashboardIdentity {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 11px;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 18px;
-  border-bottom: 1px solid var(--ds-border);
 }
-
+.dashboardMark {
+  grid-row: 1 / 3;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: #19377e;
+  box-shadow: inset 0 0 0 1px rgb(125 174 255 / 28%);
+}
 .dashboardTitle {
   margin: 0;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 650;
   color: var(--ds-t-1);
 }
-
 .dashboardSubtitle {
   margin: 2px 0 0;
   font-size: 11px;
-  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  line-height: 15px;
   color: var(--ds-t-3);
+  overflow-wrap: anywhere;
 }
 
 .closeButton {
@@ -933,8 +1001,10 @@ body {
      内容以下，固定高度的弹窗里就会溢出而不是滚动。 */
   min-height: 0;
   gap: 14px;
-  padding: 16px 24px 24px;
+  padding: 16px 22px 24px;
+  background: var(--ds-canvas);
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* 宿主原生设置页复用完整设置分区；滚动交给宿主设置内容区。 */
@@ -948,6 +1018,7 @@ body {
 }
 
 .dashboardBody.nativeSettingsBody {
+  background: var(--dsw-alias-bg-layer-2);
   flex: none;
   padding: 0;
   overflow: visible;
@@ -983,172 +1054,52 @@ body {
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-  padding: 8px 18px;
+  padding: 8px 22px;
+  row-gap: 2px;
   border-top: 1px solid var(--ds-border);
   font-size: 11px;
   line-height: 16px;
   color: var(--ds-t-3);
 }
 
-/* ── Tab 导航（v1.5：分段控件 → 左侧 200px 数据栏） ────────────── */
-
-/* 容器：dashboard grid 内的左侧栏（200px），与右侧 body 流体并列。
-   窄 modal（容器查询 ≤600px）退化回顶部 tabBar —— v1.4.x 视觉。 */
-.tabRail {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px;
-  background: var(--dsb);
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-r-2);
-  /* grid 列宽 = 200px + 流体 body；窄 modal 下 grid 自动塌成单列 */
-  align-self: start;
-  position: sticky;
-  top: 0;
-  max-height: min(720px, calc(88vh - 80px));
-  overflow-y: auto;
-}
-
-/* ── Tab 导航（v1.5 alpha.1.1）：200px 左栏布局挤压右栏内容、退回顶部分段。
-   保留原 200px 左栏（.tabRail / .tabRailItem 等）样式作为 v1.6 desktop 全屏
-   modal 形态的储备；当前 modal 宽度下用顶部分段控件（v1.4.x 风格）。 */
-
-/* 顶部分段控件：内嵌轨道（--dsb 更深一档），激活段以 --dsb-3 实底 + 1px 内描边浮起。 */
+/* 一级导航横向排列，与内容区的分段筛选器区分。 */
 .tabNav {
   display: flex;
-  align-items: center;
-  gap: 4px;
-  margin: 14px 24px 0;
-  padding: 4px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-r-1);
-  background: var(--dsb);
+  flex: none;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--ds-border);
 }
-
 .tabButton {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px 6px 12px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ds-t-3);
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color var(--ds-t-fast), color var(--ds-t-fast), box-shadow var(--ds-t-fast);
-}
-
-.tabButton:hover {
-  color: var(--ds-t-2);
-}
-
-.tabButton:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 1px var(--ds-border-strong);
-  color: var(--ds-t-2);
-}
-
-/* 激活段：--dsb-3 实底 + 1px 内描边 */
-.tabButtonActive,
-.tabButtonActive:hover,
-.tabButtonActive:focus-visible {
-  background: var(--dsb-3);
-  color: var(--ds-t-1);
-  font-weight: 600;
-  box-shadow: 0 0 0 1px var(--ds-border-strong) inset;
-}
-
-/* 顶部分段里的图标槽：12×12，比左栏小一档 */
-.tabButton > .tabRailIcon { width: 12px; height: 12px; }
-.tabButton > .tabRailIcon svg { width: 12px; height: 12px; }
-
-/* 顶部分段里的标签——与图标 baseline 对齐 */
-.tabNavLabel { line-height: 16px; }
-
-.tabRailItem {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ds-t-2);
-  font-size: 12.5px;
-  font-family: inherit;
-  cursor: pointer;
-  text-align: left;
-  transition: background-color var(--ds-t-fast), color var(--ds-t-fast);
-}
-
-.tabRailItem:hover {
-  background: var(--dsb-3);
-  color: var(--ds-t-1);
-}
-
-.tabRailItem:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 1.5px var(--ds-border-strong);
-}
-
-/* 激活态：浅蓝底 + 主色文字 + 字重 + 左侧 2px 蓝色描边。
-   ::before 描边不挤布局（绝对定位）。 */
-.tabRailItemActive,
-.tabRailItemActive:hover {
-  background: color-mix(in srgb, var(--ds-blue) 14%, transparent);
-  color: var(--ds-t-1);
-  font-weight: 600;
-}
-
-.tabRailItemActive::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 8px;
-  bottom: 8px;
-  width: 2px;
-  background: var(--ds-blue);
-  border-radius: 0 2px 2px 0;
-}
-
-/* 图标槽：14×14 容器，颜色随激活态继承 */
-.tabRailIcon {
-  display: inline-flex;
-  align-items: center;
+  flex: 1 0 auto;
   justify-content: center;
-  flex: none;
-  width: 14px;
-  height: 14px;
-  color: var(--ds-t-3);
-}
-
-.tabRailItemActive .tabRailIcon {
-  color: var(--ds-blue);
-}
-
-.tabRailIcon svg {
-  width: 14px;
-  height: 14px;
-}
-
-.tabRailLabel {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  align-items: center;
+  gap: 7px;
+  padding: 11px 8px 12px;
+  border: none;
   white-space: nowrap;
+  background: transparent;
+  color: var(--ds-t-3);
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: color var(--ds-t-fast), background-color var(--ds-t-fast);
 }
-
-
-.tabBadge { background: var(--dsb-3); color: var(--ds-t-3); }
-.tabBadgeWarn { background: color-mix(in srgb, var(--ds-amber) 18%, transparent); color: var(--ds-amber); }
-.tabBadgeHot { background: color-mix(in srgb, var(--ds-red) 18%, transparent); color: var(--ds-red); }
-.tabBadgeViolet { background: var(--ds-violet-soft); color: var(--ds-violet); }
+.tabButton:hover {
+  background: var(--dsb);
+  color: var(--ds-t-1);
+}
+.tabButtonActive,
+.tabButtonActive:hover {
+  color: var(--ds-accent-text);
+  font-weight: 650;
+  box-shadow: inset 0 -3px var(--ds-blue);
+}
+.dashboard .tabButton:focus-visible { outline-offset: -3px; }
+.tabRailIcon, .tabRailIcon svg { display: flex; width: 15px; height: 15px; }
+.tabNavLabel { line-height: 18px; }
 
 /* Tab 内容分区：切换时 140ms 淡入上移。 */
 .tabPanel {
@@ -1220,99 +1171,120 @@ body {
 
 /* ── Hero ───────────────────────────────────────────────────────────── */
 
-/* 本月费用大卡：强玻璃表面 + 1px 边框 + radius-16，顶部 1.5px 金光饰条。 */
+/* 固定深底，金额与周走势共享首行，独立口径的参考值在下方。 */
 .hero {
+  --ds-t-1: #fff;
+  --ds-t-2: #e1ebff;
+  --ds-t-3: #c1d2f4;
+  --ds-red: #ffacb4;
   position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 18px 20px;
-  overflow: hidden;
-  border: 1px solid var(--ds-border);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.06fr);
+  align-items: center;
+  gap: 15px 28px;
+  padding: 18px 22px 15px;
   border-radius: var(--ds-r-3);
-  background: var(--dsb-glass-strong);
+  color: var(--ds-t-1);
+  background: linear-gradient(112deg, #101f45, #1b397e 68%, #174793);
+  box-shadow: inset 0 0 0 1px rgb(133 175 255 / 24%), 0 4px 10px rgb(19 44 98 / 10%);
 }
-
-/* 金光流光饰条：Hero 专属，amber 渐变 65% 透明度，不拦截指针。 */
-.hero::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 1.5px;
-  background: linear-gradient(90deg, transparent 10%, var(--ds-amber) 50%, transparent 90%);
-  opacity: 0.65;
-  pointer-events: none;
-}
-
-/* 顶部：左侧液晶读数 + 右侧环形仪表盘，同排。 */
 .heroTop {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 10px;
 }
-
-/* 液晶读数区（标签 + 大数字 + 副信息）。 */
+.heroTop:not(:has(~ .weekSpend)) { grid-column: 1 / -1; }
 .heroMain {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 }
-
-/* 标签：大写小字距，与 KPI 卡标签同一「仪表标注」口径。 */
 .heroLabel {
-  font-size: 11px;
-  line-height: 15px;
-  font-weight: 500;
-  color: var(--ds-t-3);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 18px;
+  color: var(--ds-t-2);
+  overflow-wrap: anywhere;
 }
-
-/* 读数：单位小号、数字超大，等宽数码感（设计 hero__amount 52px 口径）。 */
 .heroReadout {
   display: flex;
   align-items: baseline;
-  gap: 4px;
+  gap: 5px;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
 }
-
-/* 币种符号：中号，弱化为读数前缀，突出右侧主数字。 */
 .heroCurrency {
-  font-family: var(--font-num);
-  font-size: 22px;
-  line-height: 26px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--ds-t-2);
-  font-variant-numeric: tabular-nums;
+  font-size: 24px;
+  color: var(--ds-t-3);
 }
-
-/* 本月主数字：52px 等宽（规格 huge 级，仅概览出现一次），主锚点靠尺寸与灰度对比。 */
 .heroValue {
-  font-family: var(--font-num);
-  font-size: 52px;
-  line-height: 56px;
-  font-weight: 600;
-  letter-spacing: -0.03em;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  color: var(--ds-t-1);
+  font-size: 42px;
+  line-height: 1.14;
+  letter-spacing: -0.055em;
+  overflow-wrap: anywhere;
 }
-
 .heroMeta {
-  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--ds-t-3);
+  overflow-wrap: anywhere;
+}
+.weekSpend {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ds-t-2);
+  cursor: pointer;
+}
+.dashboard .weekSpend:focus-visible { outline: 2px solid #84f6e4; outline-offset: 4px; }
+.weekCaption {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px;
+  flex-wrap: wrap;
   font-size: 12px;
   line-height: 16px;
-  color: var(--ds-t-2);
-  white-space: nowrap;
+  font-weight: 550;
+}
+.weekCaption svg { vertical-align: -1px; }
+.weekCaption > :last-child {
+  font-family: var(--font-num);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--ds-t-3);
+}
+.weekSpend:is(:hover, :focus-visible) .weekCaption { color: #79f2dc; }
+.weekPlot {
+  position: relative;
+  height: 68px;
+  color: #70efda;
+}
+.weekPlot svg { display: block; width: 100%; height: 100%; }
+.weekPlot i {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 4px rgb(112 239 218 / 25%);
+  pointer-events: none;
 }
 
-/* 环形余量表：弧 = 剩余预算比例，中心 = 剩余金额 + 标签，下方「已用/总额」读数。
-   SVG viewBox 120 等比缩放，表盘 96px 档。 */
 .heroGauge {
   flex: none;
   width: 96px;
@@ -1337,34 +1309,14 @@ body {
   transform: rotate(-90deg);
 }
 
-.heroGaugeTrack {
-  fill: none;
-  stroke: var(--dsb-3);
-  stroke-width: 7;
-}
-
+.heroGaugeTrack, .heroGaugeArc { fill: none; stroke-width: 7; }
+.heroGaugeTrack { stroke: rgb(255 255 255 / 19%); }
 .heroGaugeArc {
-  fill: none;
-  /* v1.5：渐变弧——cyan(安全) → blue(警戒) → amber(危险)。
-     SVG gradient 引用必须在 JSX 里用 <defs> 内联定义，CSS 里引用 url() 不行。
-     这里保留 fallback；JSX 端用 stroke="url(#heroRingGrad)" 覆盖。 */
-  stroke: var(--ds-blue);
-  stroke-width: 7;
+  stroke: #70efda;
   stroke-linecap: round;
   transition: stroke-dasharray var(--ds-t-fast);
 }
-
-.heroGaugeArcOver {
-  stroke: var(--ds-red);
-}
-
-/* v1.5：本月预计副行（hero 主读数下方，虚线箭头指向预测值） */
-.heroPred {
-  margin-left: 8px;
-  font-size: 11px;
-  color: var(--ds-t-3);
-  font-family: var(--font-num);
-}
+.heroGaugeArcOver { stroke: var(--ds-red); }
 
 .heroGaugeCenter {
   position: absolute;
@@ -1409,83 +1361,47 @@ body {
 
 /* 底部读数排：本年 / 今日 / 本月预计 三等分；标签大写化与 heroLabel 同一仪表标注口径。 */
 .heroSide {
-  display: flex;
-  align-items: stretch;
-  padding-top: 12px;
-  border-top: 1px solid var(--ds-border);
+  grid-column: 1 / -1;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  border-top: 1px solid rgb(213 229 255 / 20%);
+  padding-top: 13px;
 }
-
 .heroSideItem {
   display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  padding-left: 14px;
-  /* 设计「副行分隔」：分隔项间以细竖线区隔，替代纯留白。 */
-  border-left: 1px solid var(--ds-border);
-}
-
-.heroSideItem:first-child {
-  padding-left: 0;
-  border-left: none;
-}
-
-.heroSideLabel {
-  font-size: 10px;
-  line-height: 13px;
-  color: var(--ds-t-3);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.heroSideValue {
-  display: inline-flex;
   align-items: baseline;
-  gap: 6px;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 0 8px;
+  line-height: 19px;
+}
+.heroSideItem:first-child { justify-content: flex-start; padding-left: 0; }
+.heroSideItem:last-child { justify-content: flex-end; padding-right: 0; }
+.heroSideItem + .heroSideItem { border-left: 1px solid rgb(213 229 255 / 20%); }
+.heroSideLabel { color: var(--ds-t-3); font-size: 12px; }
+.heroSideValue {
   font-family: var(--font-num);
   font-size: 15px;
   line-height: 20px;
   font-weight: 600;
-  color: var(--ds-t-1);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
-
-/* 无本月预计时的等高分隔占位，保持三等分节奏。 */
-.heroSideSpacer {
-  display: block;
-  flex: 1;
-}
-
-/* 同环比徽章：状态色 12% surface 胶囊底 + 状态色字，涨跌一眼可辨。 */
 .delta {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  margin-left: 6px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  font-size: 10.5px;
-  line-height: 16px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+  display: inline-block;
+  margin-left: 5px;
+  border-radius: 5px;
+  padding: 2px 6px;
+  background: rgb(213 229 255 / 12%);
+  color: var(--ds-t-2);
+  font-family: var(--font-num);
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 550;
 }
 
-.deltaUp {
-  color: var(--ds-green);
-  background: color-mix(in srgb, var(--ds-green) 12%, transparent);
-}
-
-.deltaDown {
-  color: var(--ds-red);
-  background: color-mix(in srgb, var(--ds-red) 12%, transparent);
-}
-
-/* 未计价模型提示条：Hero 与 KPI 之间的轻量警告，琥珀低饱和，不打断视觉流。 */
 .unpricedHint {
   display: flex;
   align-items: center;
@@ -1605,14 +1521,19 @@ body {
 .kpiZoneHead {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .kpiZoneLabel {
-  font-size: 11px;
-  line-height: 14px;
-  color: var(--ds-t-3);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 18px;
+  color: var(--ds-t-2);
 }
 
 .kpiCustomRange {
@@ -1654,101 +1575,80 @@ body {
 .kpiGrid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: 10px;
 }
-
-.kpiTile {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 14px 16px;
-  overflow: hidden;
+.kpiGrid > .kpiTile, .kpiSecondary, .panel, .ubCard, .setCard {
+  box-shadow: var(--ds-card-shadow);
+}
+.kpiGrid > .kpiTile, .kpiSecondary {
   border: 1px solid var(--ds-border);
   border-radius: var(--ds-r-2);
-  background: var(--dsb-glass);
-  transition: border-color var(--ds-t-fast);
+  background: var(--dsb-2);
 }
-
-.kpiTile:hover {
-  border-color: var(--ds-border-strong);
+.kpiTile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 13px 14px;
+  overflow-wrap: anywhere;
 }
-
-.kpiLabel {
-  font-size: 11px;
-  line-height: 14px;
-  color: var(--ds-t-3);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  font-weight: 500;
-}
-
-/* KPI 值：22px 等宽读数 —— 与 hero 52px 主锚点拉开两级，弹窗内不做第二层大数字。 */
-.kpiValue {
-  font-family: var(--font-num);
-  font-size: 22px;
-  line-height: 26px;
-  font-weight: 600;
-  margin-top: 6px;
-  color: var(--ds-t-1);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.01em;
-}
-
-.kpiGreen {
-  color: var(--ds-green);
-}
-
-.kpiDetail {
-  font-family: var(--font-num);
-  font-size: 11px;
-  line-height: 15px;
-  color: var(--ds-t-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* v1.5：KPI 卡 delta 徽章（标签行右侧）+ mini sparkline（值下方） */
 .kpiLabelRow {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 4px;
+  min-height: 20px;
 }
-
-.kpiDelta {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  font-size: 10px;
-  font-weight: 600;
+.kpiLabel {
+  color: var(--ds-t-2);
+  font-weight: 550;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: help;
+}
+.kpiSpark { width: 36%; max-width: 47px; height: 20px; flex: none; }
+.kpiValue {
   font-family: var(--font-num);
+  font-size: 24px;
+  line-height: 29px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  padding: 1px 5px;
-  border-radius: 999px;
-  flex: none;
+  letter-spacing: -0.04em;
+  color: var(--ds-t-1);
 }
-
-.kpiDeltaUp {
-  color: var(--ds-green);
-  background: color-mix(in srgb, var(--ds-green) 14%, transparent);
-}
-
-.kpiDeltaDown {
-  color: var(--ds-red);
-  background: color-mix(in srgb, var(--ds-red) 14%, transparent);
-}
-
-.kpiDeltaFlat {
+.kpiGreen { color: var(--ds-green); }
+.kpiDetail {
   color: var(--ds-t-3);
-  background: var(--dsb-3);
+  font-family: var(--font-num);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
-
-.kpiSpark {
-  margin-top: 4px;
-  height: 12px;
+.kpiDelta {
+  color: var(--ds-t-2);
+  font-family: var(--font-num);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 550;
 }
+.kpiSecondary {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 11px 0;
+}
+.kpiSecondary > .kpiTile {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px 6px;
+  padding: 0 16px;
+}
+.kpiSecondary > .kpiTile + .kpiTile { border-left: 1px solid var(--ds-border); }
+.kpiSecondary .kpiValue { font-size: 16px; line-height: 21px; }
+.kpiSecondary .kpiDetail { grid-column: 1 / -1; }
 
 /* ── Panels (chart / tables) ────────────────────────────────────────── */
 
@@ -1765,7 +1665,8 @@ body {
 
 .panelHead {
   display: flex;
-  align-items: baseline;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
 }
@@ -1773,13 +1674,14 @@ body {
 /* 面板头部右侧控件组（Token 每日图：视角切换 + 7/30 天切换）。 */
 .panelHeadControls {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 
 .panelTitle {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 20px;
   font-weight: 600;
   letter-spacing: -0.005em;
@@ -1787,49 +1689,58 @@ body {
 }
 
 .panelHint {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--ds-t-3);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 /* ── 趋势范围切换（7 天 / 30 天分段控件） ────────────────────────────── */
 
-.rangeToggle {
+/* 语言、币种、指标、时间范围共享分段控件。 */
+.currencyToggle, .rangeToggle, .heatmapRangeSwitch, .densityButtons {
   display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 3px;
   gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--ds-border);
-  border-radius: 8px;
   background: var(--dsb-3);
+  border-radius: 9px;
 }
-
-.rangeButton {
-  border: none;
+.currencyButton, .rangeButton, .heatmapRangeButton, .densityButton {
+  border: 0;
   border-radius: 6px;
-  padding: 2px 8px;
+  padding: 5px 10px;
   background: transparent;
-  color: var(--ds-t-3);
-  font-size: 11px;
+  color: var(--ds-t-2);
+  font-size: 12px;
   line-height: 16px;
+  font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
   transition: background-color var(--ds-t-fast), color var(--ds-t-fast);
 }
-
-.rangeButtonActive {
+.currencyButton { padding: 3px 7px; font-size: 11px; }
+:is(.currencyButton, .rangeButton, .heatmapRangeButton, .densityButton):hover { color: var(--ds-accent-text); }
+.currencyButtonActive, .rangeButtonActive, .heatmapRangeButtonActive, .densityButtonActive {
   background: var(--dsb-2);
-  color: var(--ds-t-1);
-  font-weight: 600;
-  box-shadow: 0 0 0 1px var(--ds-border-strong);
+  color: var(--ds-accent-text);
+  font-weight: 650;
+  box-shadow: 0 1px 3px rgb(21 44 90 / 16%);
 }
-
-/* ── 数据导出工具条（统计 Tab 顶部） ────────────────────────────────── */
+.kpiZoneHead .heatmapRangeSwitch {
+  padding: 2px;
+  border: 1px solid var(--ds-border);
+  background: var(--dsb-2);
+}
+.kpiZoneHead .heatmapRangeButtonActive { color: #fff; background: var(--ds-action); }
 
 .exportBar {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .exportLabel {
@@ -1840,9 +1751,9 @@ body {
 
 .exportButton {
   border: 1px solid var(--ds-border);
-  border-radius: 999px;
-  padding: 4px 12px;
-  background: transparent;
+  border-radius: 7px;
+  padding: 5px 10px;
+  background: var(--dsb-2);
   color: var(--ds-t-2);
   font-size: 11.5px;
   line-height: 16px;
@@ -1852,8 +1763,8 @@ body {
 
 .exportButton:hover,
 .exportButton:focus-visible {
-  border-color: var(--ds-border-strong);
-  color: var(--ds-t-1);
+  border-color: var(--ds-blue);
+  color: var(--ds-accent-text);
   outline: none;
 }
 
@@ -1990,8 +1901,7 @@ body {
 
 .switchOn {
   border-color: transparent;
-  /* 状态审计：60% 透明偏淡，改实色蓝 */
-  background: var(--ds-blue);
+  background: var(--ds-action);
 }
 
 .switchKnob {
@@ -2112,7 +2022,8 @@ body {
 }
 
 .chartAxisLabel {
-  font-size: 10px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
   fill: var(--ds-t-3);
 }
 
@@ -2136,7 +2047,8 @@ body {
 }
 
 .chartLine {
-  stroke: var(--ds-blue);
+  stroke: var(--ds-calls);
+  stroke-dasharray: 6 4;
   stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -2170,6 +2082,15 @@ body {
 
 .chartTooltipAlignLeft {
   transform: translate(8px, calc(-100% - 10px));
+}
+
+.chartTooltipCompact {
+  top: 45%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 96%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .chartTooltipDate {
@@ -2239,12 +2160,11 @@ body {
   fill: color-mix(in srgb, var(--ds-t-2) 30%, transparent);
 }
 
+.chartPoint { fill: var(--ds-calls); stroke: var(--dsb-2); stroke-width: 1; }
 .chartLegendLine {
   display: inline-block;
-  width: 10px;
-  height: 3px;
-  border-radius: 2px;
-  background: var(--ds-blue);
+  width: 16px;
+  border-top: 2px dashed var(--ds-calls);
 }
 
 .chartLegendBar {
@@ -2267,7 +2187,9 @@ body {
 
 .chartLegend {
   display: flex;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  overflow-wrap: anywhere;
   justify-content: flex-end;
   margin-top: 2px;
   font-size: 11px;
@@ -2577,7 +2499,7 @@ body {
 
 .ubCardTitle {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 18px;
   font-weight: 600;
   color: var(--ds-t-1);
@@ -2588,7 +2510,8 @@ body {
 }
 
 .ubCardSub {
-  font-size: 11px;
+  margin: 0;
+  font-size: 12px;
   line-height: 16px;
   color: var(--ds-t-3);
 }
@@ -2650,10 +2573,10 @@ body {
   width: 200px;
   min-width: 0;
   max-width: 45%;
-  padding: 5px 9px;
-  border: 1px solid var(--ds-border);
+  padding: 7px 10px;
+  border: 1px solid var(--ds-border-strong);
   border-radius: var(--ds-r-1);
-  background: transparent;
+  background: var(--dsb-2);
   color: var(--ds-t-1);
   font-size: 12px;
   line-height: 18px;
@@ -2701,6 +2624,7 @@ span.bandDot { cursor: default; }
    单容器规则 0,1,1，故 th.numCol 一并写出，0,2,1 压回居中）。 */
 .ubTable thead th,
 .ubTable thead th.numCol {
+  background: var(--dsb);
   padding: 6px 9px;
   color: var(--ds-t-3);
   text-transform: uppercase;
@@ -2871,7 +2795,7 @@ span.bandDot { cursor: default; }
   font-size: 11px;
   font-weight: 500;
   color: var(--ds-t-3);
-  background: transparent;
+  background: var(--dsb);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -2880,8 +2804,8 @@ span.bandDot { cursor: default; }
   transition: background-color 120ms ease;
 }
 
-.modelTable tbody tr:hover {
-  background: transparent;
+.modelTable tbody tr:hover, .ubTable tbody tr:hover {
+  background: color-mix(in srgb, var(--ds-accent-text) 5%, var(--dsb-2));
 }
 
 /* 模型 Token 表：行点击聚焦（仅按日 × 模型明细可用时行可点），聚焦行常亮描底。 */
@@ -3416,41 +3340,6 @@ span.bandDot { cursor: default; }
   font-weight: 500;
 }
 
-/* ── 币种切换 ─────────────────────────────────────────────────────── */
-
-.currencyToggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border: none;
-  border-radius: 8px;
-  background: var(--dsw-alias-bg-layer-3);
-  margin-right: 8px;
-}
-
-.currencyButton {
-  border: 0;
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
-  padding: 4px 8px;
-  border-radius: 6px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.currencyButtonActive {
-  /* 状态审计：原 layer-2 叠容器 layer-3 几乎不可见。#100 顺带修复：选中填充
-     此前写成 var(--dsb-1)——令牌阶梯里没有 1 号（本义对齐 densityButtonActive
-     的 --dsb-2），未定义令牌使 background 退化为透明，选中态强化被静默废掉。 */
-  background: var(--dsb-2);
-  color: var(--dsw-alias-label-primary);
-  box-shadow: 0 0 0 1px var(--ds-border-strong);
-}
-
 /* ── 订阅套餐额度 ──────────────────────────────────────────────────── */
 
 .subscriptionGrid {
@@ -3661,7 +3550,7 @@ span.bandDot { cursor: default; }
   padding: 10px 12px;
   margin-top: 10px;
   border-radius: var(--ds-r-1);
-  background: var(--dsb-2);
+  background: var(--dsb);
   border: 1px solid var(--ds-border);
 }
 
@@ -3708,6 +3597,7 @@ span.bandDot { cursor: default; }
 /* 厂商组头部：左侧厂商名 + 健康点，右侧订阅套数 + 厂商余额。 */
 .providerGroupHead {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
@@ -3789,6 +3679,7 @@ span.bandDot { cursor: default; }
 }
 
 .providerGroupName {
+  overflow-wrap: anywhere;
   font-size: 13px;
   line-height: 18px;
   font-weight: 600;
@@ -3797,11 +3688,30 @@ span.bandDot { cursor: default; }
 
 .providerGroupMeta {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  flex: none;
-  /* 表格状对齐（issue #37）：费用 / 余额两槽固定列宽——各组之间同名槽的右端位置一致，
-     金额纵向成列；套餐徽章已移至组名后，不再占用 meta 槽位。 */
+  justify-content: flex-end;
+  gap: 8px 10px;
+  margin-left: auto;
+  max-width: 100%;
+}
+.walletRows:empty { display: none; }
+.providerStatRow + .tableScroll { margin-top: 8px; }
+@container billing-pg (max-width: 500px) {
+  .providerGroupHead { flex-direction: column; align-items: stretch; gap: 8px; }
+  .providerGroupMeta { justify-content: space-between; margin-left: 0; }
+  .providerGroupMeta .providerGroupCost,
+  .providerGroupMeta .providerGroupCostValue,
+  .providerGroupMeta .providerGroupBalance,
+  .providerGroupMeta .walletRows { min-width: 0; max-width: 100%; }
+  .providerGroupMeta .providerGroupBalance { flex-wrap: wrap; justify-content: flex-start; white-space: normal; overflow-wrap: anywhere; }
+  .providerGroupMeta .providerGroupRecharge:empty { display: none; }
+  .providerGroupMeta .balanceCell { position: static; }
+  .providerGroupMeta .balanceDetailPop { left: 0; right: auto; max-width: 100%; white-space: normal; }
+  .providerGroupHead .providerGroupMeta { position: relative; }
+}
+@container billing-pg (max-width: 310px) {
+  .providerGroupMeta .providerGroupCost { flex-basis: 100%; justify-content: flex-start; }
 }
 
 .providerGroupBadge {
@@ -3874,7 +3784,7 @@ span.bandDot { cursor: default; }
 /* ── 每轮费用 + 异常 ───────────────────────────────────────────────── */
 
 .rounds {
-  margin-top: 10px;
+  margin-top: 0;
 }
 
 .roundsBars {
@@ -3887,7 +3797,7 @@ span.bandDot { cursor: default; }
 }
 
 .roundsBarCol {
-  flex: 1 0 28px;
+  flex: 1 0 39px;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -3914,7 +3824,7 @@ span.bandDot { cursor: default; }
   right: 0;
   bottom: 0;
   transform: translateY(-100%);
-  font-size: 9px;
+  font-size: 10px;
   line-height: 1.2;
   text-align: center;
   color: var(--ds-t-2);
@@ -3976,72 +3886,67 @@ span.bandDot { cursor: default; }
 
 /* 参考「活跃地图」：格子为横向圆角矩形、日期数字居中、薄荷绿渐变，
    上月补位以灰色数字呈现、今日之后留空。 */
-.heatmap {
-  margin-top: 10px;
+/* 亮色下从浅至深，暗色下反向。两种主题都用同一顺序表达强度。 */
+.heatmap, .heatmapYear {
+  --heat-1: #dce9ff;
+  --heat-2: #adcaff;
+  --heat-3: #396bd7;
+  --heat-4: #2042a2;
+  --heat-ink: #fff;
 }
-
-.heatmapGrid {
+:global(body[data-ds-dark-theme]) :is(.heatmap, .heatmapYear) {
+  --heat-1: #304878;
+  --heat-2: #3c5d99;
+  --heat-3: #749eed;
+  --heat-4: #aecfff;
+  --heat-ink: #0c1a39;
+}
+.heatmapHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.heatmapHead .panelTitle { margin-right: auto; }
+.heatmapHead .panelHint { flex-basis: 100%; font-variant-numeric: tabular-nums; }
+.heatmapGrid, .weekdays {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 3px;
+  gap: 4px;
 }
-
-/* 空格子（上月补位 / 未来日期 / 下月补位）：透明底 + 1px 虚线描边 + 灰数字。 */
-.heatmapCellEmpty {
+.weekdays {
+  text-align: center;
+  font-size: 11px;
+  color: var(--ds-t-3);
+  margin-bottom: 6px;
+}
+.heatmapCellEmpty, .heatmapCell {
   display: flex;
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  height: 30px;
-  border: 1px dashed var(--ds-border);
-  border-radius: 2px;
-  background: transparent;
-  color: var(--ds-t-4);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-/* 当日卡片：小圆角方块，数字居中；背景色按强度 level 内联覆盖。 */
-.heatmapCell {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 30px;
-  border: 0;
-  border-radius: 2px;
+  height: 29px;
   padding: 0;
-  font-size: 11px;
+  border-radius: 5px;
+  font-family: var(--font-num);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
-  cursor: pointer;
 }
-
-/* 数字对比度随强度变化：低强度深字、高强度白字。 */
-.heatmapCell[data-level='0'],
-.heatmapCell[data-level='1'],
-.heatmapCell[data-level='2'] {
-  color: var(--dsw-alias-label-primary);
-}
-
-.heatmapCell[data-level='3'],
-.heatmapCell[data-level='4'] {
-  color: var(--dsw-static-neutral-bluish-00);
-}
-
-/* v1.5：当日格子 1.5px 琥珀描边（功能性指示，非装饰发光）。
-   level 0 灰色不描边，避免无活动日也被高亮误导；用属性选择器精确锁定。 */
-.heatmapCell[data-today='true'] {
-  outline: 1.5px solid color-mix(in srgb, var(--ds-amber) 70%, transparent);
-  outline-offset: 1px;
-  z-index: 1;
-}
-.heatmapYearCell[data-today='true'] {
-  outline: 1.5px solid color-mix(in srgb, var(--ds-amber) 70%, transparent);
+.heatmapCellEmpty { color: var(--ds-t-4); background: var(--dsb); }
+.heatmapCell { border: 0; color: var(--ds-t-1); cursor: crosshair; }
+.heatmapCell[data-level='3'], .heatmapCell[data-level='4'] { color: var(--heat-ink); }
+.heatmapCell:hover, .heatmapYearCell:hover { box-shadow: inset 0 0 0 2px currentColor; }
+.heatmapCell[data-today='true'], .heatmapYearCell[data-today='true'] {
+  outline: 1.5px solid var(--ds-blue);
   outline-offset: 1px;
   z-index: 1;
 }
 
 .heatmapFooter {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-top: 10px;
@@ -4069,32 +3974,6 @@ span.bandDot { cursor: default; }
 
 /* 年度热力图（GitHub 风格）：列=周，行=周日..周六，紧凑小方块，横向可滚动。 */
 /* 热力图「月 / 年」范围切换：轻量分段按钮，置右。 */
-.heatmapRangeSwitch {
-  display: inline-flex;
-  gap: 4px;
-  margin-left: auto;
-}
-
-.heatmapRangeButton {
-  padding: 2px 8px;
-  border: 1px solid var(--ds-border);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ds-t-2);
-  font-size: 11px;
-  line-height: 1.4;
-  cursor: pointer;
-}
-
-.heatmapRangeButtonActive {
-  /* 状态审计：原仅边框加深+字重，选中态太弱 */
-  background: var(--dsb-2);
-  border-color: var(--ds-border-strong);
-  color: var(--ds-t-1);
-  font-weight: 600;
-  box-shadow: 0 0 0 1px var(--ds-border-strong);
-}
-
 .heatmapYear {
   display: flex;
   flex-direction: column;
@@ -4350,10 +4229,11 @@ span.bandDot { cursor: default; }
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 0 0 10px;
+  margin: 0;
+  overflow-wrap: anywhere;
   padding: 8px 10px;
   border-radius: 10px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ds-amber);
   background: color-mix(in srgb, var(--ds-amber) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--ds-amber) 30%, transparent);
@@ -4361,8 +4241,22 @@ span.bandDot { cursor: default; }
 
 /* 未统计通知的多行结构：.staleNotice 是横向 flex，子集行直接作子元素会被
  * 并排成多栏（v1.4.23 回归）——包一层纵向 body 让主行/子集行自上而下堆叠。 */
+.dashboard > .staleNotice {
+  margin: 2px clamp(10px, 3cqw, 22px) 4px;
+  max-height: 25vh;
+  overflow-y: auto;
+  flex: none;
+}
+.staleNotice[role="alert"] {
+  color: var(--ds-red);
+  border-color: color-mix(in srgb, var(--ds-red) 26%, transparent);
+  background: color-mix(in srgb, var(--ds-red) 8%, var(--dsb-2));
+}
+.staleNotice .exportButton { flex: none; }
 .staleNoticeBody {
   flex: 1;
+  display: grid;
+  gap: 2px;
   min-width: 0;
 }
 
@@ -4508,35 +4402,101 @@ span.bandDot { cursor: default; }
 
 /* ── Responsive ─────────────────────────────────────────────────────── */
 
-@media (max-width: 640px) {
-  .kpiGrid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@container (max-width: 690px) {
+  .dashboardHead {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    padding: 10px 14px;
+    gap: 8px;
   }
-
-  .hero {
-    gap: 14px;
+  .dashboardRight { display: contents; }
+  .dashboard .displayButton { display: inline-flex; }
+  .displayChoices { display: none; }
+  .displayChoicesOpen {
+    display: flex;
+    grid-row: 2;
+    grid-column: 1 / -1;
+    justify-content: flex-start;
   }
-
-  /* 窄屏：顶部「液晶读数 + 圆环」纵向堆叠，圆环收为装饰端点。 */
-  .heroTop {
+  .closeButton { grid-row: 1; grid-column: 3; }
+  .tabNav { padding: 0 10px; }
+  .tabButton { padding: 9px 7px 11px; }
+  .tabButton > .tabRailIcon { display: none; }
+  .dashboardBody { padding: 12px; }
+  .tabPanel { gap: 12px; }
+  .chartLegend { justify-content: flex-start; }
+  .exportBar { justify-content: flex-start; }
+  .kpiGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpiCustomRange, .providerCtlRow, .ubCardHead { flex-wrap: wrap; }
+  .hero { gap: 12px 18px; padding: 15px 16px; }
+  .heroValue { font-size: 35px; }
+  .dashboard .heroSideValue { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px; }
+  .heroSideItem, .heroSideItem:first-child, .heroSideItem:last-child {
     flex-direction: column;
     align-items: flex-start;
-    gap: 12px;
+    justify-content: flex-start;
+    padding: 0 10px;
   }
-
-  .heroGauge {
-    width: 72px;
-    height: 72px;
+  .heroSideItem:first-child { padding-left: 0; }
+  .heroSideItem:last-child { padding-right: 0; }
+  .heroSideItem .delta { margin: 0; }
+  .kpiSecondary > .kpiTile { grid-template-columns: minmax(0, 1fr); padding: 0 10px; }
+  .hero:has(.heroGauge) { grid-template-columns: minmax(0, 1fr); }
+  .weekPlot { height: 50px; }
+  .modalFooter { padding: 7px 12px; gap: 2px 8px; }
+  .tableHint { display: block; color: var(--ds-t-3); font-size: 12px; }
+  .ubTablewrapPricing .ubTable tr > :first-child:not([colspan]) {
+    position: sticky;
+    left: 0;
+    background: var(--dsb-2);
+    z-index: 1;
   }
-
-  /* 窄屏：底部读数排仍三等分。 */
-  .heroSide {
-    gap: 12px;
-  }
-
-  .heroSideSpacer {
-    display: none;
-  }
+  .ubTablewrapPricing .ubTable thead tr > :first-child:not([colspan]) { z-index: 2; }
+}
+@container (max-width: 515px) {
+  .dashboardMark { display: none; }
+  .dashboardIdentity { grid-template-columns: minmax(0, 1fr); }
+  .hero { grid-template-columns: minmax(0, 1fr); }
+  .weekSpend { gap: 3px; }
+  .heroMeta { gap: 2px; }
+  .heroSide { padding-top: 10px; }
+  .heroSideValue { font-size: 13px; }
+  .kpiZoneHead .heatmapRangeSwitch { width: 100%; }
+  .kpiZoneHead .heatmapRangeButton { flex: auto; padding: 6px; }
+  .kpiZoneLabel { display: none; }
+  .heatmapHead .heatmapRangeButton { padding-inline: 7px; }
+  .ubCardHead .ubSearch { max-width: 100%; width: 100%; }
+  .settingsNav .settingsNavItem { padding-inline: 6px; }
+  .settingsNav .settingsNavIcon { display: none; }
+  .hero:has(.heroGauge) .heroValue { font-size: 32px; }
+  .kpiTile { padding: 12px; }
+  .kpiSpark { width: 30%; }
+  .kpiGrid { gap: 8px; }
+  .kpiValue { font-size: 21px; }
+  .kpiSecondary .kpiValue { font-size: 14px; }
+  .kpiSecondary .kpiDetail { font-size: 10px; }
+  .healthBadge { white-space: normal; }
+}
+@container (max-width: 360px) {
+  .dashboardHead { gap: 4px; padding: 8px; }
+  .tabNav { padding: 0 6px; }
+  .tabButton { padding-inline: 5px; }
+  .dashboardTitle { font-size: 15px; }
+  .kpiGrid .kpiTile { padding: 9px; }
+  .kpiSecondary { grid-template-columns: minmax(0, 1fr); padding: 0; }
+  .kpiSecondary > .kpiTile { grid-template-columns: minmax(0, 1fr) auto; }
+  .kpiSecondary > .kpiTile + .kpiTile { border-left: 0; border-top: 1px solid var(--ds-border); }
+  .heroSideItem, .heroSideItem:last-child { padding-left: 6px; padding-right: 4px; }
+  .kpiSpark { width: 26%; }
+  .kpiZoneHead .heatmapRangeButton { padding: 6px 4px; }
+  .heatmapHead .panelTitle { flex-basis: 100%; }
+  .heatmapHead { justify-content: space-between; }
+}
+@container (max-width: 288px) {
+  .kpiGrid { grid-template-columns: minmax(0, 1fr); }
+  .heroSide { grid-auto-flow: row; gap: 6px; }
+  .heroSide .heroSideItem { flex-direction: row; justify-content: space-between; border: 0; padding: 0; }
+  .heroTop { justify-content: center; }
 }
 
 /* ── 峰谷切换提醒（设计 peak-card） ─────────────────────────────── */
@@ -4661,10 +4621,10 @@ span.bandDot { cursor: default; }
   display: flex;
   flex-wrap: wrap;
   gap: 2px;
-  padding: 4px 0 10px;
+  padding: 10px 0;
   margin-bottom: 12px;
   border-bottom: 1px solid var(--ds-border);
-  background: var(--dsw-alias-bg-layer-2);
+  background: var(--ds-canvas);
 }
 
 .settingsNavItem {
@@ -4683,7 +4643,7 @@ span.bandDot { cursor: default; }
 }
 
 .settingsNavItemActive {
-  background: color-mix(in srgb, var(--ds-blue) 14%, transparent);
+  background: color-mix(in srgb, var(--ds-blue) 12%, transparent);
   color: var(--ds-t-1); font-weight: 600;
 }
 
@@ -4706,6 +4666,7 @@ span.bandDot { cursor: default; }
 /* v1.5 密度/动效开关行：复用 setCardHead 视觉语言 */
 .densityRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -4721,6 +4682,7 @@ span.bandDot { cursor: default; }
 
 .densityLeft {
   display: flex;
+  flex: 1 1 260px;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
@@ -4736,44 +4698,11 @@ span.bandDot { cursor: default; }
   color: var(--ds-t-3);
 }
 
-.densityButtons {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px;
-  border: 1px solid var(--ds-border);
-  border-radius: 8px;
-  background: var(--dsb-3);
-}
-
-.densityButton {
-  border: 0;
-  border-radius: 6px;
-  padding: 4px 10px;
-  background: transparent;
-  color: var(--ds-t-2);
-  font-size: 11px;
-  font-family: inherit;
-  cursor: pointer;
-  transition: background-color var(--ds-t-fast), color var(--ds-t-fast);
-}
-
-.densityButton:hover {
-  color: var(--ds-t-1);
-}
-
-.densityButtonActive {
-  background: var(--dsb-2);
-  color: var(--ds-t-1);
-  font-weight: 600;
-  box-shadow: 0 0 0 1px var(--ds-border-strong);
-}
-
-/* violet 用在「舒适」档——与「默认」蓝、「紧凑」中性的区别 */
-.densityButtonComfortable.densityButtonActive {
-  background: var(--ds-violet-bg);
-  color: var(--ds-violet);
-  box-shadow: 0 0 0 1px var(--ds-violet-strong);
+.densityButtons { max-width: 100%; }
+@container (max-width: 550px) {
+  .densityRow { padding: 10px; gap: 8px; }
+  .densityButtons { width: 100%; }
+  .densityButton { flex: auto; }
 }
 
 .setCard {
@@ -4802,7 +4731,7 @@ span.bandDot { cursor: default; }
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-@media (max-width: 720px) {
+@container (max-width: 670px) {
   .setGrid3,
   .setGrid2 {
     grid-template-columns: 1fr;
@@ -4932,7 +4861,7 @@ span.bandDot { cursor: default; }
 }
 
 /* 面板过窄时的降级：行1 收成两列网格，字段均分宽度不散。 */
-@media (max-width: 720px) {
+@container (max-width: 670px) {
   .userPriceLineMeta {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -5307,6 +5236,12 @@ span.bandDot { cursor: default; }
 }
 
 /* ── 智能体网络 Tab ─────────────────────────────────────────────── */
+.agentIllustration {
+  width: 112px;
+  height: 64px;
+  color: var(--ds-blue);
+  margin-bottom: 6px;
+}
 .agentSummary {
   display: flex;
   flex-wrap: wrap;
@@ -5325,7 +5260,8 @@ span.bandDot { cursor: default; }
 }
 
 .agentSummaryValue {
-  font-size: 15px;
+  font-family: var(--font-num);
+  font-size: 18px;
   font-weight: 600;
   color: var(--ds-t-1);
   font-variant-numeric: tabular-nums;

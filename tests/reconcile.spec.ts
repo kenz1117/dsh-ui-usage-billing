@@ -87,3 +87,33 @@ it('excludes other official providers and declines ambiguous or incomplete offic
   expect(platformSpend(doc, DAY, officialEndpoint, false)).toBe(2) // account + uniquely owned API origin
   expect(platformSpend(doc, DAY, { deepseek: { baseURL: 'https://api.deepseek.com' }, alt: { baseURL: 'https://api.deepseek.com/v1' } })).toBeUndefined()
 })
+
+it('matches only the verified platform wallet, including merged aliases and distinct login spend', () => {
+  const paid = (amount: number) => ({ ...emptyUsage(), calls: 1, officialCalls: 1, cost: amount, officialCost: amount })
+  const sites = {
+    'direct:deepseek-official': paid(7.3224),
+    'direct:deepseek': paid(2),
+    'direct:deepseek-account': paid(8),
+  }
+  const doc = {
+    byDay: { [DAY]: { ...paid(17.3224), calls: 3, officialCalls: 3 } },
+    byDayModelsSite: { [DAY]: { model: sites } },
+  } as unknown as UsageStatsDocument
+  const platform = ['deepseek-official']
+  const merged = ['deepseek', ...platform]
+  expect(platformSpend(doc, DAY, {}, true, merged)).toBeCloseTo(9.3224)
+  expect(platformSpend(doc, DAY, {}, true, ['deepseek'])).toBe(2)
+  expect(platformSpend(doc, DAY, {}, false, merged)).toBeUndefined()
+  expect(platformSpend(doc, DAY, {}, true, ['deepseek-account'])).toBeUndefined()
+  expect(platformSpend(doc, DAY, {}, true, [])).toBeUndefined()
+  const spent = platformSpend(doc, DAY, {}, false, platform)
+  expect(spent).toBe(7.3224)
+  const baseline = reconcileBalanceDelta(null, { totalBalance: 100, currency: 'CNY' }, 0, DAY, 1)
+  const check = reconcileBalanceDelta(baseline.ref, { totalBalance: 92.6776, currency: 'CNY' }, spent!, DAY, 2)
+  expect(check.event?.kind).toBe('ok')
+  expect(platformSpend({ ...doc, staleSnapshot: true }, DAY, {}, true, platform)).toBeUndefined()
+  expect(platformSpend({ ...doc, unreadableSessions: 1 }, DAY, {}, true, platform)).toBeUndefined()
+  expect(platformSpend({ ...doc, byDayModelsSite: {} }, DAY, {}, true, platform)).toBeUndefined()
+  const ambiguous = { ...sites, unknown: { ...emptyUsage(), calls: 1 } }
+  expect(platformSpend({ ...doc, byDayModelsSite: { [DAY]: { model: ambiguous } } }, DAY, {}, true, platform)).toBeUndefined()
+})

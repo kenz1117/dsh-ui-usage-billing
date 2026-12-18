@@ -15,7 +15,7 @@
  * PositionMenu / SubscriptionWindowRow / BalanceDetailPopover+Row）。
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, Fragment, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, Fragment, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
 import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
@@ -82,6 +82,7 @@ import {
   type SiteListPrefs,
   type UserPriceMap,
 } from './usage-billing-settings.ts'
+import { WeekSpend } from './WeekSpend.tsx'
 import { TrendChart, type TrendMetric, type TrendPoint } from './TrendChart.tsx'
 import { PerfPanel } from './PerfPanel.tsx'
 import { PluginInfoCard } from './PluginInfoCard.tsx'
@@ -143,7 +144,8 @@ import { TAB_ICONS } from './domain/icons.tsx'
 import { BillingChevronDown } from './domain/host-version.ts'
 import { dailyBurnRate, projectMonthCost } from './domain/forecast.ts'
 import { activeDaysOf, dayTokensOf, streakDaysOf } from './domain/streak.ts'
-import { lastSevenDays, sinceMondayOf, sumByDayCustomRange, sumByDayRange } from './domain/week.ts'
+import { billingClock, billingDay, calendarDays, kpiHistory, relativeChange, shiftDay } from './domain/period.ts'
+import { sinceMondayOf, sumByDayCustomRange, sumByDayRange } from './domain/week.ts'
 import { crossedModelBudgetTiers, monthCostByModel } from './domain/model-budget.ts'
 import { normalizeProvider, providerFromModelKey } from './domain/provider-aliases.ts'
 import { subscriptionVendorOf } from './domain/subscription-vendors.ts'
@@ -157,14 +159,11 @@ import { filterSessionsForViewer } from './domain/session-viewer.ts'
 import { floatingLeads, floatingStatus } from './domain/floating-model.ts'
 import { settingsSectionHidden } from './settings-search.ts'
 import { formatClock, providerCostOf, providerDot, relayKindText, RELAY_KIND_CLASS, subFamilyOf, subscriptionStatusText, subscriptionWindowLabel } from './domain/kpi.ts'
-import { loadUsageStats } from './api/usage-stats.ts'
-import { fetchBalanceDoc } from './api/balance.ts'
-import { fetchSubscriptions } from './api/subscriptions.ts'
-import { fetchRelayQuotas } from './api/relay.ts'
+import { useBillingData } from './api/use-billing-data.ts'
 import { loadUsageTool, saveUsageTool } from './api/usage-tool.ts'
 import { modelBand, ruleForTurn, scheduledCountdown } from './scheduled-band.ts'
 import { PeakScheduleEditor } from './PeakScheduleEditor.tsx'
-import { lastPricingSyncedAt, loadLivePricing, syncPricingNow } from './api/pricing.ts'
+import { usePricing, loadLivePricing, syncPricingNow } from './api/pricing.ts'
 import { TaskQueuePanel } from './TaskQueuePanel.tsx'
 import { loadTaskQueueSummary } from './api/task-queue.ts'
 
@@ -287,6 +286,8 @@ function UsageBillingTrigger(
     budgetPressure: 'none' | 'warn' | 'over'
     /** 取数失败原因（issue #119）：非空时速览卡显示「读取失败」而不是一片 0。 */
     statsError?: string
+    unavailable: boolean
+    cached: boolean
   },
 ): React.ReactNode {
   // 币种跟随仪表盘选择：与 heatmap / round-chart / TrendChart 同一句式，先换算再格式化。
@@ -294,7 +295,7 @@ function UsageBillingTrigger(
   const {
     wide, t, onOpen, monthCost, todayCost, weekCost, days, vendorStatus, dash,
     floatPrefs, subscriptions, cardPrefs, monthTokens, todayTokens, weekTokens, budgetPressure, deltaPct = 0,
-    statsError,
+    statsError, unavailable, cached,
   } = props
 
   // 「指定订阅卡」浮窗：可用订阅列表 + 当前展示索引（每次一张，可前后切换）。
@@ -421,7 +422,11 @@ function UsageBillingTrigger(
         ? ` · ${t('cardModeFullSqueezeHint', { count: lane.neighbors })}`
         : ''
     : ''
-  const triggerTitle = `${t('title')} · ${money(cardPrefs.span === 'day' ? todayCost : cardPrefs.span === 'week' ? weekCost : monthCost)}${statsError === undefined ? '' : ` · ${t('statsLoadFailed')}`}${laneHint}`
+  const amount = cardPrefs.span === 'day' ? todayCost : cardPrefs.span === 'week' ? weekCost : monthCost
+  const sourceHint = statsError ? t('statsLoadFailed') : cached ? t('cachedData') : ''
+  const triggerTitle = unavailable
+    ? t(statsError ? 'statsLoadFailed' : 'readingData') + laneHint
+    : [t('title'), money(amount), sourceHint].filter(Boolean).join(' · ') + laneHint
 
   // 完全隐藏只移除视觉入口，面板与后台统计继续挂载；无 /usage 时父组件已降级。
   if (cardPrefs.mode === 'hidden') return null
@@ -531,6 +536,7 @@ function UsageBillingTrigger(
               /* v1.5：涨跌徽章 + count-up 光晕。
                  delta 按 span 口径计算：今日 vs 昨日 / 本周 vs 上周 / 本月 vs 上月。 */
               const deltaValue = cardPrefs.span === 'day' ? deltaPct : 0
+              if (unavailable) return <span className={css.triggerMetric} data-testid={tokenView ? 'billing-trigger-span-tokens' : 'billing-trigger-span-money'}>—</span>
               return tokenView ? (
                 <span className={css.triggerMetric} data-testid="billing-trigger-span-tokens">{formatTokens(spanValue)}</span>
               ) : (
@@ -546,6 +552,7 @@ function UsageBillingTrigger(
                     <span
                       className={clsx(css.triggerDelta, deltaValue > 0 ? css.triggerDeltaUp : css.triggerDeltaDown)}
                       data-testid="billing-trigger-delta"
+                      title={t('vsYesterday')}
                     >
                       {deltaValue > 0 ? '▲' : '▼'} {Math.abs(deltaValue).toFixed(1)}%
                     </span>
@@ -583,6 +590,7 @@ function UsageBillingTrigger(
         onMouseEnter={openPop}
         onMouseLeave={schedulePopClose}
       >
+        {cached && <span className={css.popErrorTitle}>{t('cachedData')}</span>}
         {floatPrefs.mode === 'subscription' ? (
           <>
             {targetSubs.length === 0 ? (
@@ -623,6 +631,7 @@ function UsageBillingTrigger(
                 <span className={css.popErrorDetail}>{statsError}</span>
               </span>
             )}
+            {unavailable ? <span>{t(statsError ? 'usageUnavailable' : 'readingData')}</span> : <>
             <span className={css.metricGrid}>
               <span className={css.metricCell}>
                 <span className={css.metricLabel}>{t('floatPrimaryToday')}</span>
@@ -636,6 +645,7 @@ function UsageBillingTrigger(
                 <span className={css.metricLabel}>{t('floatPrimaryMonth')}</span>
                 <span className={css.metricValue}>{money(monthCost)}</span>
               </span>
+              <span className={css.metricScope}>{t('allTimeTokens')}</span>
               <span className={css.metricCell}>
                 <span className={css.metricLabel}>{t('input')}</span>
                 <span className={css.metricValue}>{formatTokens(dash.input)}</span>
@@ -689,6 +699,7 @@ function UsageBillingTrigger(
                   </span>
                 )}
             </span>
+            </>}
           </>
         )}
       </span>,
@@ -701,9 +712,15 @@ function UsageBillingTrigger(
 /** Dashboard 装饰孔位渲染面：仅供 BillingDashboard 透传 renderSlot。 */
 type DashboardRenderSlots = PropsRenderSlots<'billing.dashboard.decor'>
 
+const NO_BALANCES: readonly ProviderBalance[] = []
+const NO_QUOTAS: readonly SubscriptionQuota[] = []
+const NO_RELAYS: readonly RelayQuota[] = []
+
 /** Props of the billing dashboard modal. */
 interface BillingDashboardProps {
   stats: UsageStats
+  readings: ReturnType<typeof useBillingData>
+  pricing: ReturnType<typeof usePricing>
   onScheduleSaved: () => void
   /**
    * 取数失败原因（issue #119）：非空时面板顶部显示「读取失败」提示——此前失败
@@ -1176,14 +1193,19 @@ function ChannelVisibilityCell({ prefs, onPrefs, groups, t, money }: {
 }
 
 function BillingDashboard({
-  stats, statsError, onScheduleSaved, t, onClose, embeddedSettings = false, embeddedPanel = false, userPrices, onUserPrices, health, balances, reconcile, quotas, relayQuotas, currency, onCurrency, language, onLanguage, turns,
+  stats, statsError, readings, pricing, onScheduleSaved, t, onClose, embeddedSettings = false, embeddedPanel = false, userPrices, onUserPrices, health, balances, reconcile, quotas, relayQuotas, currency, onCurrency, language, onLanguage, turns,
   renderSlot, budgetEnabled, budgetAmount, onToggleBudget, onBudgetAmount,
   modelBudgets, monthModelCost, onModelBudget, balanceNotify, onBalanceNotify,
   peakConfig, onPeakConfig, onPreviewPeak, floatPrefs, onFloatPrefs, cardPrefs, onCardPrefs, displayPlacement, onDisplayPlacement, leftPanelAvailable, recoveryEntryAvailable, sitePrefs, onSitePrefs, channelPrefs, onChannelPrefs, channelGroups,
   liveCostPrefs, onLiveCostPrefs, quickQueuePrefs, onQuickQueuePrefs, quotasStale, balanceStale, navigateToSession, sessionTitleOf,
 }: BillingDashboardProps): React.ReactNode {
+  const { usage, balance, subscriptions, relay, reloadStats } = readings
+  const unavailable = !usage.data
+  const panelId = useId()
+  const [showOptions, setShowOptions] = useState(false)
   const dashboardRoot = useRef<HTMLDivElement>(null)
   const dashboardBody = useRef<HTMLDivElement>(null)
+  const trendsTab = useRef<HTMLButtonElement>(null)
   const settingsNav = useRef<HTMLElement>(null)
   // 智能体网络：从会话行的 parentId 还原委派链，逐级算链合计（哪次委派最贵）。
   const agentRoots = useMemo(() => buildAgentTree(stats.bySession ?? []), [stats.bySession])
@@ -1203,6 +1225,17 @@ function BillingDashboard({
   const { total, byModel, byDay } = stats
   // 弹窗默认概览；原生设置嵌入模式固定展示同一份完整设置分区。
   const [tab, setTab] = useState<DashboardTab>(embeddedSettings ? 'settings' : 'overview')
+  useLayoutEffect(() => {
+    const active = dashboardRoot.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+    if (active?.parentElement && active.parentElement.scrollWidth > active.parentElement.clientWidth) {
+      active.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    }
+  }, [tab, language])
+  // All tabs share one scroll container. A settings shortcut can still scroll
+  // to its target after mounting, but a tab switch always starts at the top.
+  useLayoutEffect(() => {
+    if (dashboardBody.current && !embeddedSettings) dashboardBody.current.scrollTop = 0
+  }, [tab, embeddedSettings])
   // 趋势窗口：7 天 / 30 天切换（30 天窗口数据不足时按日补零）。
   const [trendDays, setTrendDays] = useState<7 | 30>(7)
   // 对账偏差忽略：用户可能同时在其它 agent / 直接接入 API 里消耗官方余额，此时 drift
@@ -1210,16 +1243,11 @@ function BillingDashboard({
   const [reconcileDismissedDay, setReconcileDismissedDay] = useState<string>(() => {
     try { return window.localStorage.getItem('dsh-billing:reconcile-dismissed') ?? '' } catch { return '' }
   })
-  const dayStampLocal = (): string => {
-    const d = new Date()
-    const pad = (n: number): string => String(n).padStart(2, '0')
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-  }
   const dismissReconcile = useCallback((): void => {
-    const day = dayStampLocal()
+    const day = billingDay(stats.timezone)
     setReconcileDismissedDay(day)
     try { window.localStorage.setItem('dsh-billing:reconcile-dismissed', day) } catch { /* 写入失败可忽略 */ }
-  }, [])
+  }, [stats.timezone])
   /* v1.5：概览提示条关闭（用户反馈「黄色说明挡视线」）——三条公告各自按天
      持久化（同 reconcile 模式），次日自动恢复显示。key 前缀 dsh-billing:。 */
   const [dismissedNotices, setDismissedNotices] = useState<ReadonlySet<string>>(() => {
@@ -1236,7 +1264,7 @@ function BillingDashboard({
     return out
   })
   const dismissNotice = useCallback((key: string): void => {
-    const day = dayStampLocal()
+    const day = localDayStamp()
     setDismissedNotices(prev => new Set(prev).add(key))
     try { window.localStorage.setItem(`dsh-billing:notice-${key}-dismissed`, day) } catch { /* 写入失败可忽略 */ }
   }, [])
@@ -1529,15 +1557,15 @@ function BillingDashboard({
 
   // 当前汇率与来源：供单价表标题展示（实时 / 内置）。
   const rateInfo = getRateInfo()
-  // 价格目录手动同步：按钮进行中状态；完成（或失败）后 setState 触发重渲染，
-  // 重渲染读取模块级 lastPricingSyncedAt 显示「上次同步」时间。
+  // 按钮记录手动同步进度，目录结果由所有入口共享。
+  const [syncFinished, setSyncFinished] = useState(false)
   const [pricingSyncing, setPricingSyncing] = useState(false)
   const syncPricing = useCallback(() => {
     if (pricingSyncing) return
     setPricingSyncing(true)
-    void syncPricingNow().finally(() => { setPricingSyncing(false) })
+    void syncPricingNow().then(ok => { setSyncFinished(ok); setPricingSyncing(false) })
   }, [pricingSyncing])
-  const pricingSyncedAt = lastPricingSyncedAt
+  const pricingSyncedAt = pricing.syncedAt
 
   // 显示币种换算：usd 时把 CNY 金额按当前汇率换算显示。
   const money = (cny: number): string => formatMoney(convertFromCny(cny, currency), currency)
@@ -1556,6 +1584,7 @@ function BillingDashboard({
     const timer = setInterval(() => { setBandNow(Date.now()) }, 30_000)
     return () => { clearInterval(timer) }
   }, [])
+  const rateRows = tab === 'pricing' ? filterRateRows(catalogEntries(), pricingQuery) : []
   const hasBandPlan = quotas.some(q => q.displayName === 'Z.ai Coding Plan' && q.status === 'ok')
   const bandLeadMs = peakConfig.leadMin * 60_000
   const rateTurn = stats.byTurn?.[0]
@@ -1581,7 +1610,8 @@ function BillingDashboard({
   const offPeakSavings = peakShare.peak / 2
 
   // A1: 日均消耗（最近 7 天）——余额列据此估算可用天数；无消耗记录时 0（不显示天数）。
-  const dailyBurn = dailyBurnRate(byDay, localDayStamp())
+  const today = billingDay(stats.timezone)
+  const dailyBurn = dailyBurnRate(byDay, today)
 
   // 按提供方归一化匹配余额（deepseek ↔ DeepSeek）。
   const balancesFor = (provider: string): readonly ProviderBalance[] =>
@@ -1635,9 +1665,8 @@ function BillingDashboard({
     )
   }
 
-  // Latest date from the day series (real data when served, demo otherwise).
+  // Host calendar dates, including the current day even if it has no calls.
   const dates = Object.keys(byDay).sort()
-  const today = localDayStamp()
   const todayCost = byDay[today]?.cost ?? 0
   // 当年 / 当月 / 当日 三维：按 byDay 的日期前缀归并（无需额外数据）。
   const monthPrefix = today.slice(0, 7)
@@ -1645,9 +1674,7 @@ function BillingDashboard({
   const monthCost = dates.reduce((sum, d) => sum + (d.startsWith(monthPrefix) ? (byDay[d]?.cost ?? 0) : 0), 0)
   const yearCost = dates.reduce((sum, d) => sum + (d.startsWith(yearPrefix) ? (byDay[d]?.cost ?? 0) : 0), 0)
 
-  // 本月预计总花费（forecast）：按本月已有记录的平均日消耗 × 本月天数外推的
-  // 按量部分 + 各订阅套餐（code 计划）的月度订阅费（dsh-spend 双口径：订阅制
-  // 按订阅费计入，按量按 token 估算）。无任何按量记录且无订阅费时为 0。
+  // 本月已发生 + 近七个自然日节奏外推剩余天数，再加订阅月费。
   const monthCostProjected = useMemo(() => {
     const usageProjected = projectMonthCost(byDay, monthPrefix, today)
     const subscription = quotas.reduce(
@@ -1674,16 +1701,8 @@ function BillingDashboard({
   }, [budgetEnabled, budgetAmount, monthCost])
 
   // 最近 N 天窗口（含今天）：缺失的日期补零，图表固定为整段区间。
-  const trendDates = useMemo(() => {
-    const out: string[] = []
-    for (let offset = trendDays - 1; offset >= 0; offset -= 1) {
-      const day = new Date()
-      day.setDate(day.getDate() - offset)
-      out.push(localDayStamp(day.getTime()))
-    }
-    return out
-  }, [trendDays])
-  const latestDate = trendDates.at(-1) ?? today
+  const trendDates = useMemo(() => calendarDays(today, trendDays), [today, trendDays])
+  const latestDate = today
 
   // 热力图输入：按日指标（YYYY-MM-DD → 数值）。value 的含义跟随 heatmapMetric：
   // 费用（CNY）或 Token 总量（与趋势图/用量 KPI 同口径：输入 + 输出，issue #85）。
@@ -1698,7 +1717,7 @@ function BillingDashboard({
   const heatmapTotal = useMemo(() => heatmapDays.reduce((sum, day) => sum + day.value, 0), [heatmapDays])
   // 活跃天数（有调用记录的天数）与连续使用天数（从今天往前连续的活跃日）。
   const activeDays = activeDaysOf(byDay)
-  const streakDays = streakDaysOf(byDay)
+  const streakDays = streakDaysOf(byDay, new Date(today + 'T12:00:00').getTime())
 
   // Trend series for the SVG chart: each day's total plus its per-model cost
   // breakdown (byDayModels feeds the stacked columns; absent → single-color).
@@ -1770,7 +1789,7 @@ function BillingDashboard({
         ...row,
         color: CHART_PALETTE[index % CHART_PALETTE.length] ?? '#8b95a3',
       })),
-    [byModel],
+    [byModel, pricing],
   )
 
   // 按厂商聚合：模型用量与订阅额度都归并到同一厂商组，余额只在厂商头部显示一次。
@@ -1799,7 +1818,6 @@ function BillingDashboard({
     // 不另做一层过滤，避免两处口径分叉。
     let siteSource = stats.byDayModelsSite
     if (providersTodayOnly) {
-      const today = localDayStamp()
       siteSource = { [today]: stats.byDayModelsSite?.[today] ?? {} }
     }
     const cells = new Map<string, Map<string, { calls: number; input: number; output: number; cacheHit: number; cacheMiss: number; cacheWrite: number; cost: number; allPlan: boolean }>>()
@@ -1971,7 +1989,7 @@ function BillingDashboard({
         if (a.models.length === 0) return 1
         return a.name.localeCompare(b.name, 'zh')
       })
-  }, [stats.byDayModelsSite, stats.byModel, quotas, balances, health, lang, t, providersTodayOnly, sitePrefs.hideUnidentified])
+  }, [stats.byDayModelsSite, stats.byModel, quotas, balances, health, lang, t, today, pricing, providersTodayOnly, sitePrefs.hideUnidentified])
 
   /* v1.5 Tab 徽章数据信号：从已聚合的 providerGroups / stats / pricingSyncedAt 派生。
      放这里是为了引用顺序正确（providerGroups 在 line 2406 才声明）。
@@ -2039,8 +2057,7 @@ function BillingDashboard({
   const estimatedTotal = stats.estimatedUnpricedTotal ?? modelRows.reduce((sum, row) => sum + row.estimated, 0)
   const displayTotal = total.cost > 0 || unknownChannelCalls > 0 ? total.cost : estimatedTotal
 
-  // KPI 七卡按所选范围聚合（issue #47 反馈）：累计沿用「实际优先」口径（含搜索
-  // 估值兜底）与 total 全字段；其余范围对 byDay 逐日聚合，除零时比例回 0。
+  // 区间总量来自逐日桶，累计保留全量统计和未收录模型的估值。
   const kpiAgg = useMemo((): KpiAgg => {
     if (kpiRange === 'all') {
       let peakDay: string | undefined
@@ -2068,8 +2085,8 @@ function BillingDashboard({
     if (kpiRange === 'custom') {
       return sumByDayCustomRange(byDay, kpiCustomRange.start, kpiCustomRange.end)
     }
-    return sumByDayRange(byDay, localDayStamp(), kpiRange)
-  }, [kpiRange, kpiCustomRange, displayTotal, total, byDay])
+    return sumByDayRange(byDay, today, kpiRange)
+  }, [kpiRange, kpiCustomRange, displayTotal, total, byDay, today])
 
   const heroRangeLabel = kpiRange === 'custom'
     ? kpiCustomRange.start === kpiCustomRange.end
@@ -2087,9 +2104,29 @@ function BillingDashboard({
     [modelRows],
   )
 
-  // Range summary for the hero delta.
-  const prevDayCost = trend.length >= 2 ? (trend.at(-2)?.cost ?? 0) : 0
-  const deltaPct = prevDayCost > 0 ? ((todayCost - prevDayCost) / prevDayCost) * 100 : 0
+  const prevDayCost = byDay[shiftDay(today, -1)]?.cost
+  const deltaPct = relativeChange(todayCost, prevDayCost)
+  const history = useMemo(() => kpiHistory(byDay, today, kpiRange, kpiAgg), [byDay, today, kpiRange, kpiAgg])
+
+  const staleSources = (overview: boolean) => {
+    const subscriptionWarning = quotasStale && (!overview || quotas.some(q => q.subscriptionAmount))
+    if (!balanceStale && !subscriptionWarning && (overview || !relay.stale)) return null
+    const last = (at?: number) => {
+      if (!at) return ''
+      const day = billingDay(stats.timezone, at)
+      return ' · ' + t('lastSuccess') + ' ' + (day === today ? '' : day + ' ') + billingClock(stats.timezone, at)
+    }
+    return (
+      <div className={css.staleNotice} role="status">
+        <div className={css.staleNoticeBody}>
+          {balanceStale && <span data-testid="billing-balance-stale">{t(balances.length ? 'balanceStaleNotice' : 'balanceUnavailable')}{last(balance.receivedAt)}</span>}
+          {subscriptionWarning && <span data-testid="billing-subscriptions-stale">{t(quotas.length ? 'subscriptionsStale' : 'subsUnavailable')}{last(subscriptions.receivedAt)}</span>}
+          {!overview && relay.stale && <span data-testid="billing-relay-stale">{t(relayQuotas.length ? 'relayStale' : 'relayUnavailable')}{last(relay.receivedAt)}</span>}
+        </div>
+        <button className={css.exportButton} type="button" onClick={() => reloadStats(true)}>{t('tryAgain')}</button>
+      </div>
+    )
+  }
 
   const dashboard = (
     <div
@@ -2100,10 +2137,17 @@ function BillingDashboard({
         {/* Header */}
         {!embeddedSettings && (
         <div className={css.dashboardHead} data-testid="billing-dashboard-head">
-          <div>
-            {/* ZINE: 装饰孔位（head 锚点：窗口 chrome），由主题插件注入；未注入时为空 */}
-            {renderSlot('billing.dashboard.decor', { position: 'head' })}
+          <div className={css.dashboardIdentity}>
+            <span className={css.dashboardMark} aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 22 22" fill="none" strokeWidth="3.5" strokeLinecap="round">
+                <path d="M4.5 16V12" stroke="#71edda" />
+                <path d="M11 16V5" stroke="white" />
+                <path d="M17.5 16V8.5" stroke="#bcd4ff" />
+              </svg>
+            </span>
             <div>
+              {/* ZINE: 保留主题插件的两个标题装饰孔位。 */}
+              {renderSlot('billing.dashboard.decor', { position: 'head' })}
               <h2 className={css.dashboardTitle}>
                 {t('title')}
               </h2>
@@ -2111,11 +2155,16 @@ function BillingDashboard({
               {renderSlot('billing.dashboard.decor', { position: 'headTitle' })}
             </div>
             <p className={css.dashboardSubtitle}>
-              {t('lastUpdated')} {latestDate}
+              {t('lastUpdated')} {stats.updatedAt ? billingClock(stats.timezone, stats.updatedAt) : '—'}
+              {(stats.unreadableSessions ?? 0) > 0 && ' · ' + t('statsPartial')}
               {stats.timezone === undefined ? null : ` · ${stats.timezone.name} (${stats.timezone.offset})`}
             </p>
           </div>
           <div className={css.dashboardRight}>
+            <button type="button" className={clsx(css.exportButton, css.displayButton)}
+              aria-expanded={showOptions} aria-controls={panelId + '-options'}
+              onClick={() => setShowOptions(open => !open)}>{t('displayOptions')}</button>
+            <div id={panelId + '-options'} className={clsx(css.displayChoices, showOptions && css.displayChoicesOpen)}>
             <span className={css.currencyToggle} role="group" aria-label={t('language')}>
               {(['en', 'zh'] as const).map(code => (
                 <button
@@ -2158,6 +2207,7 @@ function BillingDashboard({
                   : t('healthVendorsUnavailable').replace('{n}', String(health.failures))}
               </span>
             )}
+            </div>
             {!embeddedPanel && (
               <button
                 type="button"
@@ -2179,39 +2229,52 @@ function BillingDashboard({
         {/* 取数失败提示（issue #119）：读取失败时数字不可信（可能是空账本），
             在所有页签之上明说「读不到」并给出原因，别让用户把 0 当成真实用量。 */}
         {!embeddedSettings && statsError !== undefined && (
-          <div className={css.staleNotice} data-testid="billing-stats-error">
+          <div className={css.staleNotice} data-testid="billing-stats-error" role="alert">
             <div className={css.staleNoticeBody}>
-              <span>{t('statsLoadFailed')}</span>
+              <span>{t(unavailable ? 'usageUnavailable' : 'statsLoadFailed')}</span>
               <span className={css.staleNoticeSub}>{statsError}</span>
             </div>
+            <button className={css.exportButton} type="button" onClick={() => reloadStats(true)}>{t('tryAgain')}</button>
           </div>
         )}
 
         {/* 数据滞后提示（聚合超预算/失败时的回落下发）：标题栏下、Tab 区之上——
             所有页签都看得见，别让「上一次计算」的值被当成最新读（issue #103）。 */}
-        {!embeddedSettings && stats.staleSnapshot === true && (
+        {!embeddedSettings && usage.stale && !statsError && (
           <div className={css.staleNotice} data-testid="billing-stale-snapshot">
             {t('staleSnapshotNotice')}
+            <button type="button" className={css.exportButton} onClick={() => reloadStats(true)}>{t('tryAgain')}</button>
           </div>
         )}
 
-        {/* Tab 导航（v1.5 alpha.1.1 调整）：200px 左栏布局挤压右栏内容、退回顶部分段
-           控件 + 徽章数据信号。data-testid 保留为 billing-tab-nav（兼容测试）。
-           原 200px 左栏设计（.tabRail）保留在 CSS 里，待 v1.6 调研 modal 宽 ≥900
-           后再启用（对应 desktop 全屏 modal 形态）。 */}
+        {/* 固定顶部导航，窄窗水平滚动，当前项由上方 useLayoutEffect 保持可见。 */}
         {!embeddedSettings && (
         <nav className={css.tabNav} data-testid="billing-tab-nav" role="tablist" aria-label={t('title')}>
-          {DASHBOARD_TABS.map(item => {
+          {DASHBOARD_TABS.map((item, index) => {
             return (
               <button
                 key={item.id}
                 type="button"
                 role="tab"
+                ref={item.id === 'trends' ? trendsTab : undefined}
                 aria-selected={tab === item.id}
-                aria-controls={`billing-tab-panel-${item.id}`}
+                id={panelId + '-' + item.id}
+                tabIndex={tab === item.id ? 0 : -1}
+                aria-controls={panelId}
+                onKeyDown={event => {
+                  const n = DASHBOARD_TABS.length
+                  const next = event.key === 'ArrowRight' ? (index + 1) % n
+                    : event.key === 'ArrowLeft' ? (index + n - 1) % n
+                    : event.key === 'Home' ? 0 : event.key === 'End' ? n - 1 : -1
+                  if (next < 0) return
+                  event.preventDefault()
+                  const button = event.currentTarget.parentElement?.children[next] as HTMLButtonElement
+                  button.focus()
+                  button.click()
+                }}
                 className={clsx(css.tabButton, tab === item.id && css.tabButtonActive)}
                 data-testid={`billing-tab-${item.id}`}
-                onClick={() => { setTab(item.id) }}
+                onClick={() => { setTab(item.id); setShowOptions(false) }}
               >
                 <span className={css.tabRailIcon} aria-hidden="true">{TAB_ICONS[item.id]}</span>
                 <span className={css.tabNavLabel}>{t(item.labelKey)}</span>
@@ -2222,7 +2285,14 @@ function BillingDashboard({
         )}
 
         {/* Scrollable body: 按 Tab 条件渲染分区；原生设置页复用同一容器。 */}
-        <div ref={dashboardBody} className={clsx(css.dashboardBody, embeddedSettings && css.nativeSettingsBody, embeddedPanel && css.mainPanelBody)}>
+        <div ref={dashboardBody}
+          {...(!embeddedSettings && { role: 'tabpanel', id: panelId, 'aria-labelledby': panelId + '-' + tab, tabIndex: 0 })}
+          className={clsx(css.dashboardBody, embeddedSettings && css.nativeSettingsBody, embeddedPanel && css.mainPanelBody)}>
+          {unavailable && (tab === 'agents' || tab === 'trends' || tab === 'token') && (
+            <div className={css.tabPanel} data-testid={`billing-tab-panel-${tab}`}>
+              <p className={css.contextEmpty}>{t(statsError ? 'usageUnavailable' : 'readingData')}</p>
+            </div>
+          )}
           {tab === 'queue' && (
             <TaskQueuePanel
               t={t}
@@ -2237,7 +2307,7 @@ function BillingDashboard({
               {/* 对账说明条：官方余额变动与本地账本当日费用偏差超阈值（drift）时，
                   以一条中性说明提示「本面板只统计本机 dsh 会话」，避免用户以为统计有误。
                   属信息性说明而非告警；点击「知道了」当天不再显示，非 drift 不渲染。 */}
-              {reconcile?.kind === 'drift' && reconcile.spent !== undefined && reconcileDismissedDay !== dayStampLocal() && (
+              {reconcile?.kind === 'drift' && reconcile.spent !== undefined && reconcileDismissedDay !== today && (
                 <div className={css.reconcileNotice} data-testid="billing-reconcile-notice" role="note">
                   <span className={css.reconcileIcon} aria-hidden="true">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -2262,13 +2332,61 @@ function BillingDashboard({
                   </button>
                 </div>
               )}
-              {/* 余额刷新超预算：余额数字来自上一次成功的查询，明确标注别当最新读
-                  （issue #104：上游查询被拖住时服务端改为回旧值并标记）。 */}
-              {balanceStale === true && (
-                <div className={css.staleNotice} data-testid="billing-balance-stale">
-                  {t('balanceStaleNotice')}
+              {staleSources(true)}
+                <div className={css.kpiZoneHead}>
+                  <span className={css.kpiZoneLabel}>
+                    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+                      <rect x="1.75" y="3" width="12.5" height="11.5" rx="2" />
+                      <path d="M5 1.5v3M11 1.5v3M2 7h12M5 10h1M9 10h1" />
+                    </svg>
+                    {t('kpiRange')}
+                  </span>
+                  <div className={css.heatmapRangeSwitch} data-testid="billing-kpi-range" role="group" aria-label={t('kpiRange')}>
+                    {([
+                      ['today', 'avgRangeToday'],
+                      ['7d', 'avgRange7d'],
+                      ['week', 'avgRangeWeek'],
+                      ['month', 'avgRangeMonth'],
+                      ['all', 'avgRangeAll'],
+                      ['custom', 'avgRangeCustom'],
+                    ] as const).map(([r, key]) => (
+                      <button
+                        key={r}
+                        type="button"
+                        className={clsx(css.heatmapRangeButton, kpiRange === r && css.heatmapRangeButtonActive)}
+                        data-testid={`billing-kpi-range-${r}`}
+                        aria-pressed={kpiRange === r}
+                        onClick={() => { setKpiRange(r); saveKpiRange(r) }}
+                      >
+                        {t(key)}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              )}
+                {kpiRange === 'custom' && (
+                  <div className={css.kpiCustomRange} data-testid="billing-kpi-custom-range">
+                    <label>
+                      {t('customRangeStart')}
+                      <input
+                        type="date"
+                        value={kpiCustomRange.start}
+                        max={today}
+                        data-testid="billing-kpi-custom-start"
+                        onChange={event => { updateKpiCustomRange({ start: event.target.value }) }}
+                      />
+                    </label>
+                    <label>
+                      {t('customRangeEnd')}
+                      <input
+                        type="date"
+                        value={kpiCustomRange.end}
+                        max={today}
+                        data-testid="billing-kpi-custom-end"
+                        onChange={event => { updateKpiCustomRange({ end: event.target.value }) }}
+                      />
+                    </label>
+                  </div>
+                )}
               {/* Hero 主读数与 KPI 共用范围；预算环和侧栏参考值仍明确保持本月 / 本年 / 今日口径。 */}
               <section
                 className={css.hero}
@@ -2278,28 +2396,26 @@ function BillingDashboard({
                 {renderSlot('billing.dashboard.decor', { position: 'hero' })}
                 <div className={css.heroTop}>
                   <div className={css.heroMain}>
-                    <span className={css.heroLabel} data-testid="billing-hero-range-label">
-                      {heroRangeLabel}
+                    <span className={css.heroLabel}>
+                      <span data-testid="billing-hero-range-label">{heroRangeLabel}</span> · {t('metricCost')}
                     </span>
                     <div className={css.heroReadout}>
-                      <span className={css.heroCurrency} aria-hidden="true">{currencySymbol}</span>
+                      {!unavailable && <span className={css.heroCurrency} aria-hidden="true">{currencySymbol}</span>}
                       <span className={css.heroValue} data-testid="billing-hero-range-value">
-                        {money(kpiAgg.cost).slice(1)}
+                        {unavailable ? '—' : money(kpiAgg.cost).slice(1)}
                       </span>
                     </div>
                     <span className={css.heroMeta}>
-                      {kpiAgg.calls.toLocaleString()} {t('calls')}
-                      {kpiRange === 'month' && monthCostProjected > 0 && (
-                        <span className={css.heroPred}>
-                          {' '}{t('monthProjected')} {money(monthCostProjected)}
-                        </span>
-                      )}
+                      {unavailable ? t(statsError ? 'usageUnavailable' : 'readingData') : <>{kpiAgg.calls.toLocaleString()} {t('calls')}</>}
+                      {!unavailable && kpiRange === 'today' && <span className={css.delta}>
+                        {deltaPct === undefined ? t('noComparison') : t('vsYesterday') + ' ' + (deltaPct > 0 ? '▲ ' : deltaPct < 0 ? '▼ ' : '') + Math.abs(deltaPct).toFixed(1) + '%'}
+                      </span>}
                     </span>
                   </div>
                   {/* 环形余量仪表盘：SVG stroke-dasharray 画弧，弧 = 剩余预算比例
                   （满环 = 预算未动），中心 = 剩余金额（两位小数），超支弧空转红。
                   未启用预算时整个圆环不渲染（issue #47 反馈）。 */}
-                  {heroGauge !== null && (
+                  {!unavailable && heroGauge !== null && (
                     <div className={css.heroGauge} data-testid="billing-hero-gauge">
                       <div className={css.heroGaugeDial}>
                         <svg
@@ -2307,14 +2423,6 @@ function BillingDashboard({
                           viewBox="0 0 120 120"
                           aria-hidden="true"
                         >
-                          {/* v1.5：渐变弧——cyan(安全) → blue(警戒) → amber(危险)。 */}
-                          <defs>
-                            <linearGradient id="heroRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                              <stop offset="0%" stopColor="var(--ds-cyan)" />
-                              <stop offset="55%" stopColor="var(--ds-blue)" />
-                              <stop offset="100%" stopColor="var(--ds-amber)" />
-                            </linearGradient>
-                          </defs>
                           <circle className={css.heroGaugeTrack} cx="60" cy="60" r="52" />
                           <circle
                             className={clsx(css.heroGaugeArc, heroGauge.over && css.heroGaugeArcOver)}
@@ -2322,7 +2430,6 @@ function BillingDashboard({
                             cy="60"
                             r="52"
                             style={{ strokeDasharray: `${heroGauge.remainRatio * 326.7} 326.7` }}
-                            stroke={heroGauge.over ? undefined : 'url(#heroRingGrad)'}
                           />
                         </svg>
                         <span className={css.heroGaugeCenter}>
@@ -2337,7 +2444,15 @@ function BillingDashboard({
                     </div>
                   )}
                 </div>
-                <div className={css.heroSide}>
+                {!unavailable && <WeekSpend trend={trend} money={money} label={t('weekSpend')}
+                  open={() => {
+                    setTrendMetric('cost')
+                    setTrendDays(7)
+                    setShowOptions(false)
+                    setTab('trends')
+                    trendsTab.current?.focus({ preventScroll: true })
+                  }} />}
+                {!unavailable && <div className={css.heroSide}>
                   <div className={css.heroSideItem}>
                     <span className={css.heroSideLabel}>
                       {t('yearCost')}
@@ -2348,13 +2463,15 @@ function BillingDashboard({
                   </div>
                   <div className={css.heroSideItem}>
                     <span className={css.heroSideLabel}>
-                      {t('todayCost')}
+                      {t(kpiRange === 'today' ? 'yesterdayCost' : 'todayCost')}
                     </span>
                     <span className={css.heroSideValue}>
-                      {money(todayCost)}
-                      <span className={clsx(css.delta, deltaPct >= 0 ? css.deltaUp : css.deltaDown)}>
-                        {deltaPct >= 0 ? '▲' : '▼'} {Math.abs(deltaPct).toFixed(1)}%
-                      </span>
+                      {kpiRange === 'today' ? (prevDayCost === undefined ? '—' : money(prevDayCost)) : money(todayCost)}
+                      {kpiRange !== 'today' && deltaPct !== undefined && deltaPct !== 0 && (
+                        <span className={css.delta} title={t('vsYesterday')}>
+                          {deltaPct > 0 ? '▲' : '▼'} {Math.abs(deltaPct).toFixed(1)}%
+                        </span>
+                      )}
                     </span>
                   </div>
                   {monthCostProjected > 0 && (
@@ -2367,9 +2484,7 @@ function BillingDashboard({
                       </span>
                     </div>
                   )}
-                  {/* 无本月预计时用占位行保持读数排三等分。 */}
-                  {monthCostProjected <= 0 && <span className={css.heroSideSpacer} aria-hidden="true" />}
-                </div>
+                </div>}
               </section>
 
               {!!stats.sourceEstimatedModels?.length && (
@@ -2457,105 +2572,35 @@ function BillingDashboard({
                   </button>
                 </div>
               )}
-              {/* Hero + KPI 七卡共用统计范围；自定义按本地完整日历日闭区间聚合。 */}
+              {/* 主读数与七个 KPI 共用统计范围，周走势与累计模型数独立标注。 */}
+              {!unavailable && <>
               <div className={css.kpiZone}>
-                <div className={css.kpiZoneHead}>
-                  <span className={css.kpiZoneLabel}>{t('kpiRange')}</span>
-                  <div className={css.heatmapRangeSwitch} data-testid="billing-kpi-range" role="group" aria-label={t('kpiRange')}>
-                    {([
-                      ['today', 'avgRangeToday'],
-                      ['7d', 'avgRange7d'],
-                      ['week', 'avgRangeWeek'],
-                      ['month', 'avgRangeMonth'],
-                      ['all', 'avgRangeAll'],
-                      ['custom', 'avgRangeCustom'],
-                    ] as const).map(([r, key]) => (
-                      <button
-                        key={r}
-                        type="button"
-                        className={clsx(css.heatmapRangeButton, kpiRange === r && css.heatmapRangeButtonActive)}
-                        data-testid={`billing-kpi-range-${r}`}
-                        aria-pressed={kpiRange === r}
-                        onClick={() => { setKpiRange(r); saveKpiRange(r) }}
-                      >
-                        {t(key)}
-                      </button>
-                    ))}
-                  </div>
+                <div className={css.panelHead}>
+                  <h3 className={css.panelTitle}>{t('kpiOverview')}</h3>
+                  {history.series.length > 0 && <span className={css.panelHint}>{t(kpiRange === 'today' ? 'vsYesterday' : 'vsPreviousWeek')} · {t('sparkWeek')}</span>}
                 </div>
-                {kpiRange === 'custom' && (
-                  <div className={css.kpiCustomRange} data-testid="billing-kpi-custom-range">
-                    <label>
-                      {t('customRangeStart')}
-                      <input
-                        type="date"
-                        value={kpiCustomRange.start}
-                        max={localDayStamp()}
-                        data-testid="billing-kpi-custom-start"
-                        onChange={event => { updateKpiCustomRange({ start: event.target.value }) }}
-                      />
-                    </label>
-                    <label>
-                      {t('customRangeEnd')}
-                      <input
-                        type="date"
-                        value={kpiCustomRange.end}
-                        max={localDayStamp()}
-                        data-testid="billing-kpi-custom-end"
-                        onChange={event => { updateKpiCustomRange({ end: event.target.value }) }}
-                      />
-                    </label>
-                  </div>
-                )}
                 <section className={css.kpiGrid} data-testid="billing-kpi-grid">
-                  {/* v1.5：每 KPI 卡带 delta 徽章 + mini sparkline（最近 7 天趋势）。
-                      delta 来自 byDay 按日聚合，sparkline 用纯色 CSS 渲染（无图表库）。 */}
                   {(() => {
-                    // 预计算各指标的按日序列（最近 7 天）与今日 vs 昨日 delta
-                    const days = Object.keys(byDay).sort().slice(-7)
-                    const todayKey = localDayStamp()
-                    const todayIdx = days.indexOf(todayKey)
-                    const at = (arr: readonly number[], i: number): number => arr[i] ?? 0
-                    const seriesCost = days.map(d => byDay[d]?.cost ?? 0)
-                    const seriesCalls = days.map(d => byDay[d]?.calls ?? 0)
-                    const seriesTokens = days.map(d => {
-                      const row = byDay[d]
-                      return row === undefined ? 0 : dayTokensOf(row)
-                    })
-                    const seriesCacheHit = days.map(d => {
-                      const row = byDay[d]
-                      return row !== undefined && (row.cacheHit + row.cacheMiss) > 0
-                        ? (row.cacheHit / (row.cacheHit + row.cacheMiss)) * 100
-                        : 0
-                    })
-                    const deltaCost = todayIdx > 0 && at(seriesCost, todayIdx - 1) > 0
-                      ? ((at(seriesCost, todayIdx) - at(seriesCost, todayIdx - 1)) / at(seriesCost, todayIdx - 1)) * 100
-                      : 0
-                    const deltaCalls = todayIdx > 0 && at(seriesCalls, todayIdx - 1) > 0
-                      ? ((at(seriesCalls, todayIdx) - at(seriesCalls, todayIdx - 1)) / at(seriesCalls, todayIdx - 1)) * 100
-                      : 0
-                    const deltaTokens = todayIdx > 0 && at(seriesTokens, todayIdx - 1) > 0
-                      ? ((at(seriesTokens, todayIdx) - at(seriesTokens, todayIdx - 1)) / at(seriesTokens, todayIdx - 1)) * 100
-                      : 0
-                    const deltaCacheHit = todayIdx > 0 && at(seriesCacheHit, todayIdx - 1) > 0
-                      ? at(seriesCacheHit, todayIdx) - at(seriesCacheHit, todayIdx - 1)
-                      : 0
-                    // 自定义历史范围不混入「最近 7 天 / 今日环比」视觉信号。
-                    const renderSpark = (data: number[], color: string) => kpiRange === 'custom' ? null : (
-                      <svg viewBox="0 0 28 12" preserveAspectRatio="none" style={{ display: 'block', width: '100%', height: '12px' }}>
-                        {data.map((v, i) => {
-                          const max = Math.max(...data, 1)
-                          const h = (v / max) * 10
-                          const x = i * 4
-                          return <rect key={i} x={x} y={12 - h} width="2.5" height={h} fill={color} opacity={i === data.length - 1 ? 1 : 0.6} />
-                        })}
-                      </svg>
-                    )
-                    const renderDelta = (pct: number) => kpiRange === 'custom' ? null : (
-                      <span className={clsx(css.kpiDelta, pct > 0 ? css.kpiDeltaUp : pct < 0 ? css.kpiDeltaDown : css.kpiDeltaFlat)}>
-                        {pct > 0 ? '▲' : pct < 0 ? '▼' : ''} {Math.abs(pct).toFixed(1)}%
+                    const renderSpark = (metric: keyof typeof history.value, color: string) => {
+                      const data = history.series.map(row => row[metric] ?? 0)
+                      const max = Math.max(...data)
+                      if (!(max > 0)) return null
+                      return (
+                        <svg aria-hidden="true" className={css.kpiSpark} viewBox="0 0 47 20" fill={color}>
+                          {data.map((v, i) => {
+                            const h = v / max * 20
+                            return <rect key={i} x={i * 7} y={20 - h} width="5" height={h} rx="1.5" opacity={i === data.length - 1 ? 1 : 0.42} />
+                          })}
+                        </svg>
+                      )
+                    }
+                    const renderDelta = (metric: keyof typeof history.delta) => {
+                      if (!history.series.length) return null
+                      const pct = history.delta[metric]
+                      return <span className={css.kpiDelta} title={t(pct === undefined ? 'noComparison' : kpiRange === 'today' ? 'vsYesterday' : 'vsPreviousWeek')}>
+                        {pct === undefined ? '—' : <>{pct > 0 ? '▲ ' : pct < 0 ? '▼ ' : ''}{Math.abs(pct).toFixed(1)}{metric === 'hit' ? t('points') : '%'}</>}
                       </span>
-                    )
+                    }
                     return (
                       <>
                         <div className={css.kpiTile} data-testid="billing-kpi-tile">
@@ -2564,12 +2609,12 @@ function BillingDashboard({
                             <Tooltip label={t('kpiDescCacheHit')} side="top" maxWidth={280}>
                               <span className={css.kpiLabel}>{t('cacheHitRate')}</span>
                             </Tooltip>
-                            {renderDelta(deltaCacheHit)}
+                            {renderSpark('hit', 'var(--ds-cyan)')}
                           </div>
                           <span className={clsx(css.kpiValue, css.kpiGreen)}>
-                            {formatPercent(kpiAgg.cacheHit + kpiAgg.cacheMiss > 0 ? (kpiAgg.cacheHit / (kpiAgg.cacheHit + kpiAgg.cacheMiss)) * 100 : 0)}
+                            {history.value.hit === undefined ? '—' : formatPercent(history.value.hit)}
                           </span>
-                          <div className={css.kpiSpark}>{renderSpark(seriesCacheHit, 'var(--ds-cyan)')}</div>
+                          {renderDelta('hit')}
                           <span className={css.kpiDetail}>
                             {formatTokens(kpiAgg.cacheHit)} / {formatTokens(kpiAgg.cacheHit + kpiAgg.cacheMiss)}
                             {kpiAgg.cacheWrite > 0 ? ` · ${t('tokenCacheWrite')} ${formatTokens(kpiAgg.cacheWrite)}` : ''}
@@ -2580,10 +2625,10 @@ function BillingDashboard({
                             <Tooltip label={t('kpiDescTokens')} side="top" maxWidth={280}>
                               <span className={css.kpiLabel}>{t('tokens')}</span>
                             </Tooltip>
-                            {renderDelta(deltaTokens)}
+                            {renderSpark('tokens', 'var(--ds-blue)')}
                           </div>
-                          <span className={css.kpiValue}>{formatTokens(kpiAgg.input + kpiAgg.output)}</span>
-                          <div className={css.kpiSpark}>{renderSpark(seriesTokens, 'var(--ds-blue)')}</div>
+                          <span className={css.kpiValue}>{formatTokens(history.value.tokens)}</span>
+                          {renderDelta('tokens')}
                           <span className={css.kpiDetail}>
                             {t('inputTokens')} {formatTokens(kpiAgg.input)} · {t('outputTokens')} {formatTokens(kpiAgg.output)}
                           </span>
@@ -2593,10 +2638,10 @@ function BillingDashboard({
                             <Tooltip label={t('kpiDescAvgCost')} side="top" maxWidth={280}>
                               <span className={css.kpiLabel}>{t('avgCost')}</span>
                             </Tooltip>
-                            {renderDelta(deltaCost)}
+                            {renderSpark('avg', 'var(--ds-blue)')}
                           </div>
-                          <span className={css.kpiValue}>{money(kpiAgg.calls > 0 ? kpiAgg.cost / kpiAgg.calls : 0)}</span>
-                          <div className={css.kpiSpark}>{renderSpark(seriesCost, 'var(--ds-blue)')}</div>
+                          <span className={css.kpiValue}>{history.value.avg === undefined ? '—' : money(history.value.avg)}</span>
+                          {renderDelta('avg')}
                           <span className={css.kpiDetail}>{t('calls')} {kpiAgg.calls.toLocaleString()}</span>
                         </div>
                         <div className={css.kpiTile}>
@@ -2604,42 +2649,44 @@ function BillingDashboard({
                             <Tooltip label={t('kpiDescCalls')} side="top" maxWidth={280}>
                               <span className={css.kpiLabel}>{t('calls')}</span>
                             </Tooltip>
-                            {renderDelta(deltaCalls)}
+                            {renderSpark('calls', 'var(--ds-blue)')}
                           </div>
-                          <span className={css.kpiValue}>{kpiAgg.calls.toLocaleString()}</span>
-                          <div className={css.kpiSpark}>{renderSpark(seriesCalls, 'var(--ds-blue)')}</div>
-                          <span className={css.kpiDetail}>{modelRows.length} {t('models')}</span>
+                          <span className={css.kpiValue}>{history.value.calls.toLocaleString()}</span>
+                          {renderDelta('calls')}
+                          <span className={css.kpiDetail}>{t('allTimeModels')} {modelRows.length}</span>
                         </div>
-                        <div className={css.kpiTile} data-testid="billing-kpi-think">
-                          <div className={css.kpiLabelRow}>
-                            <Tooltip label={t('kpiDescReasoning')} side="top" maxWidth={280}>
-                              <span className={css.kpiLabel}>{t('tokenReasoningShare')}</span>
-                            </Tooltip>
+                        <div className={css.kpiSecondary}>
+                          <div className={css.kpiTile} data-testid="billing-kpi-think">
+                            <div className={css.kpiLabelRow}>
+                              <Tooltip label={t('kpiDescReasoning')} side="top" maxWidth={280}>
+                                <span className={css.kpiLabel}>{t('tokenReasoningShare')}</span>
+                              </Tooltip>
+                            </div>
+                            <span className={clsx(css.kpiValue, css.kpiGreen)}>
+                              {formatPercent(kpiAgg.output > 0 ? (kpiAgg.reasoning / kpiAgg.output) * 100 : 0)}
+                            </span>
+                            <span className={css.kpiDetail}>{formatTokens(kpiAgg.reasoning)}</span>
                           </div>
-                          <span className={clsx(css.kpiValue, css.kpiGreen)}>
-                            {formatPercent(kpiAgg.output > 0 ? (kpiAgg.reasoning / kpiAgg.output) * 100 : 0)}
-                          </span>
-                          <span className={css.kpiDetail}>{formatTokens(kpiAgg.reasoning)}</span>
-                        </div>
-                        <div className={css.kpiTile} data-testid="billing-kpi-io">
-                          <div className={css.kpiLabelRow}>
-                            <Tooltip label={t('kpiDescIo')} side="top" maxWidth={280}>
-                              <span className={css.kpiLabel}>{t('tokenIo')}</span>
-                            </Tooltip>
+                          <div className={css.kpiTile} data-testid="billing-kpi-io">
+                            <div className={css.kpiLabelRow}>
+                              <Tooltip label={t('kpiDescIo')} side="top" maxWidth={280}>
+                                <span className={css.kpiLabel}>{t('tokenIo')}</span>
+                              </Tooltip>
+                            </div>
+                            <span className={css.kpiValue}>{(kpiAgg.output > 0 ? kpiAgg.input / kpiAgg.output : 0).toFixed(2)}</span>
+                            <span className={css.kpiDetail}>
+                              {formatTokens(kpiAgg.input)} / {formatTokens(kpiAgg.output)}
+                            </span>
                           </div>
-                          <span className={css.kpiValue}>{(kpiAgg.output > 0 ? kpiAgg.input / kpiAgg.output : 0).toFixed(2)}</span>
-                          <span className={css.kpiDetail}>
-                            {formatTokens(kpiAgg.input)} / {formatTokens(kpiAgg.output)}
-                          </span>
-                        </div>
-                        <div className={css.kpiTile} data-testid="billing-kpi-peak">
-                          <div className={css.kpiLabelRow}>
-                            <Tooltip label={t('kpiDescPeak')} side="top" maxWidth={280}>
-                              <span className={css.kpiLabel}>{t('tokenPeak')}</span>
-                            </Tooltip>
+                          <div className={css.kpiTile} data-testid="billing-kpi-peak">
+                            <div className={css.kpiLabelRow}>
+                              <Tooltip label={t('kpiDescPeak')} side="top" maxWidth={280}>
+                                <span className={css.kpiLabel}>{t('tokenPeak')}</span>
+                              </Tooltip>
+                            </div>
+                            <span className={css.kpiValue}>{kpiAgg.peakTokens > 0 ? shortNumber(kpiAgg.peakTokens) : '—'}</span>
+                            <span className={css.kpiDetail}>{kpiAgg.peakDay ?? '—'}</span>
                           </div>
-                          <span className={css.kpiValue}>{kpiAgg.peakTokens > 0 ? shortNumber(kpiAgg.peakTokens) : '—'}</span>
-                          <span className={css.kpiDetail}>{kpiAgg.peakDay ?? '—'}</span>
                         </div>
                       </>
                     )
@@ -2651,10 +2698,8 @@ function BillingDashboard({
               头部带 费用/Token 指标切换、月/半年/年 范围切换与「合计 + 活跃天数 + 连续使用」摘要；
               半年视图 26 周大格是截图传播的主视觉。 */}
               <section className={css.panel} data-testid="billing-panel-heatmap">
-                <div className={css.panelHead}>
-                  <h3 className={css.panelTitle}>
-                    {t('heatmap')}
-                  </h3>
+                <div className={css.heatmapHead}>
+                  <h3 className={css.panelTitle}>{t('heatmap')}</h3>
                   <div className={css.heatmapRangeSwitch} data-testid="billing-heatmap-metric" role="group" aria-label={t('heatmap')}>
                     {(['cost', 'tokens'] as const).map(m => (
                       <button
@@ -2688,14 +2733,17 @@ function BillingDashboard({
                     {' · '}{t('activeDays')} {activeDays} · {t('streakDays')} {streakDays}
                   </span>
                 </div>
-                <UsageHeatmap days={heatmapDays} currency={currency} t={t} range={heatmapRange} unit={heatmapMetric} />
+                <UsageHeatmap language={language} now={new Date(today + 'T12:00:00')} days={heatmapDays} currency={currency} t={t} range={heatmapRange} unit={heatmapMetric} />
               </section>
+              </>}
             </div>
           )}
 
-            {tab === 'agents' && (
+            {!unavailable && tab === 'agents' && (
               <div className={css.tabPanel} data-testid="billing-tab-panel-agents">
+                {sessionRowsTruncated && <p className={css.ubCardSub}>{t('sessionSample').replace('{count}', String(sessionRowCount))}</p>}
                 <section className={css.agentSummary} data-testid="billing-agent-summary">
+                  {agentSummary.delegations > 0 && <>
                   <span className={css.agentSummaryItem}>
                     <span className={css.agentSummaryValue}>{String(agentSummary.agents)}</span>
                     <span className={css.agentSummaryLabel}>{t('agentsCount')}</span>
@@ -2704,11 +2752,12 @@ function BillingDashboard({
                     <span className={css.agentSummaryValue}>{String(agentSummary.delegations)}</span>
                     <span className={css.agentSummaryLabel}>{t('agentsDelegations')}</span>
                   </span>
+                  </>}
                   <span className={css.agentSummaryItem}>
                     <span className={css.agentSummaryValue}>{String(agentSummary.roots)}</span>
                     <span className={css.agentSummaryLabel}>{t('agentsRoots')}</span>
                   </span>
-                  {agentSummary.costliest !== undefined && agentSummary.costliest.chainCost > 0 && (
+                  {agentSummary.delegations > 0 && agentSummary.costliest !== undefined && agentSummary.costliest.chainCost > 0 && (
                     <span className={css.agentSummaryItem}>
                       <span className={css.agentSummaryValue}>{money(agentSummary.costliest.chainCost)}</span>
                       <span className={css.agentSummaryLabel}>{t('agentsMostExpensive')}</span>
@@ -2716,7 +2765,16 @@ function BillingDashboard({
                   )}
                 </section>
                 {agentRoots.length === 0 || agentSummary.delegations === 0 ? (
-                  <p className={css.contextEmpty} data-testid="billing-agents-empty">{t('agentsNoData')}</p>
+                  <div className={css.emptyState} data-testid="billing-agents-empty">
+                    <svg className={css.agentIllustration} aria-hidden="true" viewBox="0 0 112 64" fill="none" stroke="currentColor" strokeWidth="1.6">
+                      <path d="M56 19v9q0 4-4 4H19q-4 0-4 4v9m41-17q0 4 4 4h33q4 0 4 4v9M56 32v13" strokeDasharray="3 3" />
+                      <rect x="45" y="1" width="22" height="18" rx="6" fill="currentColor" />
+                      <path d="M53 8v4m6-4v4" stroke="var(--dsb-2)" strokeLinecap="round" />
+                      {[15, 56, 97].map(x => <circle key={x} cx={x} cy="53" r="8" />)}
+                    </svg>
+                    <strong className={css.emptyTitle}>{t('agentsNoData')}</strong>
+                    <span className={css.emptyDesc}>{t('agentsEmptyHint')}</span>
+                  </div>
                 ) : (
                   <div className={css.agentTree} data-testid="billing-agent-tree">
                     {(() => {
@@ -2843,8 +2901,8 @@ function BillingDashboard({
                             className={clsx(
                               css.densityButton,
                               density === d && css.densityButtonActive,
-                              d === 'comfortable' && css.densityButtonComfortable,
                             )}
+                            aria-pressed={density === d}
                             data-testid={`billing-density-${d}`}
                             onClick={() => { setDensity(d) }}
                           >
@@ -2864,6 +2922,7 @@ function BillingDashboard({
                             key={m}
                             type="button"
                             className={clsx(css.densityButton, motion === m && css.densityButtonActive)}
+                            aria-pressed={motion === m}
                             data-testid={`billing-motion-${m}`}
                             onClick={() => { setMotion(m) }}
                           >
@@ -3449,7 +3508,7 @@ function BillingDashboard({
             </div>
           )}
 
-          {tab === 'trends' && (
+          {!unavailable && tab === 'trends' && (
             <div className={css.tabPanel} data-testid="billing-tab-panel-trends">
               {/* 1. 费用趋势：ub-card —— 头部(标题 + 7天/30天 与 费用/Token 分段) + 堆叠面积图。 */}
               <section
@@ -3495,7 +3554,7 @@ function BillingDashboard({
                     {latestDate}
                   </span>
                 </div>
-                <TrendChart data={trend} models={chartModels} currency={currency} metric={trendMetric} t={t} />
+                <TrendChart data={trend} today={today} label={t(trendMetric === 'tokens' ? 'trendMetricTokens' : 'trendMetricCost') + ' · ' + t('calls')} models={chartModels} currency={currency} metric={trendMetric} t={t} />
               </section>
 
               {/* 2. 每轮费用：ub-card —— 头部(标题 + 异常徽标) + 说明 + 柱状图。 */}
@@ -3572,6 +3631,7 @@ function BillingDashboard({
 
           {tab === 'providers' && (
             <div className={css.tabPanel} data-testid="billing-tab-panel-providers">
+              {staleSources(false)}
               {/* 中转站额度：识别出的 New API / Sub2API 的余额与滚动窗口；未识别
                   程序类型的占位行可隐藏（issue #17，默认隐藏）。 */}
               {visibleRelayRows.length > 0 && (
@@ -3613,21 +3673,17 @@ function BillingDashboard({
                     {t('providerBilling')}
                   </h3>
                   {renderSlot('billing.dashboard.decor', { position: 'models' })}
-                  {/* 更新时间精确到时分秒；旧快照没有时间戳时留空。 */}
+                  {/* 这里显示余额读取时间，统计快照时间在面板标题中。 */}
                   <span className={css.panelHint}>
-                    {stats.updatedAt !== undefined
-                      ? `${t('lastUpdated')} ${formatClock(stats.updatedAt)}`
+                    {balance.receivedAt && !balanceStale
+                      ? `${t('balance')} · ${t('lastSuccess')} ${billingClock(stats.timezone, balance.receivedAt)}`
                       : ''}
                   </span>
                 </div>
-                {quotasStale && (
-                  <div className={css.staleNotice} data-testid="billing-subscriptions-stale">
-                    {t('subscriptionsStale')}
-                  </div>
-                )}
                 {/* 控制行恒常显示（issue #77 反馈）：仅看今日过滤后组可能为空，
                 控制行若随之落入空态分支，开关会被藏掉而关不回去。 */}
                 <div className={css.providerCtlRow} data-testid="billing-provider-controls">
+                  <strong className={css.ubCardSub}>{t(providersTodayOnly ? 'avgRangeToday' : 'avgRangeAll')}</strong>
                   <button
                     type="button"
                     className={css.exportButton}
@@ -3642,6 +3698,7 @@ function BillingDashboard({
                     <button
                       type="button"
                       role="switch"
+                      aria-label={t('todayOnly')}
                       aria-checked={providersTodayOnly}
                       data-testid="billing-provider-today-toggle"
                       className={clsx(css.switch, providersTodayOnly && css.switchOn)}
@@ -3662,7 +3719,7 @@ function BillingDashboard({
                       </svg>
                       <span className={css.emptyIllDot} />
                     </span>
-                    <span className={css.emptyTitle}>{providersTodayOnly ? t('todayNoConsumption') : t('noData')}</span>
+                    <span className={css.emptyTitle}>{unavailable ? t(statsError ? 'usageUnavailable' : 'readingData') : providersTodayOnly ? t('todayNoConsumption') : t('noData')}</span>
                     <span className={css.emptyDesc}>{t('emptyHint')}</span>
                   </div>
                 ) : (
@@ -3792,7 +3849,7 @@ function BillingDashboard({
                                 { lbl: t('calls'), val: totals.calls.toLocaleString(), sub: '' },
                                 { lbl: t('inputTokens'), val: formatTokens(totals.input), sub: hitRate > 0 ? `${t('cacheHitRate')} ${hitRate.toFixed(0)}%` : '' },
                                 { lbl: t('outputTokens'), val: formatTokens(totals.output), sub: '' },
-                                { lbl: t('cost'), val: money(providerCostOf(group)), sub: group.models.length === 1 ? '' : `${group.models.length} ${t('models')}` },
+                                { lbl: t('cost'), val: money(providerCostOf(group)), sub: group.models.length === 1 ? '' : t('models') + ' ' + group.models.length },
                               ].map((cell, idx) => (
                                 <div key={idx} className={css.providerStatCell}>
                                   <div className={css.providerStatLbl}>{cell.lbl}</div>
@@ -3922,7 +3979,7 @@ function BillingDashboard({
                 )}
               </section>
               {/* 数据导出：按日 / 按会话 CSV 与全量 JSON（对账用），文件名带日期范围。 */}
-              <div className={css.exportBar} data-testid="billing-export-bar" role="group" aria-label={t('export')}>
+              {!unavailable && <div className={css.exportBar} data-testid="billing-export-bar" role="group" aria-label={t('export')}>
                 <span className={css.exportLabel}>{t('export')}</span>
                 <button
                   type="button"
@@ -3939,7 +3996,7 @@ function BillingDashboard({
                     data-testid="billing-export-sessions"
                     onClick={() => { downloadText(exportFileName('usage-sessions', 'csv', Object.keys(byDay)), sessionRowsCsv(stats.bySession ?? []), 'text/csv') }}
                   >
-                    {t('exportCsvSession')}
+                    {t('exportCsvSession')}{sessionRowsTruncated && ' · ' + t('costTop').replace('{count}', String(sessionRowCount))}
                   </button>
                 )}
                 {stats.bySite !== undefined && (
@@ -3960,7 +4017,7 @@ function BillingDashboard({
                 >
                   {t('exportJson')}
                 </button>
-              </div>
+              </div>}
               {/* 会话明细：按工作区分组——组行内联合计（费用/调用），组内列出会话，
                   吸收原「工作区统计」卡片（下钻交互由平铺分组替代）。 */}
               {stats.bySession !== undefined && (
@@ -3988,6 +4045,7 @@ function BillingDashboard({
                       </button>
                     )}
                   </div>
+                  {userPrices.length > 0 && <p className={css.ubCardSub}>{t('sessionBasis')}</p>}
                   {/* 置信度提示：部分会话数据出自旧版算法的账本行（原日志已删，无法重算）。 */}
                   {(stats.staleLedgerSessions ?? 0) > 0 && (
                     <div className={css.staleNotice} data-testid="billing-sessions-stale">
@@ -4173,7 +4231,7 @@ function BillingDashboard({
             </div>
           )}
 
-          {tab === 'token' && (
+          {!unavailable && tab === 'token' && (
             <div className={css.tabPanel} data-testid="billing-tab-panel-token">
               {/* Token 洞察：独立于费用的 token 统计（每日堆叠[结构/模型双视角] / 模型占比 / 结构 KPI / 导出）。 */}
               <TokenPanel stats={stats} trendDays={trendDays} onTrendDays={setTrendDays} models={chartModels} money={money} channelName={channelNameOf} t={t} />
@@ -4200,7 +4258,7 @@ function BillingDashboard({
               <div className={css.ubAlert} role="note">
                 <div className={css.ubAlertLeft}>
                   <span className={css.ubRate} data-testid="billing-rate">
-                    {t('todayRate')} 1 USD = {formatMoney(rateInfo.rate)}
+                    {t(rateInfo.live ? 'todayRate' : 'referenceRate')} 1 USD = {formatMoney(rateInfo.rate)}
                   </span>
                   <span className={clsx(css.ubTag, rateInfo.live ? css.ubTagSuccess : css.ubTagNeutral)}>
                     {rateInfo.live ? t('rateLive') : t('rateBuiltin')}
@@ -4220,6 +4278,9 @@ function BillingDashboard({
                     {pricingSyncing ? t('pricingSyncing') : t('pricingSyncNow')}
                   </button>
                 </div>
+                {pricing.status === 'failed' ? (
+                  <span role="alert" data-testid="billing-pricing-error">{t('priceReadFailed')}</span>
+                ) : syncFinished && !pricingSyncing && <span role="status">{t(pricing.status === 'builtin' ? 'syncBuiltin' : 'syncDone')}</span>}
                 <p className={css.ubAlertNote}>{rateBand && rateTurn ? <>
                    {rateTurn.scheduleSource} / {modelOf(rateTurn.model).name} · {t('psConfigured')} · {t(rateBand.tier === 'peak' ? 'tierPeak' : 'tierOff')}
                    {Number.isFinite(rateBand.nextSwitchInMs) && ` · ${formatSwitchCountdown(rateBand.nextSwitchInMs)} ${t(rateBand.tier === 'peak' ? 'tierToOff' : 'tierToPeak')}`}
@@ -4243,7 +4304,8 @@ function BillingDashboard({
                 </div>
                 {/* 费率表自带滚动容器（issue #113）：表头 sticky 固定，表体独立滚动。
                     高度上限与 sticky 样式见 .ubTablewrapPricing。 */}
-                <div className={clsx(css.ubTablewrap, css.ubTablewrapPricing)} data-testid="billing-pricing-table">
+                <span className={css.tableHint}>{t('scrollPrices')}</span>
+                <div tabIndex={0} className={clsx(css.ubTablewrap, css.ubTablewrapPricing)} data-testid="billing-pricing-table">
                   <table className={css.ubTable}>
                     <thead>
                       <tr>
@@ -4255,7 +4317,8 @@ function BillingDashboard({
                       </tr>
                     </thead>
                     <tbody>
-                      {filterRateRows(catalogEntries(), pricingQuery).map((entry) => {
+                      {!rateRows.length && <tr><td colSpan={6}>{t(pricing.status === 'failed' ? 'catalogUnavailable' : pricing.status === 'loading' ? 'readingData' : 'noRateMatches')}</td></tr>}
+                      {rateRows.map((entry) => {
                         const hasPrice = entry.price.input > 0 || entry.price.output > 0
                         return (
                           // Fragment 携 key：一个目录条目渲染主行 + 附加计价子行多个 tr。
@@ -4591,20 +4654,17 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
     navigateToSession, sessionTitleOf, renderSlot, useStore, actions,
     embeddedSettings = false, embeddedPanel = false,
   } = props
-  // Start empty; swap in real host data when the server serves valid JSON.
-  const [stats, setStats] = useState<UsageStats>(EMPTY_STATS)
-  // 取数失败原因（issue #119）：非空时界面显示「读取失败」而不是一片 0——把
-  // 「没取到」和「真的是 0」区分开。服务端报的会话列表失败也走这个通道。
-  const [statsError, setStatsError] = useState<string | undefined>(undefined)
   const [health, setHealth] = useState<ModelHealth>(IDLE_HEALTH)
-  const [balances, setBalances] = useState<readonly ProviderBalance[]>([])
-  const [reconcile, setReconcile] = useState<ReconcileNotice | undefined>(undefined)
-  // 余额刷新超预算：服务端回上一次成功的余额并标记，面板据此提示（issue #104）。
-  const [balanceStale, setBalanceStale] = useState(false)
-  const [quotas, setQuotas] = useState<readonly SubscriptionQuota[]>([])
-  // 订阅刷新是否失败：失败时保留上次成功快照并标记 stale（展示「缓存」）。
-  const [quotasStale, setQuotasStale] = useState(false)
-  const [relayQuotas, setRelayQuotas] = useState<readonly RelayQuota[]>([])
+  const readings = useBillingData()
+  const { usage, balance, subscriptions, relay, reloadStats } = readings
+  const stats = usage.data ?? EMPTY_STATS
+  const statsError = usage.error
+  const incomplete = usage.stale || (stats.unreadableSessions ?? 0) > 0
+  const balances = balance.data?.balances ?? NO_BALANCES
+  const reconcile = balance.stale || incomplete ? undefined : balance.data?.reconcile
+  const quotas = subscriptions.data ?? NO_QUOTAS
+  const relayQuotas = relay.data ?? NO_RELAYS
+  const pricing = usePricing()
   // 币种选择：localStorage 持久化 + 跨树广播——侧边栏卡片与输入框胶囊
   // 不在弹窗树内，弹窗关闭后仍需跟随选择（issue #58）。
   const [currency, setCurrency] = useState<CostCurrency>(() => loadCurrency())
@@ -4706,7 +4766,7 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
   // 过滤后的原始统计（隐藏通道的用量在此扣除；无通道维度时原样返回）。
   const visibleStats = useMemo(() => filterStatsByChannels(stats, hiddenSiteKeys), [stats, hiddenSiteKeys])
   // 显示重估后的统计：用户价变化或新快照到达时重新计算（无用户价时原样返回）。
-  const displayStats = useMemo(() => recostWithUserPrices(visibleStats), [visibleStats, userPrices])
+  const displayStats = useMemo(() => recostWithUserPrices(visibleStats), [visibleStats, userPrices, pricing])
   // 严格联动（仅本插件，不影响宿主全局语言）：币种=USD 时面板文案切英文，CNY 时切中文。
   // 用本包自带 zh/en 字典构建本地 t；key 未覆盖时回退宿主 t。
   const lang = language
@@ -4730,64 +4790,6 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
   )
   const [open, setOpen] = useState(false)
   const close = useCallback(() => { setOpen(false) }, [])
-
-  // 重新拉取统计与余额：初次挂载、打开弹窗、弹窗期间轮询共用同一入口。
-  //
-  // 在途闸门（issue #104）：上一轮还没落地就跳过本轮。旧实现一轮接一轮地
-  // 叠请求（每轮 4 个端点 × 30s 间隔），而浏览器对同源最多 6 条并发连接——
-  // 服务端某次响应被拖住（实测 45~60s）时，多标签页各挂几条即占满连接池，
-  // 宿主自己的资源请求排队，用户看到的是「整个 DSH 界面卡死」。
-  // force=true 用于用户显式动作（打开弹窗 / 页面恢复可见）：这时宁可多打一轮，
-  // 也不能让用户对着旧数据。
-  const statsInFlight = useRef(false)
-  const reloadStats = useCallback((force = false) => {
-    if (statsInFlight.current && !force) return
-    statsInFlight.current = true
-    void Promise.all([
-      loadUsageStats().then((result) => {
-        // 存服务端原始文档：用户价显示重估的唯一出口是下方 displayStats memo。
-        // 此前这里预存重估结果，memo 又重估一次——删除用户价后 recost 原样返回
-        // 旧值，已重估的费用会粘到下一次轮询（最长 5 分钟）才被覆盖。
-        if (result.ok) {
-          setStats(result.stats)
-          // 服务端报的会话列表失败也算「读不到」：本档数字全部来自账本（可能
-          // 是空），显示错误态而不是让它看起来像「今天真没花钱」。
-          setStatsError(result.stats.sessionListError)
-        } else {
-          // 取数失败：保留上一次成功的数字，同时给出原因（issue #119）。
-          setStatsError(result.reason)
-        }
-      }),
-      fetchBalanceDoc().then(({ balances, reconcile, stale }) => {
-        // 余额服务端恒返回内置行（空=失败），失败时保留旧快照。
-        if (balances.length > 0) setBalances(balances)
-        setReconcile(reconcile)
-        setBalanceStale(stale === true)
-      }),
-      fetchSubscriptions().then(({ quotas, stale }) => {
-        if (quotas.length > 0) {
-          setQuotas(quotas)
-          // 服务端刷新超预算：额度来自上一次成功的查询 → 按缓存展示。
-          setQuotasStale(stale === true)
-        } else {
-          // 成功但无订阅数据：非 stale。
-          setQuotasStale(false)
-        }
-      }).catch(() => {
-        // 刷新失败：保留上次成功快照，标记缓存（stale）。
-        setQuotasStale(true)
-      }),
-      fetchRelayQuotas().then((list) => {
-        // 成功返回空数组是合法结果（用户删光中转配置），必须清空旧快照；
-        // 只有请求失败（catch）才保留旧值，与订阅的 stale 语义区分开。
-        setRelayQuotas(list)
-      }).catch(() => {
-        // 刷新失败：保留上次成功快照。
-      }),
-    ]).catch(() => {
-      // 兜底：各端点的失败已在各自链路里降级，这里只防未处理拒绝。
-    }).finally(() => { statsInFlight.current = false })
-  }, [])
 
   const openDashboard = useCallback(() => {
     // 打开弹窗时先刷新一次统计与定价，避免看到的是上次挂载的旧数据。
@@ -4839,11 +4841,13 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
       if (!mounted) return
       setHealth(result)
       applyLiveCatalogModels(result.catalog ?? [])
+    }).catch(() => {
+      if (mounted) setHealth({ ...IDLE_HEALTH, checked: true, failures: 1 })
     })
     return () => { mounted = false }
   }, [checkModels])
 
-  const today = localDayStamp()
+  const today = billingDay(displayStats.timezone)
   // 触发层的费用/token 数字一律读 displayStats（用户价重估后的视图），
   // 与服务端原始文档 stats 区分——删价/改价即时生效，不等下一次轮询。
   const monthCost = Object.entries(displayStats.byDay)
@@ -4851,11 +4855,7 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
     .reduce((sum, [, day]) => sum + day.cost, 0)
   const todayCost = displayStats.byDay[today]?.cost ?? 0
   // v1.5：今日 vs 昨日费用环比（触发卡涨跌徽章用）。昨日缺失时为 0（不渲染徽章）。
-  const yesterday = new Date()
-  yesterday.setDate(yesterday.getDate() - 1)
-  const yesterdayKey = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`
-  const prevDayCost = displayStats.byDay[yesterdayKey]?.cost ?? 0
-  const deltaPct = prevDayCost > 0 ? ((todayCost - prevDayCost) / prevDayCost) * 100 : 0
+  const deltaPct = relativeChange(todayCost, displayStats.byDay[shiftDay(today, -1)]?.cost) ?? 0
   // 触发卡 hover 速览：本周累计 + 近 7 天迷你柱。
   // 「本周」按自然周（周一起算，与标签语义一致，issue #39）：周一时它 ≈ 当日，
   // 不再是「近 7 天」把上周用量卷进来、与当月几乎相等的错位。
@@ -4863,11 +4863,11 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
   // 近 7 天柱状数据（费用 + 当日 token 合并一份，供 trigger 按视角取列）。
   // token 口径与悬浮窗「总 Token」一致：input + output（缓存读单列，不并入）。
   const last7 = useMemo(
-    () => lastSevenDays(displayStats.byDay).map((day) => {
-      const row = displayStats.byDay[day.date]
-      return { date: day.date, cost: day.cost, tokens: row === undefined ? 0 : dayTokensOf(row) }
+    () => calendarDays(today, 7).map(date => {
+      const row = displayStats.byDay[date]
+      return { date, cost: row?.cost ?? 0, tokens: row ? dayTokensOf(row) : 0 }
     }),
-    [displayStats.byDay],
+    [displayStats.byDay, today],
   )
   // tokens 视角的主副行数字：当月/今日/本周 累计 token（本周 = 自然周，issue #39）。
   const monthTokens = Object.entries(displayStats.byDay)
@@ -4977,7 +4977,7 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
   // 当日已提醒；Notification 不可用或未授权时跳过——进度条分档变色（琥珀/红）
   // 始终留在界面上兜底。
   useEffect(() => {
-    if (!budgetEnabled || effectiveBudget <= 0) return
+    if (incomplete || !budgetEnabled || effectiveBudget <= 0) return
     const pct = (monthCost / effectiveBudget) * 100
     const crossed = BUDGET_ALERT_TIERS.filter(tier => pct >= tier && tierAlertDays?.[String(tier)] !== today)
     if (crossed.length === 0) return
@@ -4991,7 +4991,7 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
     // 通知发送失败（部分平台限制）不影响标记：当天不再重试，避免轮询轰炸。
     // 认领失败 = 另一实例刚发过同档提醒，本实例跳过（issue #44）。
     notifyAcrossInstances(`budget:${top}:${today}`, () => { new Notification(t('budget'), { body }) })
-  }, [budgetEnabled, effectiveBudget, monthCost, tierAlertDays, today, actions, t])
+  }, [incomplete, budgetEnabled, effectiveBudget, monthCost, tierAlertDays, today, actions, t])
 
   // 峰/谷切换前提醒：当前模型通道优先；有等待任务时再计算 DeepSeek 队列通道。
   // 两者切换点一致则合并队列数量，`lastTierSwitchAt` 保证同点只提醒一次。
@@ -5040,8 +5040,8 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
   )
   const lowThreshold = displayStats.lowBalanceThreshold ?? DEFAULT_LOW_BALANCE_THRESHOLD
   const lowBalanceRow = useMemo(() => {
-    if (balances.length === 0) return undefined
-    const burn = dailyBurnRate(displayStats.byDay, today)
+    if (balance.stale || balances.length === 0) return undefined
+    const burn = incomplete ? 0 : dailyBurnRate(displayStats.byDay, today)
     const rate = getRateInfo().rate
     for (const balance of balances) {
       if (balance.totalBalance === undefined || balance.error !== undefined || balance.otherBalances?.length) continue
@@ -5053,7 +5053,7 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
       return { name: balance.sourceRoute === 'deepseek' ? `${balance.displayName} ${walletLabel(balance, t)}` : balance.displayName, cny, days }
     }
     return undefined
-  }, [balances, displayStats.lowBalanceThreshold, displayStats.byDay, today])
+  }, [incomplete, balance.stale, balances, displayStats.lowBalanceThreshold, displayStats.byDay, today, pricing, t])
   useEffect(() => {
     if (lowBalanceRow === undefined) return
     // 通知关着（issue #155）：整条路径不走，也不写「今天已提醒」——规则只有一条
@@ -5075,6 +5075,7 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
   // U-3 按模型预算分档提醒：任一模型本月消耗跨 80% / 100% 时桌面通知
   // （每模型每档每天最多一次，跨多档只发最高档；标记与全局预算同套 store）。
   useEffect(() => {
+    if (incomplete) return
     const marks: string[] = []
     let top: { model: string; tier: number; cost: number; budget: number } | undefined
     for (const [model, budget] of Object.entries(modelBudgets)) {
@@ -5097,7 +5098,7 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
       .replace('{pct}', String(top.tier))
     // 认领失败 = 另一实例刚发过同模型同档提醒，本实例跳过（issue #44 同款）。
     notifyAcrossInstances(`model-budget:${top.model}:${top.tier}:${today}`, () => { new Notification(t('modelBudgetTitle'), { body }) })
-  }, [modelBudgets, monthModelCost, modelTierAlertDays, today, actions, t])
+  }, [incomplete, modelBudgets, monthModelCost, modelTierAlertDays, today, actions, t])
 
   const leads = useMemo(() => floatingLeads(displayStats, cardPrefs.span, today),
     [displayStats, cardPrefs.span, today])
@@ -5118,8 +5119,8 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
   // 费用摘要始终写入计费指标服务：服务与槽位一样按「无消费者即空转」设计，
   // 主题插件（如 StickerPad）存在时自行读取，缺席时发布无害。
   useEffect(() => {
-    publishCosts({ todayCost, monthCost })
-  }, [todayCost, monthCost, publishCosts])
+    if (usage.data && !usage.stale) publishCosts({ todayCost, monthCost })
+  }, [usage.data, usage.stale, todayCost, monthCost, publishCosts])
 
   // 仅侧栏实例注册打开回调；原生设置/主面板实例若覆盖它，/usage 将无法打开弹窗。
   useEffect(() => {
@@ -5151,6 +5152,8 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
           floatPrefs={floatPrefs}
           subscriptions={quotas}
           budgetPressure={budgetPressure}
+          unavailable={!usage.data}
+          cached={usage.stale || balance.stale || subscriptions.stale || relay.stale}
           deltaPct={deltaPct}
           {...(statsError === undefined ? {} : { statsError })}
         />
@@ -5208,8 +5211,10 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
           onLiveCostPrefs={updateLiveCostPrefs}
           quickQueuePrefs={quickQueuePrefs}
           onQuickQueuePrefs={updateQuickQueuePrefs}
-          quotasStale={quotasStale}
-          balanceStale={balanceStale}
+          readings={readings}
+          pricing={pricing}
+          quotasStale={subscriptions.stale}
+          balanceStale={balance.stale}
         />
       )}
       {!embeddedPanel && (peakHit !== null || peakPreview !== null) && (

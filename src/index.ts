@@ -715,29 +715,27 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
   // 余额差对账基准：持久化到独立文件（跨重启保留当日基准），随每次 balance
   // 轮询刷新。仅官方 DeepSeek 方向对账，见 reconcile.ts。
   const reconcilePath = config.reconcilePath ?? join(dshHome, '.dsh-usage-reconcile.json')
-  let reconcileRef: BalanceRef | null = null
+  // Keep independent baselines for distinct platform keys. The legacy ref stays readable.
+  let reconcileRefs: BalanceRef[] = []
   const reconcileLoaded = (async () => {
     try {
-      const doc = JSON.parse(await readFile(reconcilePath, 'utf8')) as { ref?: unknown }
-      const ref = doc.ref
-      if (ref !== null && typeof ref === 'object') {
+      const doc = JSON.parse(await readFile(reconcilePath, 'utf8')) as { ref?: unknown; platformRef?: unknown }
+      for (const ref of [doc.ref, doc.platformRef]) {
+        if (!ref || typeof ref !== 'object') continue
         const candidate = ref as BalanceRef
-        if (typeof candidate.date === 'string' && typeof candidate.total === 'number'
-          && typeof candidate.granted === 'number' && typeof candidate.topped === 'number'
-          && typeof candidate.currency === 'string') {
-          reconcileRef = candidate
-        }
+        if (typeof candidate.date === 'string' && Number.isFinite(candidate.total)
+          && Number.isFinite(candidate.granted) && Number.isFinite(candidate.topped)
+          && typeof candidate.currency === 'string') reconcileRefs.push(candidate)
       }
     } catch {
-      // 基准文件缺失/损坏：视为首次，重新打基准。
       swallowed('reconcile-ref-missing')
     }
   })()
   let persistence = Promise.resolve()
-  const setReconcileRef = (next: BalanceRef | null): Promise<void> => {
-    if (next !== reconcileRef) {
-      reconcileRef = next
-      const payload = JSON.stringify({ ref: next })
+  const setReconcileRefs = (next: BalanceRef[]): Promise<void> => {
+    if (next.length !== reconcileRefs.length || next.some((ref, i) => ref !== reconcileRefs[i])) {
+      reconcileRefs = next
+      const payload = JSON.stringify({ ref: next[0] ?? null, platformRef: next[1] })
       persistence = persistence.then(() => writeFileAtomic(reconcilePath, payload, { mode: 0o600, dirMode: 0o700 }))
         .catch(() => { swallowed('reconcile-write-failed') })
     }
@@ -1292,7 +1290,6 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
     for (const row of [...balances, ...custom, ...declared]) {
       if (row.error === 'unauthorized') warnAuthOnce('balance', row.provider, row.displayName)
     }
-    const official = balances.find(row => row.sourceRoute === 'deepseek' && row.walletKind === 'api-key')
     const account = balances.find(row => row.walletKind === 'account')
     const now = Date.now()
     const today = dayStamp(now)
@@ -1302,19 +1299,26 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
     if (sequence === refreshSequence) {
       const fresh = recent !== undefined && now - recent.updatedAt <= RECONCILE_BASIS_MAX_AGE_MS
       if (!fresh) void aggregator.aggregate().catch(() => { swallowed('reconcile-basis-stale') })
-      // Both wallet types cover direct:deepseek. The event log has no login/key
-      // discriminator, so an active or indeterminate account makes direct-route attribution unsafe. A uniquely owned official
-      // API site remains independently attributable.
       const apiOnly = account?.accountState === 'no-service' || account?.accountState === 'signed-out'
-      const cost = fresh ? platformSpend(recent, today, piProviders, apiOnly) : undefined
-      const source = official && apiBalanceSource(official)
-      if (source !== undefined && official?.error === undefined && official?.isAvailable !== false && official?.currency === 'CNY' && cost !== undefined) {
-        const result = reconcileBalanceDelta(reconcileRef, official, cost, today, now, `${source}:${apiOnly ? 'direct' : 'site'}`)
-        if (result.event && result.event.kind !== 'flat') reconcile = { ...result.event, provider: official.displayName, currency: official.currency }
-        await setReconcileRef(result.ref)
-      } else {
-        await setReconcileRef(null)
+      const next: BalanceRef[] = []
+      for (const wallet of balances) {
+        const source = apiBalanceSource(wallet)
+        if (!fresh || !source || wallet.walletKind !== 'api-key' || wallet.error !== undefined
+          || wallet.isAvailable === false || wallet.currency !== 'CNY' || !wallet.attributedRoutes?.length) continue
+        const cost = platformSpend(recent, today, piProviders, apiOnly, wallet.attributedRoutes)
+        if (cost === undefined) continue
+        // Rotation, merges, splits and changes in origin ownership all reset the baseline.
+        const identity = [source, ...wallet.attributedRoutes, wallet.sourceOrigin, apiOnly].join(':')
+        const prior = reconcileRefs.find(ref => ref.source === identity) ?? null
+        const result = reconcileBalanceDelta(prior, wallet, cost, today, now, identity)
+        if (result.ref) next.push(result.ref)
+        // The wire format has one notice. Prefer drift over a routine baseline or match.
+        if (result.event && result.event.kind !== 'flat' && (!reconcile || result.event.kind === 'drift')) {
+          const provider = wallet.attributedRoutes.length > 1 ? wallet.displayName : wallet.sourceRoute ?? wallet.displayName
+          reconcile = { ...result.event, provider, currency: wallet.currency }
+        }
       }
+      await setReconcileRefs(next)
     }
     const slot = balanceSlot(client)
     slot.doc = { balances: [...balances, ...custom, ...declared], ...(reconcile === undefined ? {} : { reconcile }) }
@@ -1326,7 +1330,7 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
       const sequence = ++refreshSequence
       slot.inflight = refreshBalance(sequence, client).catch(async error => {
         await reconcileLoaded
-        if (sequence === refreshSequence) await setReconcileRef(null)
+        if (sequence === refreshSequence) await setReconcileRefs([])
         throw error
       }).finally(() => { delete slot.inflight })
     }

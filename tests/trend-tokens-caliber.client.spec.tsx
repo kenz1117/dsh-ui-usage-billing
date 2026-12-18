@@ -99,7 +99,7 @@ describe('trend / heatmap token caliber (issue #85)', () => {
     fireEvent.click(await screen.findByTestId('billing-trend-metric-tokens'))
     // Token 指标下单色柱：纵轴顶刻度 = 当日 Token 最大值。
     // 正确口径顶刻度 4.0M；旧重复计数实现会标 7.0M（回归判别点）。
-    const svg = await screen.findByLabelText('Daily cost by model and total calls')
+    const svg = await screen.findByLabelText('Token · ' + t('calls'))
     expect(svg).not.toBeNull()
     const text = svg.textContent ?? ''
     expect(text).toContain('4.0M')

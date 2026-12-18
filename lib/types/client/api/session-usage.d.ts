@@ -13,10 +13,12 @@
 import type { SessionUsageSlice } from '../domain/types.ts';
 /** Path to the session-usage endpoint served by this plugin's node half. */
 export declare const SESSION_USAGE_PATH = "/api/billing/session-usage";
+/** 一格 token 桶的六个核心数字字段（与聚合文档形状金丝雀的同款检查）。 */
+export declare function hasCoreNumbers(value: unknown): boolean;
 /**
  * 取一个会话的用量切片；失败返回 null（调用方回落聚合文档的 bySession 行）。
  * @param sessionId - 当前会话 id。
  * @returns 本体（必带）与后代合计（无后代时缺省）的切片。
  */
-export declare function loadSessionUsage(sessionId: string): Promise<SessionUsageSlice | null>;
+export declare function loadSessionUsage(sessionId: string, signal?: AbortSignal): Promise<SessionUsageSlice | null>;
 //# sourceMappingURL=session-usage.d.ts.map

@@ -15,10 +15,12 @@
  */
 
 import { useMemo, useState } from 'react'
+import { dateTicks, useChartWidth } from './chart-layout.ts'
 import clsx from 'clsx'
 import css from './UsageBilling.module.css'
 import type { UsageBillingKey } from './locales.ts'
-import { formatTokens, localDayStamp, modelOf } from './pricing.ts'
+import { billingDay, shiftDay } from './domain/period.ts'
+import { formatTokens, modelOf } from './pricing.ts'
 import { downloadText } from './export.ts'
 import type { TrendSeriesModel } from './TrendChart.tsx'
 import type { UsageStats } from './domain/types.ts'
@@ -81,7 +83,6 @@ interface ModelTokenRow {
   share: number
 }
 
-const W = 680
 const H = 200
 const PAD = { top: 14, right: 18, bottom: 22, left: 46 }
 
@@ -89,10 +90,10 @@ const PAD = { top: 14, right: 18, bottom: 22, left: 46 }
  * 用于按列宽推算两端多少根柱处于「居中会溢出容器」的安全区外（issue #45）。 */
 const TOOLTIP_HALF_PX = 80
 
-const MISS_COLOR = 'var(--ds-blue)'
-// 缓存命中段：用青色系与输入（蓝）区分，取设计 spec §3.4 的 --ds-cyan（#2dd4bf）。
-const HIT_COLOR = 'var(--ds-cyan)'
-const OUTPUT_COLOR = 'var(--ds-amber)'
+// Keep categorical segments separate from text colors used for warnings.
+const MISS_COLOR = 'var(--ds-c-1)'
+const HIT_COLOR = 'var(--ds-c-2)'
+const OUTPUT_COLOR = 'var(--ds-c-4)'
 
 /** 聚焦时其余模型段的透明度：目标段保持原色，y 轴与柱总高不变。 */
 const DIM_OPACITY = 0.15
@@ -131,6 +132,7 @@ export function TokenPanel(props: {
   t: (key: UsageBillingKey) => string
 }): React.ReactNode {
   const { stats, trendDays, onTrendDays, t } = props
+  const today = billingDay(stats.timezone)
   const money = props.money
   const brandModels = props.models ?? []
   const { byDay, byModel, total } = stats
@@ -167,9 +169,7 @@ export function TokenPanel(props: {
   const days: DailyBucket[] = useMemo(() => {
     const out: DailyBucket[] = []
     for (let offset = trendDays - 1; offset >= 0; offset -= 1) {
-      const d = new Date()
-      d.setDate(d.getDate() - offset)
-      const date = localDayStamp(d.getTime())
+      const date = shiftDay(today, -offset)
       const day = byDay[date]
       out.push({
         date,
@@ -180,15 +180,13 @@ export function TokenPanel(props: {
       })
     }
     return out
-  }, [byDay, trendDays])
+  }, [byDay, trendDays, today])
 
   // 按模型视角的每日数据（缺日补 0；只收有 token 用量的模型段）。
   const modelDays: DayModelsRow[] = useMemo(() => {
     const out: DayModelsRow[] = []
     for (let offset = trendDays - 1; offset >= 0; offset -= 1) {
-      const d = new Date()
-      d.setDate(d.getDate() - offset)
-      const date = localDayStamp(d.getTime())
+      const date = shiftDay(today, -offset)
       const cells = stats.byDayModels?.[date]
       const models: Record<string, ModelDayCell> = {}
       let dayTotal = 0
@@ -206,7 +204,7 @@ export function TokenPanel(props: {
       out.push({ date, models, total: dayTotal })
     }
     return out
-  }, [stats.byDayModels, trendDays])
+  }, [stats.byDayModels, trendDays, today])
 
   // 图例模型：窗口内有 token 用量的模型全量展示（不截断），按窗口总量降序；
   // 堆叠自下而上同序（大头沉底，基线稳定，与趋势页一致）。
@@ -306,6 +304,7 @@ export function TokenPanel(props: {
   }, [stats.byTool])
 
   // 每日堆叠图布局（两视角共用：同窗口同长度，仅 y 轴最大值口径不同）。
+  const { width: W, measure } = useChartWidth()
   const chart = useMemo(() => {
     const n = days.length
     if (n === 0) return null
@@ -316,21 +315,18 @@ export function TokenPanel(props: {
       : Math.max(...days.map(d => d.miss + d.hit + d.output), 1)
     const y = (v: number): number => PAD.top + plotH - (v / max) * plotH
     const groupW = plotW / n
-    const barW = Math.min(20, groupW * 0.6)
-    const inner = (i: number): number => (n === 1 ? PAD.left + plotW / 2 : PAD.left + (plotW * i) / (n - 1))
-    const step = Math.max(1, Math.ceil(n / 8))
-    const indices: number[] = []
-    for (let i = 0; i < n; i += step) indices.push(i)
-    if (n > 0 && indices[indices.length - 1] !== n - 1) indices.push(n - 1)
+    const barW = Math.min(28, groupW * 0.6)
+    const inner = (i: number): number => PAD.left + groupW * (i + 0.5)
+    const indices = dateTicks(n, plotW)
     return { n, plotW, plotH, max, y, barW, inner, indices, groupW }
-  }, [days, modelDays, view])
+  }, [days, modelDays, view, W])
 
   // 导出：按日 token CSV（结构口径，保持不变）+ 全量 JSON（含按日 × 模型明细）。
   const exportTokenCsv = (): void => {
-    downloadText(`token-daily-${localDayStamp()}.csv`, tokenDayCsv(days), 'text/csv')
+    downloadText(`token-daily-${today}.csv`, tokenDayCsv(days), 'text/csv')
   }
   const exportTokenJson = (): void => {
-    downloadText(`token-${localDayStamp()}.json`, tokenDailyJson(days, models, modelDays, total), 'application/json')
+    downloadText(`token-${today}.json`, tokenDailyJson(days, models, modelDays, total), 'application/json')
   }
 
   // 悬停日的明细（tooltip 数据源）；未悬停或索引越界时不显示。
@@ -349,7 +345,8 @@ export function TokenPanel(props: {
     <div className={css.tokenPanel} data-testid="billing-token-panel">
       {/* 导出工具条。 */}
       <div className={css.exportBar} role="group" aria-label={t('tokenExport')}>
-        <span className={css.exportLabel}>{t('export')}</span>
+        <span className={css.exportLabel}>{t('export')} · {days[0]?.date} – {today} ({days.length})</span>
+        <span className={css.ubCardSub}>{t('tokenScope')}</span>
         <button type="button" className={css.exportButton} data-testid="billing-token-export-csv" onClick={exportTokenCsv}>
           {t('tokenExportCsv')}
         </button>
@@ -387,7 +384,7 @@ export function TokenPanel(props: {
         {(chart === null || (view === 'model' && legendModels.length === 0)) ? (
           <div className={css.chartEmpty}>{t('trendEmpty')}</div>
         ) : (
-          <div className={css.chartWrap}>
+          <div ref={measure} className={css.chartWrap}>
             <svg
               viewBox={`0 0 ${W} ${H}`}
               className={css.chartSvg}
@@ -398,7 +395,7 @@ export function TokenPanel(props: {
                 const rect = e.currentTarget.getBoundingClientRect()
                 const x = ((e.clientX - rect.left) / rect.width) * W
                 const ratio = (x - PAD.left) / chart.plotW
-                const index = Math.round(ratio * (chart.n - 1))
+                const index = Math.floor(ratio * chart.n)
                 setHover(Math.min(Math.max(index, 0), chart.n - 1))
               }}
             >
@@ -469,9 +466,9 @@ export function TokenPanel(props: {
             {/* 悬停 tooltip：按结构给三桶精确值；按模型给当日逐模型 命中/未命中/输出 明细（数字不缩写）。 */}
             {hover !== null && view === 'structure' && activeDay !== undefined && (
               <div
-                className={clsx(css.chartTooltip, tooltipAlign)}
+                className={clsx(css.chartTooltip, W < 440 ? css.chartTooltipCompact : tooltipAlign)}
                 data-testid="billing-token-tooltip"
-                style={{
+                style={W < 440 ? undefined : {
                   left: `${(chart.inner(hover) / W) * 100}%`,
                   top: `${(chart.y(activeDay.miss + activeDay.hit + activeDay.output) / H) * 100}%`,
                 }}
@@ -505,9 +502,9 @@ export function TokenPanel(props: {
             )}
             {hover !== null && view === 'model' && activeModelDay !== undefined && (
               <div
-                className={clsx(css.chartTooltip, tooltipAlign)}
+                className={clsx(css.chartTooltip, W < 440 ? css.chartTooltipCompact : tooltipAlign)}
                 data-testid="billing-token-tooltip"
-                style={{
+                style={W < 440 ? undefined : {
                   left: `${(chart.inner(hover) / W) * 100}%`,
                   top: `${(chart.y(activeModelDay.total) / H) * 100}%`,
                 }}

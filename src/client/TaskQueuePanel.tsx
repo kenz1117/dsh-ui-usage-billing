@@ -306,6 +306,7 @@ export function TaskQueuePanel({ t, language, navigateToSession, sessionTitleOf,
                 {t(reuseSourceSession === true ? 'queueSafetyReuse' : 'queueSafetyIsolated')}
               </span>
             </div>
+            {!canConfigure && <div className={css.queueNotice}>{snapshot.optionsError ?? (blockedKey === undefined ? t('queueNoOptions') : t(blockedKey))} <button type="button" className={css.queueRetry} disabled={busy} onClick={() => { void reload() }}>{t('tryAgain')}</button></div>}
             <div className={css.queueSelectors}>
               <label className={css.queueField}>
                 <span>{t('queueWorkspace')}</span>
@@ -324,7 +325,6 @@ export function TaskQueuePanel({ t, language, navigateToSession, sessionTitleOf,
                 </select>
               </label>
             </div>
-            {!canConfigure && <div className={css.queueNotice}>{snapshot.optionsError ?? (blockedKey === undefined ? t('queueNoOptions') : t(blockedKey))}</div>}
             <label className={css.queuePromptField}>
               <span>{t('queuePromptLabel')}</span>
               <textarea

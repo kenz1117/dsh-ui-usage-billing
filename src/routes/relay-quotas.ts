@@ -45,19 +45,20 @@ export function registerRelayQuotasRoute(ctx: Context, deps: RelayQuotasDeps): v
       handler: async (req: IncomingMessage, res: ServerResponse) => {
         if (!guardLoopback(req, res, deps.trustedHosts)) return
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
-        let timedOut = false
+        let stale = false
         if (Date.now() - deps.cached().at >= deps.cacheMs) {
           await Promise.race([
             deps.refreshOnce().then(() => undefined, (error: unknown) => {
               // 刷新意外抛错时仍用旧缓存响应，绝不让已 writeHead 的响应挂起。
+              stale = true
               console.warn('[usage-billing] refreshRelay failed; serving cached relay quotas:', error)
             }),
-            new Promise<void>(resolve => { setTimeout(() => { timedOut = true; resolve() }, deps.responseBudgetMs).unref() }),
+            new Promise<void>(resolve => { setTimeout(() => { stale = true; resolve() }, deps.responseBudgetMs).unref() }),
           ])
         }
         // 诊断：每条路由的归类（origin / kind），供「我的中转站为什么不显示」自查。
         const diagnostics = deps.cached().quotas.map(row => ({ route: row.route, origin: row.origin, kind: row.kind }))
-        res.end(JSON.stringify({ quotas: deps.cached().quotas, diagnostics, ...(timedOut ? { stale: true } : {}) }))
+        res.end(JSON.stringify({ quotas: deps.cached().quotas, diagnostics, ...(stale ? { stale: true } : {}) }))
       },
     }),
     'usage-billing: relay-quotas route',

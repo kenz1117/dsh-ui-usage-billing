@@ -69,6 +69,17 @@ describe('一级分区面板存在性', () => {
       expect(getByTestId('billing-dashboard')).toBeTruthy()
     })
 
+    const tabs = Array.from(getByTestId('billing-tab-nav').querySelectorAll('button'))
+    expect(tabs.filter(button => button.tabIndex === 0)).toEqual([tabs[0]])
+    for (const [key, index] of [['ArrowLeft', 7], ['Home', 0], ['ArrowRight', 1], ['End', 7]] as const) {
+      fireEvent.keyDown(tabs.find(button => button.tabIndex === 0)!, { key })
+      const selected = tabs[index]!
+      expect(document.activeElement).toBe(selected)
+      expect(selected.getAttribute('aria-selected')).toBe('true')
+      const panel = document.getElementById(selected.getAttribute('aria-controls')!)!
+      expect(panel.getAttribute('role')).toBe('tabpanel')
+      expect(panel.getAttribute('aria-labelledby')).toBe(selected.id)
+    }
     // 逐个点 8 Tab：每个 panel 都是「仅 active 渲染」——点击后旧 panel 卸载、新 panel 挂载
     for (const id of TAB_IDS) {
       fireEvent.click(getByTestId(`billing-tab-${id}`))

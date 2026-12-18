@@ -733,7 +733,7 @@ function checkLiveCostUserPriceGuard() {
   } else if (!/getUserPrices\(\) !== undefined\) return true/.test(need[0]) || !/stats\.bySession\?\.some\(item => item\.id === sessionId\) !== true/.test(need[0])) {
     VIOLATIONS.push('src/client/live-cost.tsx  即时代费条按自定义价重估：配了自定义价、或该会话的行被挤出 bySession 时都必须按会话 id 现取（否则会话费用只能显示 0）')
   }
-  if (!/needSessionSlice\(data, sessionId\) \? await loadSessionUsage\(sessionId\)/.test(live)) {
+  if (!/needSessionSlice\(data, sessionId\) \? await loadSessionUsage\(sessionId, controller.signal\)/.test(live)) {
     VIOLATIONS.push('src/client/live-cost.tsx  即时代费条按自定义价重估：取数路径必须经 needSessionSlice 判定后调 loadSessionUsage')
   }
 

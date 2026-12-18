@@ -20,6 +20,8 @@ export type UsageBillingKey =
   | 'inputTokens'
   | 'outputTokens'
   | 'avgCost'
+  | 'weekSpend'
+  | 'kpiOverview'
   | 'kpiRange'
   | 'avgRangeToday'
   | 'avgRange7d'
@@ -53,6 +55,7 @@ export type UsageBillingKey =
   | 'sessionOverflow'
   | 'budgetTierBody'
   | 'models'
+  | 'allTimeModels'
   | 'providerBilling'
   | 'channelUnknown'
   | 'directTag'
@@ -175,6 +178,36 @@ export type UsageBillingKey =
   | 'balanceStaleNotice'
   | 'staleLedgerNotice'
   | 'staleSnapshotNotice'
+  | 'vsYesterday'
+  | 'vsPreviousWeek'
+  | 'yesterdayCost'
+  | 'sparkWeek'
+  | 'noComparison'
+  | 'points'
+  | 'tryAgain'
+  | 'usageUnavailable'
+  | 'readingData'
+  | 'cachedData'
+  | 'lastSuccess'
+  | 'balanceUnavailable'
+  | 'subsUnavailable'
+  | 'relayStale'
+  | 'relayUnavailable'
+  | 'referenceRate'
+  | 'priceReadFailed'
+  | 'syncBuiltin'
+  | 'syncDone'
+  | 'catalogUnavailable'
+  | 'noRateMatches'
+  | 'scrollPrices'
+  | 'displayOptions'
+  | 'sessionSample'
+  | 'costTop'
+  | 'sessionBasis'
+  | 'allTimeTokens'
+  | 'staleShort'
+  | 'tokenScope'
+  | 'statsPartial'
   | 'statsLoadFailed'
   | 'unreadableNotice'
   | 'unreadableFormatNotice'
@@ -488,6 +521,7 @@ export type UsageBillingKey =
   | 'agentsMostExpensive'
   | 'agentsChainTotal'
   | 'agentsNoData'
+  | 'agentsEmptyHint'
   | 'agentsSubagent'
   | 'agentsRoot'
 
@@ -511,6 +545,8 @@ export const zh: Record<UsageBillingKey, string> = {
   'inputTokens': '输入',
   'outputTokens': '输出',
   'avgCost': '平均成本',
+  'weekSpend': '近 7 天费用',
+  'kpiOverview': '用量概况',
   'kpiRange': '统计范围',
   'avgRangeToday': '今日',
   'avgRange7d': '近7天',
@@ -543,7 +579,8 @@ export const zh: Record<UsageBillingKey, string> = {
   'lastActive': '最后活跃',
   'sessionOverflow': '仅显示花费前 {limit} 个，共 {total} 个会话',
   'budgetTierBody': '本月花费 {cost} 已达预算 {budget} 的 {pct}%',
-  'models': '模型计费明细',
+  'models': '模型数',
+  'allTimeModels': '累计模型数',
   'providerBilling': '提供商计费与订阅',
   'channelUnknown': '未知路由',
   'directTag': '直连',
@@ -661,9 +698,39 @@ export const zh: Record<UsageBillingKey, string> = {
   'floatNoTargets': '未指定订阅通道，请在设置中勾选要展示的订阅。',
   'floatNoTargetsHint': '暂无可选的订阅通道。',
   'subscriptionsStale': '订阅额度刷新失败，以下为缓存数据',
-  'balanceStaleNotice': '余额刷新较慢，以下为上一次查询结果',
+  'balanceStaleNotice': '余额未刷新，显示上次查询结果',
   'staleLedgerNotice': '{count} 个会话出自旧版算法存档（日志已删，费用按目录价重估），模型归属可能有误差',
   'staleSnapshotNotice': '用量正在重算，以下数据来自上一次计算（可能不是最新，会话标题等以工作区为准）',
+  'vsYesterday': '较昨日',
+  'vsPreviousWeek': '较前 7 天',
+  'yesterdayCost': '昨日费用',
+  'sparkWeek': '小图为近 7 天',
+  'noComparison': '暂无可比数据',
+  'points': ' 个百分点',
+  'tryAgain': '重试',
+  'usageUnavailable': '暂时无法读取用量',
+  'readingData': '正在读取数据…',
+  'cachedData': '部分数据为缓存或暂不可用',
+  'lastSuccess': '上次成功',
+  'balanceUnavailable': '余额暂不可用',
+  'subsUnavailable': '订阅额度暂不可用',
+  'relayStale': '中转站额度刷新失败，显示上次结果',
+  'relayUnavailable': '中转站额度暂不可用',
+  'referenceRate': '参考汇率',
+  'priceReadFailed': '无法更新费率，请检查连接后重试。已有费率会保留。',
+  'syncBuiltin': '当前使用内置目录，未获取到实时费率',
+  'syncDone': '费率已同步',
+  'catalogUnavailable': '未能读取单价表，请点击上方「立即同步」',
+  'noRateMatches': '没有匹配的模型，请调整搜索词',
+  'scrollPrices': '横向滚动查看全部单价和时段',
+  'displayOptions': '显示选项',
+  'sessionSample': '只统计费用前 {count} 个会话，委派关系可能不完整',
+  'costTop': '费用前 {count} 个',
+  'sessionBasis': '会话明细和会话导出采用目录价，不含自定义单价重估',
+  'allTimeTokens': '累计用量',
+  'staleShort': '缓存',
+  'tokenScope': '每日明细按所选日期，模型和总量为累计',
+  'statsPartial': '部分会话未能读取',
   'statsLoadFailed': '统计数据读取失败，下方数字可能不完整',
   'unreadableNotice': '{count} 个会话的用量未完整计入（原始日志未动，不会丢失）',
   'unreadableNoLedgerNotice': '其中 {count} 个无历史存档，用量完全未计入',
@@ -789,7 +856,7 @@ export const zh: Record<UsageBillingKey, string> = {
   'heatmapMonth': '月',
   'metricCost': '费用',
   'metricTokens': 'Token',
-  'heatmapTotal': '合计',
+  'heatmapTotal': '累计',
   'activeDays': '活跃天数',
   'streakDays': '连续使用',
   'subscriptionAutoDetect': '自动识别',
@@ -918,6 +985,7 @@ export const zh: Record<UsageBillingKey, string> = {
   'agentsMostExpensive': '最贵的一支',
   'agentsChainTotal': '链合计',
   'agentsNoData': '暂无子智能体委派记录',
+  'agentsEmptyHint': '对话委派任务后，这里会显示委派关系、调用次数和整条委派链的费用。',
   'agentsSubagent': '子智能体',
   'agentsRoot': '对话',
   'tabQueue': '队列',
@@ -1006,6 +1074,8 @@ export const en: Record<UsageBillingKey, string> = {
   'inputTokens': 'Input',
   'outputTokens': 'Output',
   'avgCost': 'Avg cost',
+  'weekSpend': '7-day cost',
+  'kpiOverview': 'Usage summary',
   'kpiRange': 'Range',
   'avgRangeToday': 'Today',
   'avgRange7d': '7d',
@@ -1038,7 +1108,8 @@ export const en: Record<UsageBillingKey, string> = {
   'lastActive': 'Last active',
   'sessionOverflow': 'Top {limit} of {total} sessions by cost',
   'budgetTierBody': 'This month {cost} reached {pct}% of the budget {budget}',
-  'models': 'Model billing',
+  'models': 'Models',
+  'allTimeModels': 'All-time models',
   'providerBilling': 'Provider billing & subscriptions',
   'channelUnknown': 'Unknown routes',
   'directTag': 'Direct',
@@ -1156,9 +1227,39 @@ export const en: Record<UsageBillingKey, string> = {
   'floatNoTargets': 'No subscription selected — pick some in Settings.',
   'floatNoTargetsHint': 'No subscription channel available.',
   'subscriptionsStale': 'Subscription refresh failed — showing cached data',
-  'balanceStaleNotice': 'Balance refresh is slow — the figures below come from the last completed query',
+  'balanceStaleNotice': 'Balance refresh incomplete. Showing cached balances.',
   'staleLedgerNotice': '{count} sessions use legacy-algorithm archives (logs deleted; costs re-estimated at catalog prices); attribution may be off',
   'staleSnapshotNotice': 'Usage is being recomputed; the figures below come from the last completed calculation (session titles may lag the workspace)',
+  'vsYesterday': 'vs yesterday',
+  'vsPreviousWeek': 'vs prior 7 days',
+  'yesterdayCost': 'Yesterday',
+  'sparkWeek': 'Charts show 7 days',
+  'noComparison': 'No baseline',
+  'points': ' pp',
+  'tryAgain': 'Retry',
+  'usageUnavailable': 'Usage unavailable',
+  'readingData': 'Loading…',
+  'cachedData': 'Some data is cached or unavailable',
+  'lastSuccess': 'Last success',
+  'balanceUnavailable': 'Balance unavailable',
+  'subsUnavailable': 'Subscription quotas unavailable',
+  'relayStale': 'Showing cached relay quotas',
+  'relayUnavailable': 'Relay quotas unavailable',
+  'referenceRate': 'Reference rate',
+  'priceReadFailed': 'Could not update prices. Existing rates were kept. Check your connection and retry.',
+  'syncBuiltin': 'Using built-in prices. Live rates unavailable.',
+  'syncDone': 'Prices updated',
+  'catalogUnavailable': 'Price list unavailable. Try syncing above.',
+  'noRateMatches': 'No matches. Try another search.',
+  'scrollPrices': 'Scroll sideways for all rates and time bands',
+  'displayOptions': 'Display options',
+  'sessionSample': 'Based on the top {count} sessions by cost. Some links may be missing.',
+  'costTop': 'Top {count} by cost',
+  'sessionBasis': 'Sessions and session exports use catalog rates, excluding custom prices.',
+  'allTimeTokens': 'All-time usage',
+  'staleShort': 'Cached',
+  'tokenScope': 'Daily rows follow the date range. Models and totals are all-time.',
+  'statsPartial': 'Some sessions could not be read',
   'statsLoadFailed': 'Failed to read usage data; the figures below may be incomplete',
   'unreadableNotice': 'Usage from {count} sessions is not fully counted (raw logs untouched; no data lost)',
   'unreadableNoLedgerNotice': '{count} of them have no archived history and are not counted at all',
@@ -1284,7 +1385,7 @@ export const en: Record<UsageBillingKey, string> = {
   'heatmapMonth': 'Month',
   'metricCost': 'Cost',
   'metricTokens': 'Tokens',
-  'heatmapTotal': 'Total',
+  'heatmapTotal': 'All time',
   'activeDays': 'Active days',
   'streakDays': 'Streak',
   'subscriptionAutoDetect': 'Auto',
@@ -1413,6 +1514,7 @@ export const en: Record<UsageBillingKey, string> = {
   'agentsMostExpensive': 'costliest chain',
   'agentsChainTotal': 'chain total',
   'agentsNoData': 'No sub-agent delegation records yet',
+  'agentsEmptyHint': 'After a conversation delegates a task, you’ll see the agent tree, call counts and total cost for each chain here.',
   'agentsSubagent': 'sub-agent',
   'agentsRoot': 'conversation',
   'tabQueue': 'Queue',

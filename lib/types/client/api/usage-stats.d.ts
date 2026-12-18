@@ -21,5 +21,5 @@ export type UsageStatsLoad = {
     status?: number;
 };
 /** 取统计文档；失败时带原因（不再静默返回 null）。 */
-export declare function loadUsageStats(): Promise<UsageStatsLoad>;
+export declare function loadUsageStats(signal?: AbortSignal): Promise<UsageStatsLoad>;
 //# sourceMappingURL=usage-stats.d.ts.map

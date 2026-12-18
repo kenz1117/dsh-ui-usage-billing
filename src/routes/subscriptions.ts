@@ -46,17 +46,18 @@ export function registerSubscriptionsRoute(ctx: Context, deps: SubscriptionsDeps
       handler: async (req: IncomingMessage, res: ServerResponse) => {
         if (!guardLoopback(req, res, deps.trustedHosts)) return
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
-        let timedOut = false
+        let stale = false
         if (Date.now() - deps.cached().at >= deps.cacheMs) {
           await Promise.race([
             deps.refreshOnce().then(() => undefined, (error: unknown) => {
               // 刷新意外抛错时仍用旧缓存响应，绝不让已 writeHead 的响应挂起。
+              stale = true
               console.warn('[usage-billing] refreshQuotas failed; serving cached quotas:', error)
             }),
-            new Promise<void>(resolve => { setTimeout(() => { timedOut = true; resolve() }, deps.responseBudgetMs).unref() }),
+            new Promise<void>(resolve => { setTimeout(() => { stale = true; resolve() }, deps.responseBudgetMs).unref() }),
           ])
         }
-        res.end(JSON.stringify({ quotas: deps.cached().quotas, ...(timedOut ? { stale: true } : {}) }))
+        res.end(JSON.stringify({ quotas: deps.cached().quotas, ...(stale ? { stale: true } : {}) }))
       },
     }),
     'usage-billing: subscriptions route',

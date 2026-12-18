@@ -10,6 +10,7 @@
  * 纯函数：输入上一基准与本次余额查询结果，输出新基准与对账事件，可独立单测。
  */
 
+import { DEEPSEEK_PLATFORM_ROUTE, siteKeyParts } from './pricing-shared.ts'
 import type { UsageStatsDocument } from './aggregate.ts'
 import { OFFICIAL_DEEPSEEK_ORIGIN, siteOriginOf } from './aggregate.ts'
 
@@ -34,23 +35,31 @@ export interface BalanceRef {
 /** The daily official aggregate also includes other deepseek-* routes, the official
  * origin (possibly shared), and web search (estimated cost, separate credentials).
  * Require complete site coverage and exclude unrelated routes before comparing. */
-export function platformSpend(doc: UsageStatsDocument, day: string, providers: Readonly<Record<string, { baseURL?: string }>>, allowDirect = true): number | undefined {
+export function platformSpend(doc: UsageStatsDocument, day: string, providers: Readonly<Record<string, { baseURL?: string }>>, allowDirect = true, routes: readonly string[] = ['deepseek', DEEPSEEK_PLATFORM_ROUTE]): number | undefined {
   if (doc.staleSnapshot || doc.sessionListError !== undefined || doc.unreadableSessions) return undefined
   const owners = Object.entries(providers).filter(([, p]) => p.baseURL !== undefined && siteOriginOf(p.baseURL) === OFFICIAL_DEEPSEEK_ORIGIN)
+  const ownsLegacy = routes.includes('deepseek')
+  const ownsPlatform = routes.includes(DEEPSEEK_PLATFORM_ROUTE)
   const uniqueOrigin = owners.length === 1 && owners[0]?.[0] === 'deepseek'
-  if (!allowDirect && !uniqueOrigin) return undefined
+  if (!ownsPlatform && !(ownsLegacy && (allowDirect || uniqueOrigin))) return undefined
   const daily = doc.byDay[day]
-  if (daily === undefined) return 0
+  if (daily === undefined) return doc.byDayModelsSite?.[day] === undefined ? 0 : undefined
   const models = doc.byDayModelsSite?.[day]
   if (models === undefined) return undefined
   let coveredCalls = 0, coveredCost = 0, cost = 0
   for (const sites of Object.values(models)) {
     for (const [site, cell] of Object.entries(sites)) {
+      if (siteKeyParts(site).kind === 'unknown' && cell.calls > 0) return undefined
       coveredCalls += cell.officialCalls
       coveredCost += cell.officialCost
-      if (site === 'direct:deepseek' && !allowDirect) return undefined
-      if (site === `site:${OFFICIAL_DEEPSEEK_ORIGIN}` && !uniqueOrigin) return undefined
-      if (site !== 'direct:deepseek' && site !== `site:${OFFICIAL_DEEPSEEK_ORIGIN}`) continue
+      // The host platform route always identifies an API wallet. Legacy direct
+      // events may also represent the login wallet. Never guess a shared origin.
+      if (site === 'direct:deepseek' && ownsLegacy) {
+        if (!allowDirect) return undefined
+      } else if (site === `site:${OFFICIAL_DEEPSEEK_ORIGIN}`) {
+        if (!uniqueOrigin) return undefined
+        if (!ownsLegacy) continue
+      } else if (site !== `direct:${DEEPSEEK_PLATFORM_ROUTE}` || !ownsPlatform) continue
       // Search is forced into direct:deepseek without a wallet identifier. Unknown
       // price / subscription calls likewise cannot corroborate a balance delta.
       if (cell.searchCalls || cell.officialCalls !== cell.calls || (cell.calls && cell.officialCost <= 0)) return undefined

@@ -19,7 +19,10 @@ const COMMON_PROPS = {
 export const TAB_ICONS: Record<DashboardTab, ReactNode> = {
   overview: (
     <svg viewBox="0 0 16 16" {...COMMON_PROPS}>
-      <path d="M2 13V3M2 13H14M4 10l4-3 2 2 4-5" />
+      <rect x="1.8" y="1.8" width="5" height="5" rx="1" />
+      <rect x="9.2" y="1.8" width="5" height="5" rx="1" />
+      <rect x="1.8" y="9.2" width="5" height="5" rx="1" />
+      <rect x="9.2" y="9.2" width="5" height="5" rx="1" />
     </svg>
   ),
   queue: (
@@ -38,31 +41,30 @@ export const TAB_ICONS: Record<DashboardTab, ReactNode> = {
   ),
   providers: (
     <svg viewBox="0 0 16 16" {...COMMON_PROPS}>
-      <rect x="2" y="3" width="12" height="10" rx="1.5" />
-      <path d="M5 7l2 2 4-4" />
+      <path d="M3 1.7h10v12.6l-2.5-1.5L8 14.3l-2.5-1.5L3 14.3zM6 5h4M6 8.5h3" />
     </svg>
   ),
   token: (
     <svg viewBox="0 0 16 16" {...COMMON_PROPS}>
-      <circle cx="6" cy="6" r="3" />
-      <circle cx="11" cy="11" r="3" />
+      <path d="M2 13.5h12M3.5 10.5V7m4.5 3.5V2m4.5 8.5v-6" />
     </svg>
   ),
   trends: (
     <svg viewBox="0 0 16 16" {...COMMON_PROPS}>
-      <path d="M2 4l4 4 3-3 5 5M11 10h3V7" />
+      <path d="M1.5 12l4.2-5 3.1 2.8 5.7-6.3m-4.2 0h4.2v4.2" />
     </svg>
   ),
   pricing: (
     <svg viewBox="0 0 16 16" {...COMMON_PROPS}>
-      <path d="M8 2l6 3v6l-6 3-6-3V5z" />
-      <path d="M8 2v12M2 5h12" />
+      <path d="M2 2h6l6.5 6.5-6 6L2 8z" />
+      <circle cx="5.4" cy="5.4" r=".8" />
     </svg>
   ),
   settings: (
     <svg viewBox="0 0 16 16" {...COMMON_PROPS}>
-      <circle cx="8" cy="8" r="2.5" />
-      <path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2" />
+      <path d="M1.5 5h2M8 5h6.5m-13 6H8m4.5 0h2" />
+      <circle cx="5.75" cy="5" r="2" />
+      <circle cx="10.25" cy="11" r="2" />
     </svg>
   ),
 }
