@@ -2,13 +2,13 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。条目按版本倒序，只记录用户可感知的变更；完整提交历史见 [GitHub commits](https://github.com/kenz1117/dsh-ui-usage-billing/commits/main)。
 
-当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.3.0-rc.2。当前 `latest` 指向 `1.8.15` 正式版（= `1.8.14` + 已验收的 `1.8.3-alpha.21`：侧栏入口四档形态 issue #148 + 低谷队列按来源判档 issue #143，并含 `1.8.3-alpha.22` 的中转站额度探测排除项 issue #152）；`alpha` 指向 `1.8.3-alpha.29`（issue #157 即时代费条按自定义单价重估；含宿主 `0.3.0-rc.2` 声明，矩阵 45 项）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，undefined当前 `latest` 指向 `1.8.15` 正式版（= `1.8.14` + 已验收的 `1.8.3-alpha.21`：侧栏入口四档形态 issue #148 + 低谷队列按来源判档 issue #143，并含 `1.8.3-alpha.22` 的中转站额度探测排除项 issue #152）；undefined。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
-## 当前版本（1.8.x，适配 DSH 0.1.2-alpha.1 ~ 0.3.0-rc.2）
+undefined
 
 > 安装建议钉具体版本号，避免包管理器的发布冷静期解析到其他版本。
 
-### v1.8.3-alpha.29（2026-12-15）
+undefined
 
 **预览版**：issue #157 的修复。正式通道仍停 `1.8.15`，本版只走 npm `alpha` 与 GitHub Pre-release。
 
