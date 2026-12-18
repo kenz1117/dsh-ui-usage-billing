@@ -2148,9 +2148,19 @@ function BillingDashboard({
             <div>
               {/* ZINE: 保留主题插件的两个标题装饰孔位。 */}
               {renderSlot('billing.dashboard.decor', { position: 'head' })}
-              <h2 className={css.dashboardTitle}>
-                {t('title')}
-              </h2>
+              <div className={css.dashboardHeading}>
+                <h2 className={css.dashboardTitle}>{t('title')}</h2>
+                {/* 重算时保留上次读数和更新时间，切换页签也能查看状态（issue #103）。 */}
+                {usage.stale && !statsError && (
+                  <span role="status" data-testid="billing-stale-snapshot">
+                    <button type="button" className={css.usageUpdating}
+                      aria-label={t('updatingUsage') + ' · ' + t('tryAgain')}
+                      title={t('staleSnapshotNotice')} onClick={() => reloadStats(true)}>
+                      {t('updatingUsage')}
+                    </button>
+                  </span>
+                )}
+              </div>
               {/* ZINE: 装饰孔位（headTitle 锚点：标题胶带） */}
               {renderSlot('billing.dashboard.decor', { position: 'headTitle' })}
             </div>
@@ -2235,15 +2245,6 @@ function BillingDashboard({
               <span className={css.staleNoticeSub}>{statsError}</span>
             </div>
             <button className={css.exportButton} type="button" onClick={() => reloadStats(true)}>{t('tryAgain')}</button>
-          </div>
-        )}
-
-        {/* 数据滞后提示（聚合超预算/失败时的回落下发）：标题栏下、Tab 区之上——
-            所有页签都看得见，别让「上一次计算」的值被当成最新读（issue #103）。 */}
-        {!embeddedSettings && usage.stale && !statsError && (
-          <div className={css.staleNotice} data-testid="billing-stale-snapshot">
-            {t('staleSnapshotNotice')}
-            <button type="button" className={css.exportButton} onClick={() => reloadStats(true)}>{t('tryAgain')}</button>
           </div>
         )}
 
@@ -2412,6 +2413,14 @@ function BillingDashboard({
                       </span>}
                     </span>
                   </div>
+                  {!unavailable && <WeekSpend trend={trend} money={money} label={t('weekSpend')}
+                    open={() => {
+                      setTrendMetric('cost')
+                      setTrendDays(7)
+                      setShowOptions(false)
+                      setTab('trends')
+                      trendsTab.current?.focus({ preventScroll: true })
+                    }} />}
                   {/* 环形余量仪表盘：SVG stroke-dasharray 画弧，弧 = 剩余预算比例
                   （满环 = 预算未动），中心 = 剩余金额（两位小数），超支弧空转红。
                   未启用预算时整个圆环不渲染（issue #47 反馈）。 */}
@@ -2444,14 +2453,6 @@ function BillingDashboard({
                     </div>
                   )}
                 </div>
-                {!unavailable && <WeekSpend trend={trend} money={money} label={t('weekSpend')}
-                  open={() => {
-                    setTrendMetric('cost')
-                    setTrendDays(7)
-                    setShowOptions(false)
-                    setTab('trends')
-                    trendsTab.current?.focus({ preventScroll: true })
-                  }} />}
                 {!unavailable && <div className={css.heroSide}>
                   <div className={css.heroSideItem}>
                     <span className={css.heroSideLabel}>

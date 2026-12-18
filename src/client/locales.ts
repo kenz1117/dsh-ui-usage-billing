@@ -178,6 +178,7 @@ export type UsageBillingKey =
   | 'balanceStaleNotice'
   | 'staleLedgerNotice'
   | 'staleSnapshotNotice'
+  | 'updatingUsage'
   | 'vsYesterday'
   | 'vsPreviousWeek'
   | 'yesterdayCost'
@@ -700,7 +701,8 @@ export const zh: Record<UsageBillingKey, string> = {
   'subscriptionsStale': '订阅额度刷新失败，以下为缓存数据',
   'balanceStaleNotice': '余额未刷新，显示上次查询结果',
   'staleLedgerNotice': '{count} 个会话出自旧版算法存档（日志已删，费用按目录价重估），模型归属可能有误差',
-  'staleSnapshotNotice': '用量正在重算，以下数据来自上一次计算（可能不是最新，会话标题等以工作区为准）',
+  'staleSnapshotNotice': '当前显示上次统计结果，会话标题可能有延迟。点击刷新用量。',
+  'updatingUsage': '更新中',
   'vsYesterday': '较昨日',
   'vsPreviousWeek': '较前 7 天',
   'yesterdayCost': '昨日费用',
@@ -1229,7 +1231,8 @@ export const en: Record<UsageBillingKey, string> = {
   'subscriptionsStale': 'Subscription refresh failed — showing cached data',
   'balanceStaleNotice': 'Balance refresh incomplete. Showing cached balances.',
   'staleLedgerNotice': '{count} sessions use legacy-algorithm archives (logs deleted; costs re-estimated at catalog prices); attribution may be off',
-  'staleSnapshotNotice': 'Usage is being recomputed; the figures below come from the last completed calculation (session titles may lag the workspace)',
+  'staleSnapshotNotice': 'Showing the last usage totals. Session titles may be out of date. Click to refresh.',
+  'updatingUsage': 'Updating',
   'vsYesterday': 'vs yesterday',
   'vsPreviousWeek': 'vs prior 7 days',
   'yesterdayCost': 'Yesterday',

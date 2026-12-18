@@ -4,8 +4,7 @@
  * 面板显式提示「数据来自上一次计算」。
  *
  * 背景（issue #103）：重命名会话后账单明细仍显示旧标题——用户把「上一次计算」
- * 的旧值当成了最新值读。提示让滞后可见：文档带 staleSnapshot 时标题栏下出现
- * 一行提示，所有页签都看得见。
+ * 的旧值当成了最新值读。标题旁的更新状态跨页签可见，悬停可查看说明，点击可刷新。
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -69,21 +68,32 @@ async function openDashboard(): Promise<ReturnType<typeof render>> {
 }
 
 describe('滞后数据提示（issue #103）', () => {
-  it('staleSnapshot=true 时提示可见，实时数据时不提示', async () => {
+  it('重算时标题内显示更新状态，点击刷新后在原页面自动收起', async () => {
     stubUsageStats(true)
-    const { getByTestId, queryByTestId } = await openDashboard()
-    await waitFor(() => {
-      expect(getByTestId('billing-stale-snapshot')).toBeTruthy()
-    })
-    // 提示文案来自中文字典（面板按宿主语言取，测试固定 zh 字典）。
-    expect(getByTestId('billing-stale-snapshot').textContent).toContain(t('staleSnapshotNotice'))
-    // 实时数据（无 staleSnapshot）不出现提示。
-    cleanup()
+    const view = await openDashboard()
+    const status = await view.findByTestId('billing-stale-snapshot')
+    expect(view.getByTestId('billing-dashboard-head').contains(status)).toBe(true)
+    expect(status.getAttribute('role')).toBe('status')
+    expect(status.textContent).toBe(t('updatingUsage'))
+    const refresh = view.getByTitle(t('staleSnapshotNotice'))
+    expect(status.contains(refresh)).toBe(true)
+    expect(view.getByTestId('billing-hero-range-value').textContent).not.toBe('—')
+    fireEvent.click(view.getByTestId('billing-tab-trends'))
     stubUsageStats(false)
-    const fresh = await openDashboard()
-    await waitFor(() => {
-      expect(fresh.getByTestId('billing-dashboard')).toBeTruthy()
-    })
-    expect(queryByTestId('billing-stale-snapshot')).toBeNull()
+    fireEvent.click(refresh)
+    await waitFor(() => expect(view.queryByTestId('billing-stale-snapshot')).toBeNull())
+    expect(view.getByTestId('billing-tab-trends').getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('刷新失败时停止等待，保留原因和重试入口', async () => {
+    stubUsageStats(true)
+    const view = await openDashboard()
+    const refresh = await view.findByTitle(t('staleSnapshotNotice'))
+    vi.stubGlobal('fetch', async () => new Response('', { status: 503 }))
+    fireEvent.click(refresh)
+    const error = await view.findByRole('alert')
+    expect(view.queryByTestId('billing-stale-snapshot')).toBeNull()
+    expect(error.textContent).toContain('HTTP 503')
+    expect(error.querySelector('button')?.textContent).toBe(t('tryAgain'))
   })
 })

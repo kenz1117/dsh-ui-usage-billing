@@ -951,6 +951,40 @@ body {
   background: #19377e;
   box-shadow: inset 0 0 0 1px rgb(125 174 255 / 28%);
 }
+.dashboardHeading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 9px;
+}
+.usageUpdating {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ds-accent-text);
+  font-size: 12px;
+  line-height: 22px;
+  cursor: pointer;
+}
+.usageUpdating:is(:hover, :focus-visible) { text-decoration: underline; }
+.usageUpdating::before {
+  content: '';
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-top-color: currentColor;
+  border-right-color: currentColor;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .usageUpdating::before { animation: usageSpin .9s linear infinite; }
+}
+@keyframes usageSpin { to { transform: rotate(1turn); } }
 .dashboardTitle {
   margin: 0;
   font-size: 17px;
@@ -1171,7 +1205,7 @@ body {
 
 /* ── Hero ───────────────────────────────────────────────────────────── */
 
-/* 固定深底，金额与周走势共享首行，独立口径的参考值在下方。 */
+/* 首行依次显示金额、近七天走势和可选的月度预算，参考值独占下方一行。 */
 .hero {
   --ds-t-1: #fff;
   --ds-t-2: #e1ebff;
@@ -1179,8 +1213,7 @@ body {
   --ds-red: #ffacb4;
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.06fr);
-  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
   gap: 15px 28px;
   padding: 18px 22px 15px;
   border-radius: var(--ds-r-3);
@@ -1189,14 +1222,13 @@ body {
   box-shadow: inset 0 0 0 1px rgb(133 175 255 / 24%), 0 4px 10px rgb(19 44 98 / 10%);
 }
 .heroTop {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.06fr);
   align-items: center;
-  justify-content: space-between;
-  min-width: 0;
-  flex-wrap: wrap;
-  gap: 10px;
+  gap: inherit;
 }
-.heroTop:not(:has(~ .weekSpend)) { grid-column: 1 / -1; }
+.heroTop:has(.heroGauge) { grid-template-columns: minmax(0, .78fr) minmax(0, 1.22fr) auto; }
+.heroMain:only-child { grid-column: 1 / -1; }
 .heroMain {
   display: flex;
   flex-direction: column;
@@ -1284,10 +1316,22 @@ body {
   box-shadow: 0 0 0 4px rgb(112 239 218 / 25%);
   pointer-events: none;
 }
+.weekPlot .weekTick {
+  width: 5px;
+  height: 5px;
+  background: currentColor;
+  box-shadow: none;
+}
+.weekZero {
+  position: absolute;
+  bottom: 12px;
+  left: 0;
+  font-family: var(--font-num);
+  font-size: 11px;
+  line-height: 14px;
+}
 
 .heroGauge {
-  flex: none;
-  width: 96px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1361,7 +1405,6 @@ body {
 
 /* 底部读数排：本年 / 今日 / 本月预计 三等分；标签大写化与 heroLabel 同一仪表标注口径。 */
 .heroSide {
-  grid-column: 1 / -1;
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
@@ -4441,7 +4484,6 @@ span.bandDot { cursor: default; }
   .heroSideItem:last-child { padding-right: 0; }
   .heroSideItem .delta { margin: 0; }
   .kpiSecondary > .kpiTile { grid-template-columns: minmax(0, 1fr); padding: 0 10px; }
-  .hero:has(.heroGauge) { grid-template-columns: minmax(0, 1fr); }
   .weekPlot { height: 50px; }
   .modalFooter { padding: 7px 12px; gap: 2px 8px; }
   .tableHint { display: block; color: var(--ds-t-3); font-size: 12px; }
@@ -4453,10 +4495,15 @@ span.bandDot { cursor: default; }
   }
   .ubTablewrapPricing .ubTable thead tr > :first-child:not([colspan]) { z-index: 2; }
 }
+@container (max-width: 580px) {
+  /* 窄窗的趋势图占满第二行，给金额和预算读数留出宽度。 */
+  .heroTop:has(.heroGauge) { grid-template-columns: minmax(0, 1fr) auto; }
+  .heroTop:has(.heroGauge) .weekSpend { grid-column: 1 / -1; grid-row: 2; }
+}
 @container (max-width: 515px) {
   .dashboardMark { display: none; }
   .dashboardIdentity { grid-template-columns: minmax(0, 1fr); }
-  .hero { grid-template-columns: minmax(0, 1fr); }
+  .heroTop { grid-template-columns: minmax(0, 1fr); }
   .weekSpend { gap: 3px; }
   .heroMeta { gap: 2px; }
   .heroSide { padding-top: 10px; }
@@ -4496,7 +4543,11 @@ span.bandDot { cursor: default; }
   .kpiGrid { grid-template-columns: minmax(0, 1fr); }
   .heroSide { grid-auto-flow: row; gap: 6px; }
   .heroSide .heroSideItem { flex-direction: row; justify-content: space-between; border: 0; padding: 0; }
-  .heroTop { justify-content: center; }
+  .heroTop:has(.heroGauge) {
+    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+    column-gap: 8px;
+  }
+  .hero:has(.heroGauge) .heroValue { font-size: 27px; }
 }
 
 /* ── 峰谷切换提醒（设计 peak-card） ─────────────────────────────── */

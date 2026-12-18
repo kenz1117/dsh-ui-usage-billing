@@ -81,12 +81,24 @@ describe('UsageBilling surface', () => {
     expect(screen.getByTestId('billing-trend-metric-cost').getAttribute('aria-pressed')).toBe('true')
   })
 
-  it('does not draw a cost curve without a recorded expense', async () => {
+  it('keeps an interactive seven-day baseline when all costs are zero', async () => {
     stubZeroUsage()
     render(<UsageBilling {...makeProps()} />)
     fireEvent.click(screen.getByTestId('billing-trigger'))
-    await screen.findByTestId('billing-kpi-grid')
-    expect(screen.queryByTestId('billing-week-spend')).toBeNull()
+    const preview = await screen.findByTestId('billing-week-spend')
+    expect(preview.textContent).toContain('近 7 天费用')
+    expect(preview.textContent).toContain('¥0')
+    const line = preview.querySelector('path[vector-effect]')!.getAttribute('d')!
+    const coords = line.split(/[MC ]+/).slice(1).map(Number)
+    expect(coords.every(Number.isFinite)).toBe(true)
+    expect(new Set(coords.filter((_, i) => i % 2 === 1)).size).toBe(1)
+    const today = billingDay(undefined)
+    for (let i = -6; i <= 0; i++) {
+      fireEvent.keyDown(preview, { key: 'ArrowRight' })
+      expect(preview.textContent).toContain(shiftDay(today, i).slice(5).replace('-', '/') + ' · ¥0')
+    }
+    fireEvent.click(preview)
+    expect(screen.getByTestId('billing-trend-7d').getAttribute('aria-pressed')).toBe('true')
   })
 
   it('opens the dashboard modal on trigger click without throwing', async () => {
@@ -301,6 +313,7 @@ describe('UsageBilling surface', () => {
     fireEvent.change(await screen.findByTestId('billing-budget-input'), { target: { value: '10' } })
     fireEvent.click(await screen.findByTestId('billing-tab-overview'))
     const gauge = await screen.findByTestId('billing-hero-gauge')
+    expect(screen.getByTestId('billing-week-spend').nextElementSibling).toBe(gauge)
     // 中心 = 剩余预算两位小数（默认 10 元未动）+ 「剩余预算」标签。
     expect(gauge.textContent).toContain('¥10.00')
     expect(gauge.textContent).toContain('剩余预算')

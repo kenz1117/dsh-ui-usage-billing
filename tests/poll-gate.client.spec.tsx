@@ -157,6 +157,7 @@ describe('freshness boundaries', () => {
     const error = await view.findByRole('alert')
     expect(view.getByTestId('billing-hero-range-value').textContent).toBe('—')
     expect(view.queryByTestId('billing-kpi-grid')).toBeNull()
+    expect(view.queryByTestId('billing-week-spend')).toBeNull()
     for (const id of ['token', 'trends', 'agents']) {
       fireEvent.click(view.getByTestId('billing-tab-' + id))
       expect(view.getByRole('tabpanel').textContent).toContain(t('usageUnavailable'))
@@ -166,6 +167,7 @@ describe('freshness boundaries', () => {
     valid = true
     fireEvent.click(error.querySelector('button')!)
     await waitFor(() => expect(view.getByTestId('billing-hero-range-value').textContent).toMatch(/^0(\.00)?$/))
+    expect(view.getByTestId('billing-week-spend').textContent).toContain('¥0')
     expect(view.queryByTestId('billing-stats-error')).toBeNull()
   })
 })

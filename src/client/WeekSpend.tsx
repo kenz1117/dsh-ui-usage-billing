@@ -13,11 +13,11 @@ export function WeekSpend({ trend, label, money, open }: {
   const [index, select] = useState<number>()
   const week = trend.slice(-7)
   const last = week.length - 1
+  if (last < 1) return null
   const max = Math.max(...week.map(day => day.cost))
-  if (last < 1 || !(max > 0)) return null
 
-  // Horizontal tangents keep each segment between the two actual readings.
-  const points = week.map(({ cost }, i) => ({ x: i * 50, y: 60 - cost / max * 52 }))
+  // A valid week with no spend still has seven readings on the zero baseline.
+  const points = week.map(({ cost }, i) => ({ x: i * 50, y: max > 0 ? 60 - cost / max * 52 : 60 }))
   const line = points.map(({ x, y }, i) => i
     ? `C${x - 30} ${points[i - 1]!.y} ${x - 20} ${y} ${x} ${y}`
     : `M0 ${y}`).join(' ')
@@ -57,7 +57,11 @@ export function WeekSpend({ trend, label, money, open }: {
           <path d={line + `V64H0Z`} fill={`url(#${fill})`} />
           <path d={line} fill="none" stroke="currentColor" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
         </svg>
-        <i style={{ left: focus / last * 100 + '%', top: points[focus]!.y / 64 * 100 + '%' }} />
+        {max === 0 && <span className={css.weekZero}>{money(0)}</span>}
+        {points.map(({ y }, i) => (i === focus || max === 0) && (
+          <i key={i} className={i === focus ? undefined : css.weekTick}
+            style={{ left: i / last * 100 + '%', top: y / 64 * 100 + '%' }} />
+        ))}
       </span>
     </button>
   )
