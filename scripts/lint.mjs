@@ -774,9 +774,64 @@ function checkLiveCostUserPriceGuard() {
 }
 checkLiveCostUserPriceGuard()
 
+/**
+ * 守卫 17（issue #161）：样式表随插件热替换更新。
+ *
+ * 背景：宿主插件管理器的「更新」默认走热替换——`client-hmr` stat 轮询插件 bundle、文件一变
+ * 就推 `rebuilt` 帧，页面在**同一份 document** 里卸载旧 React 树、重新执行新工厂；0.3.0 起
+ * loader 不再清理插件自注入的 `<style>`。此前构建预置生成的注入代码是「已有同名标签就
+ * 跳过」，而类名哈希只由构建路径决定、与内容无关——新标记被上一版的样式表静默套上
+ * （从 ≤1.8.12 热更新到 1.8.15：旧样式表没有 #146 的宽度规则，弹窗退回 380px）。
+ *
+ * 契约（行为由 tests/issue-161-hot-reload-css.spec.ts 执行**生成出来的代码**钉死；这里守结构）：
+ * 1. 注入代码只有一份实现（`cssModuleInitSource`）：同名标签已存在时**内容不同才原地写回**，
+ *    不得回退成「存在即跳过」；
+ * 2. `load` 钩子必须经由它生成初始化语句——不许在钩子里再手写一段；
+ * 3. 行为测试必须在场，且执行的就是这个函数的产物。
+ */
+function checkHotReloadCssGuard() {
+  const source = readFileSync('scripts/clientBundle.ts', 'utf8')
+  const P = '样式表随热替换更新'
+
+  // 1：一份实现，且语义是「存在即原地更新」。
+  const init = /export function cssModuleInitSource\([\s\S]*?\n}/.exec(source)
+  if (init === null) {
+    VIOLATIONS.push(`scripts/clientBundle.ts  ${P}：找不到 cssModuleInitSource`)
+  } else {
+    if (!/if \(existing !== null\) \{/.test(init[0]) || !/if \(existing\.textContent !== css\) existing\.textContent = css;/.test(init[0])) {
+      VIOLATIONS.push(`scripts/clientBundle.ts  ${P}：同名标签已存在时必须「内容不同才原地写回」——热替换后新标记要用上新样式表`)
+    }
+    if (/querySelector\([^\n]*=== null\) \{/.test(init[0])) {
+      VIOLATIONS.push(`scripts/clientBundle.ts  ${P}：不得回退成「有同名标签就跳过」（旧守卫，issue #161 的根因）`)
+    }
+  }
+
+  // 2：load 钩子经由它生成，不手写。
+  const load = /async load\(virtualId: string\) \{[\s\S]*?\n      \},/.exec(source)
+  if (load === null) {
+    VIOLATIONS.push(`scripts/clientBundle.ts  ${P}：找不到 dsh-css-modules-inline 的 load 钩子`)
+  } else if (!/cssModuleInitSource\(code\.toString\(\), id, /.test(load[0]) || /document\.createElement/.test(load[0])) {
+    VIOLATIONS.push(`scripts/clientBundle.ts  ${P}：load 钩子必须用 cssModuleInitSource 生成初始化语句，不许另写一段注入代码`)
+  }
+
+  // 3：行为测试在场，且执行的是这个函数的产物。
+  let spec = ''
+  try {
+    spec = readFileSync('tests/issue-161-hot-reload-css.spec.ts', 'utf8')
+  } catch {
+    // 读不到 = 文件被删，下面按违规上报，不在这里吞掉。
+  }
+  if (spec === '' || !/import \{ cssModuleInitSource \} from '\.\.\/scripts\/clientBundle\.ts'/.test(spec) || !/new Function\(cssModuleInitSource\(/.test(spec)) {
+    VIOLATIONS.push(`tests/issue-161-hot-reload-css.spec.ts  ${P}：必须执行 cssModuleInitSource 生成的代码来钉住「热替换后样式表更新」`)
+  }
+
+  console.log('[lint] 样式表随热替换更新：注入代码只有一份实现 / 同名标签内容不同才原地写回 / load 钩子经由它生成 / 行为测试在场')
+}
+checkHotReloadCssGuard()
+
 if (VIOLATIONS.length > 0) {
   console.error(`[lint] ${VIOLATIONS.length} 项纪律违规：`)
   for (const v of VIOLATIONS) console.error(`  ${v}`)
   process.exit(1)
 }
-console.log('[lint] 纪律守卫全绿（类型 / 日志 / 空 catch 注释 / CSS parity / 令牌 parity / 字体纪律 / 面板压缩防线 / 费率表 sticky 表头 / 座位浮层 portal / 全局属性与动效作用域 / 通道名可读 / 座位字体 / 侧栏形态四档 / 低谷队列按来源判档 / 中转站额度排除项 / 即时代费条按自定义价重估）')
+console.log('[lint] 纪律守卫全绿（类型 / 日志 / 空 catch 注释 / CSS parity / 令牌 parity / 字体纪律 / 面板压缩防线 / 费率表 sticky 表头 / 座位浮层 portal / 全局属性与动效作用域 / 通道名可读 / 座位字体 / 侧栏形态四档 / 低谷队列按来源判档 / 中转站额度排除项 / 即时代费条按自定义价重估 / 样式表随热替换更新）')

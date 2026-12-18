@@ -13,8 +13,10 @@
  * and resolves externals through the injected require (loader module table —
  * cordis DI entities, no globals, no import map). CSS Modules are compiled by
  * lightningcss inside the bundle: importing `x.module.css` yields the
- * hashed class map, and the css text auto-injects a <style data-plugin="<id>">
- * tag at factory execution (the loader removes plugin-owned tags on unload).
+ * hashed class map, and the css text installs a <style data-plugin-css="<id>/<file>">
+ * tag at factory execution — creating it on a cold boot, or refreshing it in place
+ * when a hot replacement re-executes the factory in the same document (the 0.3.0
+ * loader no longer removes plugin-owned tags, so nothing else would; issue #161).
  * The virtual loader registers each real stylesheet as a watch dependency.
  */
 import { readFile } from 'node:fs/promises'
@@ -271,17 +273,9 @@ function clientConfig(id: string, entry: string): UserConfig {
         // 内容随机重排，client.js 因此次次产生噪声 diff）。按键排序固定输出，产物可复现。
         const sortedExports = Object.entries(cssExports ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
         for (const [local, exp] of sortedExports) classMap[local] = exp.name
-        // One <style data-plugin> per module file; idempotent under re-evaluation.
+        // One <style data-plugin> per module file; refreshed in place under re-evaluation.
         return [
-          `const css = ${JSON.stringify(code.toString())};`,
-          `const tagId = ${JSON.stringify(`${id}/${basename(fileId)}`)};`,
-          'if (typeof document !== \'undefined\' && document.querySelector(\'style[data-plugin-css=\' + JSON.stringify(tagId) + \']\') === null) {',
-          '  const tag = document.createElement(\'style\');',
-          `  tag.dataset.plugin = ${JSON.stringify(id)};`,
-          '  tag.dataset.pluginCss = tagId;',
-          '  tag.textContent = css;',
-          '  document.head.appendChild(tag);',
-          '}',
+          cssModuleInitSource(code.toString(), id, `${id}/${basename(fileId)}`),
           `export default ${JSON.stringify(classMap)};`,
         ].join('\n')
       },
@@ -298,6 +292,47 @@ function clientConfig(id: string, entry: string): UserConfig {
       intro: 'var module = { exports: {} }; var exports = module.exports;',
     },
   }
+}
+
+/**
+ * Statements the virtual CSS module emits before its class-map export: install the
+ * stylesheet once, and refresh it in place when a tag with the same id already exists.
+ *
+ * 本地修改点（issue #161；上游同款预置仍是「有同名标签就跳过」）。宿主应用插件更新的
+ * 默认路径是热替换——`client-hmr` 每 500ms stat 轮询每个 client bundle，文件一变就推
+ * `rebuilt` 帧，页面在同一份 document 里卸载旧 React 树、重新执行新工厂。0.3.0 起
+ * loader 不再追踪插件自注入的 `<style>`（渲染器的 DocumentStyles 只管宿主自己经
+ * `meta().stylesheets` 发出的样式表），旧标签就留在 `<head>` 里；而 CSS Module 的类名
+ * 哈希只由文件路径决定、与内容无关，于是新标记会被上一版的样式表静默套上——版本间
+ * 改过的每条规则都缺失。报告者从 ≤1.8.12 热更新到 1.8.15，旧样式表里没有 #146 的
+ * `.dashboardModal.dashboardModal` 宽度规则，弹窗退回宿主默认的 380px。
+ *
+ * 内容不同才写：同一份样式表被再次求值时不触碰 DOM；原地改文本而非删了重建，
+ * 标签相对宿主样式的先后位置与冷启动一致（#146 的胜负取决于 `<head>` 顺序）。
+ * Exported for `tests/issue-161-hot-reload-css.spec.ts`, which executes this exact
+ * text — the contract lives in the emitted code, not in the bundler around it.
+ * @param css - Minified stylesheet text.
+ * @param id - Plugin id (package name) stamped onto the tag.
+ * @param tagId - Stable per-sheet tag id carried by `data-plugin-css`.
+ * @returns Initializer statements; no `export` (the caller appends the class map).
+ */
+export function cssModuleInitSource(css: string, id: string, tagId: string): string {
+  return [
+    `const css = ${JSON.stringify(css)};`,
+    `const tagId = ${JSON.stringify(tagId)};`,
+    'if (typeof document !== \'undefined\') {',
+    '  const existing = document.querySelector(\'style[data-plugin-css=\' + JSON.stringify(tagId) + \']\');',
+    '  if (existing !== null) {',
+    '    if (existing.textContent !== css) existing.textContent = css;',
+    '  } else {',
+    '    const tag = document.createElement(\'style\');',
+    `    tag.dataset.plugin = ${JSON.stringify(id)};`,
+    '    tag.dataset.pluginCss = tagId;',
+    '    tag.textContent = css;',
+    '    document.head.appendChild(tag);',
+    '  }',
+    '}',
+  ].join('\n')
 }
 
 /** Resolve an emitted JS asset import against its source-tree counterpart. */
