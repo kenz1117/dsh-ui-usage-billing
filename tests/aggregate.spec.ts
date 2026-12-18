@@ -21,8 +21,8 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session/types'
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
 import {
-  aggregateUsage, createUsageAggregator, configFingerprint, dayStamp, foldSession, foldUsage, emptyUsage, workspaceNameOf, hostTimeZone,
-  siteBucketKey, siteOriginOf, siteRefOf, sumSiteBuckets, runLedgerMigrations, FOLD_VERSION, foldSearchCall, DEFAULT_SEARCH_CALL_ESTIMATE_CNY,
+  aggregateUsage, createUsageAggregator, configFingerprint, dayStamp, deserializeFold, foldSession, foldUsage, emptyUsage, workspaceNameOf, hostTimeZone,
+  reconcileLedgerFold, siteBucketKey, siteOriginOf, siteRefOf, sumSiteBuckets, runLedgerMigrations, FOLD_VERSION, foldSearchCall, DEFAULT_SEARCH_CALL_ESTIMATE_CNY,
   DEFAULT_SUBSCRIPTION_PROVIDERS, subParentOf,
   type LedgerMigration, type UsageLedgerDocument, type UsageLedgerSession,
   AGGREGATE_TTL_MS, LEDGER_SAVE_INTERVAL_MS, SESSION_ROW_LIMIT, type UsagePersistence,
@@ -2674,7 +2674,8 @@ describe('subscriptionMatcher by reference (MiniMax key-based exemption)', () =>
 })
 
 describe('subscription planTierTokens tracking', () => {
-  it('records peak and offPeak token buckets for subscription calls while keeping real cost zero', async () => {
+  it('records peak and offPeak token buckets for subscription calls while keeping FOLD_VERSION=24 and real cost zero', async () => {
+    expect(FOLD_VERSION).toBe(24)
     // 2026-12-15 为周二：北京时间 10:00 (UTC 02:00) 为高峰，20:00 (UTC 12:00) 为低谷。
     const peakMs = Date.UTC(2026, 11, 15, 2, 0, 0)
     const offPeakMs = Date.UTC(2026, 11, 15, 12, 0, 0)
@@ -2692,17 +2693,36 @@ describe('subscription planTierTokens tracking', () => {
     expect(stats.total.cost).toBe(0)
     expect(siteCell?.plan).toBe(true)
     expect(siteCell?.cost).toBe(0)
+    // cacheWrite 为 0 时不落键，source 缺省即 exact（减少 usage-stats 载荷）。
+    expect(siteCell?.planTierTokens?.source).toBeUndefined()
     expect(siteCell?.planTierTokens?.peak).toEqual({
-      input: 4_000, output: 200, cacheHit: 3_000, cacheMiss: 1_000, cacheWrite: 0,
+      input: 4_000, output: 200, cacheHit: 3_000, cacheMiss: 1_000,
     })
     expect(siteCell?.planTierTokens?.offPeak).toEqual({
-      input: 7_000, output: 400, cacheHit: 5_000, cacheMiss: 2_000, cacheWrite: 0,
+      input: 7_000, output: 400, cacheHit: 5_000, cacheMiss: 2_000,
     })
-    expect(stats.byTurn?.[0]?.plan).toBe(true)
     expect(stats.byTurn?.[0]?.planSite).toBe('direct:opencode-go')
+    expect('plan' in (stats.byTurn?.[0] ?? {})).toBe(false)
   })
 
-  it('backfills planTierTokens from byTier for legacy deleted subscription ledger rows', async () => {
+  it('omits planSite on mixed cash+subscription turns (cost > 0)', async () => {
+    const peakMs = Date.UTC(2026, 11, 15, 2, 0, 0)
+    const stats = await aggregateUsage(fakePersistence({
+      'mix-s1': [
+        header(1, 'deepseek-v4.1-flash', 'deepseek-official'),
+        message(2, peakMs, { inputTokens: 1_000, outputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0 }),
+        header(3, 'deepseek-v4.1-flash', 'opencode-go'),
+        message(4, peakMs + 1000, { inputTokens: 1_000, outputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0 }),
+      ],
+    }), {
+      resolveRoutes: () => ({ 'deepseek-official': {}, 'opencode-go': {} }),
+    })
+
+    expect(stats.byTurn?.[0]?.cost ?? 0).toBeGreaterThan(0)
+    expect(stats.byTurn?.[0]?.planSite).toBeUndefined()
+  })
+
+  it('backfills planTierTokens with session-ratio source for legacy deleted subscription ledger rows', async () => {
     const fold = legacyFold()
     fold.byModel = {
       flash: { ...emptyUsage(), calls: 2, input: 11_000, output: 600, cacheHit: 8_000, cacheMiss: 3_000, cost: 0 },
@@ -2730,11 +2750,38 @@ describe('subscription planTierTokens tracking', () => {
     const stats = await aggregateUsage(fakePersistence({}), { ledger: store })
     const siteCell = stats.byDayModelsSite?.['2026-12-15']?.flash?.['direct:opencode-go']
     expect(siteCell?.plan).toBe(true)
+    expect(siteCell?.planTierTokens?.source).toBe('session-ratio')
     expect(siteCell?.planTierTokens?.peak).toEqual({
-      input: 11_000, output: 600, cacheHit: 8_000, cacheMiss: 3_000, cacheWrite: 0,
+      input: 11_000, output: 600, cacheHit: 8_000, cacheMiss: 3_000,
     })
     expect(siteCell?.planTierTokens?.offPeak).toBeUndefined()
-    expect(stats.byTurn?.[0]?.plan).toBe(true)
     expect(stats.byTurn?.[0]?.planSite).toBe('direct:opencode-go')
+  })
+
+  it('reconcileLedgerFold returns input untouched when byTier is empty (peakShareRatio is undefined) and no backfill applies', () => {
+    const raw = legacyFold()
+    raw.byModel = {
+      flash: { ...emptyUsage(), calls: 2, input: 1000, output: 200, cacheHit: 0, cacheMiss: 1000, cost: 0 },
+    }
+    raw.byDay = {
+      '2026-12-15': { ...emptyUsage(), calls: 2, input: 1000, output: 200, cacheHit: 0, cacheMiss: 1000, cost: 0 },
+    }
+    raw.byDayModelsSite = {
+      '2026-12-15': {
+        flash: {
+          'direct:opencode-go': { ...emptyUsage(), calls: 2, input: 1000, output: 200, cacheHit: 0, cacheMiss: 1000, cost: 0 },
+        },
+      },
+    }
+    raw.turns = [
+      { turn: 1, model: 'flash', input: 1000, output: 200, cacheHit: 0, cacheMiss: 1000, cost: 0, startedAt: Date.UTC(2026, 11, 15, 2, 0, 0), planSite: 'direct:opencode-go' },
+    ]
+    raw.planCalls = { flash: 2 }
+    raw.planSiteCalls = { '["2026-12-15","flash","direct:opencode-go"]': 2 }
+
+    const input = deserializeFold(raw)
+    const output = reconcileLedgerFold(input, undefined)
+    expect(output).toBe(input)
+    expect(output).toEqual(input)
   })
 })

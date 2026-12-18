@@ -394,12 +394,25 @@ body {
   min-width: 0;
 }
 
-/* 币符+数值横排行（issue #51 修正）：¥ 与数字保持同行 baseline 对齐。 */
+/* 币符+数值横排行（issue #51 修正）：¥ 与数字保持同行 baseline 对齐；开启并列折算时允许括号副金额自然换行不截断。 */
 .triggerValueRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px;
+  column-gap: 4px;
+  row-gap: 1px;
   min-width: 0;
+}
+
+.triggerPlanParen {
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 500;
+  color: var(--ds-blue);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
 }
 
 /* 维度标签（当月）：小灰字。 */
@@ -441,10 +454,9 @@ body {
   color: var(--ds-t-3);
   font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* 币种符号：小号弱化。 */
@@ -2006,6 +2018,25 @@ body {
   gap: 16px;
 }
 
+.sharePlanBlock {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--ds-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sharePlanHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--ds-t-2);
+}
+
 .shareItem {
   display: inline-flex;
   align-items: baseline;
@@ -2340,6 +2371,23 @@ body {
 
 .chartBarPlaceholder {
   fill: color-mix(in srgb, var(--ds-t-2) 30%, transparent);
+}
+
+.chartBarPlan {
+  fill: color-mix(in srgb, var(--ds-blue) 45%, var(--ds-cyan));
+  stroke: var(--ds-blue);
+  stroke-width: 1;
+  stroke-dasharray: 2 1.5;
+}
+
+.chartLegendPlan {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ds-blue) 45%, var(--ds-cyan));
+  border: 1px dashed var(--ds-blue);
 }
 
 .chartLegendLine {
@@ -4405,6 +4453,29 @@ span.bandDot { cursor: default; }
   cursor: not-allowed;
 }
 
+/* 订阅通道多选胶囊：长通道名/站点域名允许自动换行、绝不截断（issue #126 口径）。 */
+.planChannelBtn {
+  flex: 0 1 auto;
+  max-width: 100%;
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-border-l1) 75%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 60%, transparent);
+  color: var(--dsw-alias-label-secondary);
+  padding: 6px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  cursor: pointer;
+}
+
+.planChannelBtnOn {
+  border-color: var(--ds-blue);
+  color: var(--dsw-alias-label-primary);
+  background: color-mix(in srgb, var(--ds-blue) 16%, transparent);
+}
+
 /* 平价消耗胶囊位置行：标签居左、下拉靠右，与开关头部的视觉重心对齐。 */
 .rdoRow {
   display: flex;
@@ -5027,6 +5098,12 @@ span.bandDot { cursor: default; }
   color: var(--ds-t-3);
   font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
+}
+
+.planCompareUnavail {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--ds-t-3);
 }
 
 .setCardHead {

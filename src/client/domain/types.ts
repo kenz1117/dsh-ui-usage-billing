@@ -312,9 +312,7 @@ export interface UsageStats {
     cost: number
     startedAt: number
     endedAt?: number
-    /** 该轮包含订阅套餐调用（实付 cost 为 0 时供按基准折算）。 */
-    plan?: boolean
-    /** 订阅通道桶 key。 */
+    /** 订阅通道桶 key（存在且 cost === 0 时代表订阅轮，供按基准折算）。 */
     planSite?: string
   }[]
   /** 工作区聚合（按 cwd 末级目录）；旧快照可能缺失。 */

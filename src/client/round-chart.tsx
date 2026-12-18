@@ -14,7 +14,6 @@ import { useMemo } from 'react'
 import clsx from 'clsx'
 import type { AnomalyFlag } from './anomaly.ts'
 import css from './UsageBilling.module.css'
-import { zh } from './locales.ts'
 import { convertFromCny, formatMoney, rateChannelOf, tierAt, type CostCurrency } from './pricing.ts'
 
 /** 每轮费用图的一行（TurnUsageRow 的展示子集）。 */
@@ -30,12 +29,8 @@ export interface RoundChartRow {
   cacheMiss: number
   startedAt: number
   endedAt?: number
-  /** 套餐外实付金额（当 `planCost > 0` 时与套餐内拆开展示）。 */
-  cashCost?: number
-  /** 套餐内折算金额。 */
-  planCost?: number
-  /** 该轮包含订阅套餐通道调用。 */
-  plan?: boolean
+  /** 订阅套餐折算金额（仅作并列视觉柱展示，不改动实付 `cost` 与异常检测）。 */
+  planEquivalent?: number
   /** 订阅通道桶 key。 */
   planSite?: string
 }
@@ -76,7 +71,7 @@ export function RoundCostChart({ rounds, flags, currency, t, planLabels }: {
   flags: readonly AnomalyFlag[]
   currency: CostCurrency
   t: (key: 'model' | 'costAbbr' | 'roundsUnit') => string
-  planLabels?: { parenBoth: string; parenOnly: string; legend?: string }
+  planLabels: { equivParen: string; legend: string }
 }): React.ReactNode {
   // 窗口口径：展示**最新** N 轮、且最新的在右边（升序）。
   // 服务端 byTurn 是倒序（最新在前）——此前直接 slice(-N) 取到的是「最近 200 轮里
@@ -86,39 +81,39 @@ export function RoundCostChart({ rounds, flags, currency, t, planLabels }: {
     return ascending.slice(-DISPLAY_LIMIT)
   }, [rounds])
   const flagKey = useMemo(() => new Set(flags.map(flag => `${flag.sessionId}:${flag.turn}`)), [flags])
-  const maxCost = useMemo(() => Math.max(0.0001, ...visible.map(round => round.cost)), [visible])
-  const hasAnyPlan = useMemo(() => visible.some(round => (round.planCost ?? 0) > 0), [visible])
+  const maxCost = useMemo(() => Math.max(0.0001, ...visible.map(round => Math.max(round.cost, round.planEquivalent ?? 0))), [visible])
+  const hasAnyPlan = useMemo(() => visible.some(round => round.cost === 0 && (round.planEquivalent ?? 0) > 0), [visible])
   if (visible.length === 0) return <div className={css.roundsEmpty}>{t('model')} —</div>
   const money = (cny: number): string => formatMoney(convertFromCny(cny, currency), currency)
-  const pLabels = planLabels ?? { parenBoth: zh.planSplitParenBoth, parenOnly: zh.planSplitParenOnly }
 
   return (
     <div className={css.rounds}>
       <div className={css.roundsBars} role="img" aria-label="cost per turn">
         {visible.map((round) => {
           const flagged = flagKey.has(`${round.sessionId}:${round.turn}`)
-          const isPlan = (round.planCost ?? 0) > 0
-          const cash = round.cashCost ?? 0
-          const height = Math.max(1, (round.cost / maxCost) * 100)
+          const equiv = round.planEquivalent ?? 0
+          const isPlanBar = round.cost === 0 && equiv > 0
+          const barValue = isPlanBar ? equiv : round.cost
+          const height = Math.max(1, (barValue / maxCost) * 100)
           // 该轮起始时刻落在峰时/平价的背景色带（峰=琥珀、平价=中性）。峰谷窗
           // 只对 DeepSeek 按量模型有意义——延迟档（Gemini）与平价模型的轮次
           // 不套北京窗口着色，避免暗示不存在的时间窗计费（与 rateChannelOf
           // 「峰谷提示严格跟随实际计费通道」同口径）。
           const peak = rateChannelOf(round.model, false) === 'deepseek-metered' && (round.scheduleTier ?? tierAt(round.startedAt)) === 'peak'
-          const planNote = isPlan
-            ? (cash > 0
-              ? pLabels.parenBoth.replace('{cash}', money(cash)).replace('{plan}', money(round.planCost ?? 0))
-              : pLabels.parenOnly)
+          const planNote = equiv > 0
+            ? planLabels.equivParen.replace('{plan}', money(equiv))
             : ''
           return (
             <div key={`${round.sessionId}:${round.turn}`} className={clsx(css.roundsBarCol, peak ? css.roundsBarColPeak : css.roundsBarColOff)}>
               {/* 每根柱子顶部的费用数字：随柱高定位（bottom = height%），紧贴各自柱顶上方。 */}
-              <span className={clsx(css.roundsBarLabel, isPlan && css.roundsBarLabelPlan)} style={{ bottom: `${height}%` }}>{money(round.cost)}</span>
+              <span className={clsx(css.roundsBarLabel, isPlanBar && css.roundsBarLabelPlan)} style={{ bottom: `${height}%` }}>
+                {isPlanBar ? `~${money(equiv)}` : money(round.cost)}
+              </span>
               <div className={css.roundsBarWrap}>
                 <div
-                  className={flagged ? css.roundsBarFlagged : (isPlan && cash <= 0 ? css.roundsBarPlan : css.roundsBar)}
+                  className={flagged ? css.roundsBarFlagged : (isPlanBar ? css.roundsBarPlan : css.roundsBar)}
                   style={{ height: `${height}%` }}
-                  data-testid="round-bar"
+                  data-testid={isPlanBar ? 'round-bar-plan' : 'round-bar'}
                   title={`${t('model')} ${round.model} · ${money(round.cost)}${planNote} · ${dateTime(round.startedAt)}${round.endedAt !== undefined ? ` → ${clock(round.endedAt)} (${duration(round.endedAt - round.startedAt)})` : ''}`}
                 >
                   {flagged && <span className={css.roundsFlagMark} aria-hidden="true" />}
@@ -130,8 +125,8 @@ export function RoundCostChart({ rounds, flags, currency, t, planLabels }: {
       </div>
       <div className={css.roundsAxis}>
         <span>{t('costAbbr')} {money(maxCost)}</span>
-        {hasAnyPlan && pLabels.legend !== undefined && (
-          <span className={css.roundsPlanLegend} data-testid="rounds-plan-legend">{pLabels.legend}</span>
+        {hasAnyPlan && (
+          <span className={css.roundsPlanLegend} data-testid="rounds-plan-legend">{planLabels.legend}</span>
         )}
         <span>{visible.length} {t('roundsUnit')}</span>
       </div>

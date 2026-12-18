@@ -1191,7 +1191,7 @@ export function computeCostAt(
     ? FLASH_REPRICED_OFFPEAK[entry.key]
     : undefined
   if (repriced !== undefined) {
-    const tier = tierOverride ?? (timeMs < WEEKEND_OFFPEAK_START_MS ? tariffV1At(timeMs) : tierAt(timeMs))
+    const tier = tierOverride ?? effectiveTierAt(timeMs)
     const band = tier === 'peak'
       ? { input: repriced.input * 2, cacheHit: repriced.cacheHit * 2, output: repriced.output * 2 }
       : repriced
@@ -1207,7 +1207,7 @@ export function computeCostAt(
     return peak * peakShare + off * (1 - peakShare)
   }
   // 档位判定按事件时刻分段适用规则：v1 窗口不豁免周末，分界起周末全谷。
-  const tier = tierOverride ?? (timeMs < WEEKEND_OFFPEAK_START_MS ? tariffV1At(timeMs) : tierAt(timeMs))
+  const tier = tierOverride ?? effectiveTierAt(timeMs)
   const band = tier === 'peak' ? priced.price : priced.price.offPeak
   return priceBandCost(band, buckets, priced.price.currency)
 }
@@ -1287,6 +1287,15 @@ export function localDayStamp(time = Date.now()): string {
   const date = new Date(time)
   const pad = (n: number): string => String(n).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+/** 取宿主本地日期戳内北京时间 `beijingHour`:00 的毫秒时间戳（无效日期返回 NaN）。 */
+export function dayProbeMs(day: string, beijingHour: number): number {
+  const start = new Date(`${day}T00:00:00`).getTime()
+  if (!Number.isFinite(start)) return Number.NaN
+  const period = 86_400_000
+  const phase = (beijingHour - 8) * 3_600_000
+  return phase + Math.ceil((start - phase) / period) * period
 }
 
 /** Format a large token count with B/M/K suffix. */

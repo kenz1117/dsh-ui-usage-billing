@@ -88,6 +88,7 @@ import {
   type UserPriceMap,
 } from './usage-billing-settings.ts'
 import {
+  emptyPlanEstimateSummary,
   pricePlanTurn,
   sumPlanRange,
   summarizePlanEstimates,
@@ -298,10 +299,9 @@ function UsageBillingTrigger(
     budgetPressure: 'none' | 'warn' | 'over'
     /** 取数失败原因（issue #119）：非空时速览卡显示「读取失败」而不是一片 0。 */
     statsError?: string
-    /** 订阅套餐折算偏好与汇总（仅启用时注入到触发卡与速览窗展示）。 */
+    /** 订阅套餐折算偏好与汇总（仅启用时展示，绝不改写主数字）。 */
     planEstimatePrefs: PlanEstimatePrefs
     planSummary: PlanEstimateSummary
-    cashCosts: { today: number; week: number; month: number }
   },
 ): React.ReactNode {
   // 币种跟随仪表盘选择：与 heatmap / round-chart / TrendChart 同一句式，先换算再格式化。
@@ -309,18 +309,13 @@ function UsageBillingTrigger(
   const {
     wide, t, onOpen, monthCost, todayCost, weekCost, days, vendorStatus, dash,
     floatPrefs, subscriptions, cardPrefs, monthTokens, todayTokens, weekTokens, budgetPressure, deltaPct = 0,
-    statsError, planEstimatePrefs, planSummary, cashCosts,
+    statsError, planEstimatePrefs, planSummary,
   } = props
   const activePlanSpan = cardPrefs.span === 'day'
     ? planSummary.today
     : cardPrefs.span === 'week'
       ? planSummary.week
       : planSummary.month
-  const activeCashSpan = cardPrefs.span === 'day'
-    ? cashCosts.today
-    : cardPrefs.span === 'week'
-      ? cashCosts.week
-      : cashCosts.month
   const showPlanOnCard = planEstimatePrefs.enabled && !cardPrefs.metric.startsWith('tokens') && activePlanSpan.total > 0
   const planBenchmarkShort = t(PLAN_BENCHMARK_LABEL_KEYS[planEstimatePrefs.benchmark].short)
 
@@ -448,7 +443,8 @@ function UsageBillingTrigger(
         ? ` · ${t('cardModeFullSqueezeHint', { count: lane.neighbors })}`
         : ''
     : ''
-  const triggerTitle = `${t('title')} · ${money(cardPrefs.span === 'day' ? todayCost : cardPrefs.span === 'week' ? weekCost : monthCost)}${statsError === undefined ? '' : ` · ${t('statsLoadFailed')}`}${laneHint}`
+  const spanRealCost = cardPrefs.span === 'day' ? todayCost : cardPrefs.span === 'week' ? weekCost : monthCost
+  const triggerTitle = `${t('title')} · ${money(spanRealCost)}${showPlanOnCard ? t('planCardParen').replace('{plan}', money(activePlanSpan.total)) : ''}${statsError === undefined ? '' : ` · ${t('statsLoadFailed')}`}${laneHint}`
 
   // 完全隐藏只移除视觉入口，面板与后台统计继续挂载；无 /usage 时父组件已降级。
   if (cardPrefs.mode === 'hidden') return null
@@ -552,7 +548,7 @@ function UsageBillingTrigger(
               </span>
               {showPlanOnCard && (
                 <span className={css.triggerPlanBadge} data-testid="billing-trigger-plan-badge">
-                  {t(activeCashSpan > 0 ? 'planQuotaMixedBadge' : 'planQuotaBadge')}
+                  {t('planQuotaBadge')}
                 </span>
               )}
             </span>
@@ -568,18 +564,23 @@ function UsageBillingTrigger(
               return tokenView ? (
                 <span className={css.triggerMetric} data-testid="billing-trigger-span-tokens">{formatTokens(spanValue)}</span>
               ) : (
-                /* 币符与数值同行（issue #51 修正）：column 布局下需显式包横排行，
-                   否则 ¥ 与数字被拆成两行堆叠。 */
+                /* 币符与数值同行（issue #51 修正）：实付保持原主数字，套餐折算按当前币种汇率换算后括号并列展示。 */
                 <>
                   <span className={css.triggerValueRow}>
                     <span className={css.triggerYen} aria-hidden="true">{money(spanValue).charAt(0)}</span>
                     <span className={css.triggerMetric} data-testid="billing-trigger-span-money">{money(spanValue).slice(1)}</span>
+                    {showPlanOnCard && (
+                      <span className={css.triggerPlanParen} data-testid="billing-trigger-plan-equiv">
+                        {t('planCardParen').replace('{plan}', money(activePlanSpan.total))}
+                      </span>
+                    )}
                   </span>
                   {showPlanOnCard && (
                     <span className={css.triggerPlanSub} data-testid="billing-trigger-plan-sub">
-                      {activeCashSpan > 0
-                        ? `${t('planSplitBothShort').replace('{cash}', money(activeCashSpan)).replace('{plan}', money(activePlanSpan.total))} · ${planBenchmarkShort}`
-                        : `${planBenchmarkShort} · ${t('planPeakOffShort').replace('{peak}', money(activePlanSpan.peak)).replace('{offPeak}', money(activePlanSpan.offPeak))}`}
+                      {planBenchmarkShort}
+                      {planSummary.hasTierSplit && activePlanSpan.peak + activePlanSpan.offPeak > 0
+                        ? ` · ${t('planPeakOffShort').replace('{peak}', money(activePlanSpan.peak)).replace('{offPeak}', money(activePlanSpan.offPeak))}`
+                        : ''}
                     </span>
                   )}
                   {/* 涨跌徽章：设置里「今日环比」开关（issue #93）+ 非 zero delta 才显示 */}
@@ -701,13 +702,13 @@ function UsageBillingTrigger(
                 </span>
                 <span className={css.popPlanRow}>
                   {t('planPopCashLine')
-                    .replace('{cash}', money(cashCosts.today))
+                    .replace('{cash}', money(todayCost))
                     .replace('{plan}', money(planSummary.today.total))}
                 </span>
                 <span className={css.popPlanMeta}>
-                  {t('planPeakOffShort')
-                    .replace('{peak}', money(planSummary.today.peak))
-                    .replace('{offPeak}', money(planSummary.today.offPeak))}
+                  {planSummary.hasTierSplit && planSummary.today.peak + planSummary.today.offPeak > 0
+                    ? `${t('planPeakOffShort').replace('{peak}', money(planSummary.today.peak)).replace('{offPeak}', money(planSummary.today.offPeak))}${planSummary.today.precision !== 'exact' ? ` · ${t(planSummary.today.precision === 'session-ratio' ? 'planPrecisionSessionRatio' : 'planPrecisionApprox')}` : ''}`
+                    : t('planBenchmarkFlatRate')}
                 </span>
               </span>
             )}
@@ -1630,7 +1631,7 @@ function BillingDashboard({
   const unitMoney = (price: number, native: 'CNY' | 'USD'): string =>
     price === 0 ? t('free') : formatUnitPrice(convertUnitPrice(price, native, currency, rateInfo.rate), currency === 'usd' ? 'USD' : currency === 'eur' ? 'EUR' : 'CNY')
 
-  // 开启订阅折算时，每轮图表把免费订阅轮按起始时刻折算为等价按量费用，并与按量实付区分标注。
+  // 开启并列订阅折算时，只给免费订阅轮附带独立 `planEquivalent` 视觉柱；实付 `cost` 与 `flagAnomalies` 严格隔离，永不掺入估算。
   const displayTurns: readonly RoundChartRow[] = useMemo(() => {
     if (!planEstimatePrefs.enabled) return turns
     return turns.map((turn) => {
@@ -1638,38 +1639,35 @@ function BillingDashboard({
       if (!isPlan || planCost <= 0) return turn
       return {
         ...turn,
-        cost: turn.cost + planCost,
-        cashCost: turn.cost,
-        planCost,
-        plan: true,
+        planEquivalent: planCost,
       }
     })
   }, [turns, stats, planEstimatePrefs])
 
-  // 每轮成本异常标记：按起始时间升序传给 flagAnomalies（最近的在末尾）。
+  // 每轮成本异常标记严格只吃原始实付轮次（turns），按起始时间升序传给 flagAnomalies。
   const roundFlags: AnomalyFlag[] = useMemo(
-    () => flagAnomalies([...displayTurns].reverse()),
-    [displayTurns],
+    () => flagAnomalies([...turns].reverse()),
+    [turns],
   )
 
-  // 峰谷费用分摊：服务端全量逐调用判档的 byTier（1.0.8 起）；开启订阅折算后叠加套餐按实际时刻分出的峰/谷金额。
-  const planPeak = planEstimatePrefs.enabled ? planSummary.all.peak : 0
-  const planOffPeak = planEstimatePrefs.enabled ? planSummary.all.offPeak : 0
+  // 峰谷费用分摊：严格保留服务端全量逐调用实付口径（byTier）；开启订阅折算时在趋势图下独立一行并列展示。
   const peakShare = {
-    peak: (stats.byTier?.peak.cost ?? 0) + planPeak,
-    offPeak: (stats.byTier?.offPeak.cost ?? 0) + planOffPeak,
+    peak: stats.byTier?.peak.cost ?? 0,
+    offPeak: stats.byTier?.offPeak.cost ?? 0,
   }
 
-  // 挪谷省钱额：峰时费用若全部按低谷单价计，可省下的金额；官方分档按峰时折半或按套餐实算省额。
-  const offPeakSavings = ((stats.byTier?.peak.cost ?? 0) / 2) + (planEstimatePrefs.enabled ? planSummary.all.peakSavings : 0)
+  // 挪谷省钱额：峰时实付费用若全部按低谷单价计，可省下的实付金额。
+  const offPeakSavings = (stats.byTier?.peak.cost ?? 0) / 2
 
-  // 设置页四口径实时横向对比：基于同一份 stats 与当前通道筛选，切基准前即可并排预览金额。
+  // 设置页四口径实时横向对比：仅在功能开启且设置页可见时计算，关闭或未看设置页零开销。
   const planCompareSummaries = useMemo(
-    () => PLAN_BENCHMARK_IDS.map(id => ({
-      id,
-      summary: summarizePlanEstimates(stats, { benchmark: id, sites: planEstimatePrefs.sites }, localDayStamp()),
-    })),
-    [stats, planEstimatePrefs.sites, planSummary],
+    () => (!planEstimatePrefs.enabled || (tab !== 'settings' && !embeddedSettings)
+      ? []
+      : PLAN_BENCHMARK_IDS.map(id => ({
+        id,
+        summary: summarizePlanEstimates(stats, { benchmark: id, sites: planEstimatePrefs.sites }, localDayStamp()),
+      }))),
+    [stats, planEstimatePrefs.enabled, planEstimatePrefs.sites, tab, embeddedSettings, planSummary],
   )
 
   // A1: 日均消耗（最近 7 天）——余额列据此估算可用天数；无消耗记录时 0（不显示天数）。
@@ -1736,7 +1734,6 @@ function BillingDashboard({
   const yearPrefix = today.slice(0, 4)
   const monthCost = dates.reduce((sum, d) => sum + (d.startsWith(monthPrefix) ? (byDay[d]?.cost ?? 0) : 0), 0)
   const yearCost = dates.reduce((sum, d) => sum + (d.startsWith(yearPrefix) ? (byDay[d]?.cost ?? 0) : 0), 0)
-  const heroYearCost = planEstimatePrefs.enabled ? yearCost + planSummary.year.total : yearCost
 
   // 本月预计总花费（forecast）：按本月已有记录的平均日消耗 × 本月天数外推的
   // 按量部分 + 各订阅套餐（code 计划）的月度订阅费（dsh-spend 双口径：订阅制
@@ -1778,29 +1775,28 @@ function BillingDashboard({
   }, [trendDays])
   const latestDate = trendDates.at(-1) ?? today
 
-  // 热力图输入：按日指标（YYYY-MM-DD → 数值）。开启订阅折算且看费用时叠加套餐内折算并保留外/内分账。
+  // 热力图输入：按日指标（YYYY-MM-DD → 实付金额或 Token）；订阅折算金额仅随 planEquivalent 供悬停并列展示，不改变色阶与合计。
   const heatmapDays: HeatmapDay[] = useMemo(
     () => Object.entries(byDay).map(([date, day]) => {
       if (heatmapMetric === 'tokens') return { date, value: dayTokensOf(day) }
       const planVal = planEstimatePrefs.enabled ? (planSummary.byDay[date]?.total ?? 0) : 0
       return {
         date,
-        value: day.cost + planVal,
-        ...(planVal > 0 ? { cashValue: day.cost, planValue: planVal } : {}),
+        value: day.cost,
+        ...(planVal > 0 ? { planEquivalent: planVal } : {}),
       }
     }),
     [byDay, heatmapMetric, planEstimatePrefs.enabled, planSummary.byDay],
   )
-  // 区间合计：当前口径下全部有值日的总和（面板摘要展示，截图时的主数字）。
+  // 区间合计：当前口径下全部有值日的实付总和；折算额单独合计供并列括号标注。
   const heatmapTotal = useMemo(() => heatmapDays.reduce((sum, day) => sum + day.value, 0), [heatmapDays])
-  const heatmapCashTotal = useMemo(() => heatmapDays.reduce((sum, day) => sum + (day.cashValue ?? day.value), 0), [heatmapDays])
-  const heatmapPlanTotal = useMemo(() => heatmapDays.reduce((sum, day) => sum + (day.planValue ?? 0), 0), [heatmapDays])
+  const heatmapPlanTotal = useMemo(() => heatmapDays.reduce((sum, day) => sum + (day.planEquivalent ?? 0), 0), [heatmapDays])
   // 活跃天数（有调用记录的天数）与连续使用天数（从今天往前连续的活跃日）。
   const activeDays = activeDaysOf(byDay)
   const streakDays = streakDaysOf(byDay)
 
-  // Trend series for the SVG chart: each day's total plus its per-model cost
-  // breakdown (byDayModels feeds the stacked columns; absent → single-color).
+  // Trend series for the SVG chart: real daily spend by model stays strictly untouched,
+  // while enabled subscription equivalent rides alongside in `planEquivalent` / `planByModel`.
   const trend: TrendPoint[] = useMemo(
     () => trendDates.map((date) => {
       const modelMap: Record<string, number> = {}
@@ -1811,21 +1807,16 @@ function BillingDashboard({
         }
       }
       const planModels = planEstimatePrefs.enabled ? planSummary.byDayModel[date] : undefined
-      if (planModels !== undefined) {
-        for (const [key, value] of Object.entries(planModels)) {
-          if (value > 0) modelMap[key] = (modelMap[key] ?? 0) + value
-        }
-      }
       const day = byDay[date]
       const cashCost = day?.cost ?? 0
-      const planCost = planEstimatePrefs.enabled ? (planSummary.byDay[date]?.total ?? 0) : 0
+      const planEquiv = planEstimatePrefs.enabled ? (planSummary.byDay[date]?.total ?? 0) : 0
       return {
         date,
-        cost: cashCost + planCost,
+        cost: cashCost,
         calls: day?.calls ?? 0,
         byModel: modelMap,
-        ...(planCost > 0 ? { cashCost, planCost } : {}),
-        ...(planModels !== undefined && planCost > 0 ? { planByModel: planModels } : {}),
+        ...(planEquiv > 0 ? { planEquivalent: planEquiv } : {}),
+        ...(planModels !== undefined && planEquiv > 0 ? { planByModel: planModels } : {}),
         tokens: day === undefined ? 0 : dayTokensOf(day),
       }
     }),
@@ -2200,18 +2191,14 @@ function BillingDashboard({
     [modelRows],
   )
 
-  // Range summary for the hero delta.
+  // Range summary for Hero parallel plan annotation; deltas & Hero headline remain strictly real spend.
   const kpiPlan = useMemo(
-    () => sumPlanRange(planSummary, today, kpiRange, kpiCustomRange),
-    [planSummary, today, kpiRange, kpiCustomRange],
+    () => (planEstimatePrefs.enabled ? sumPlanRange(planSummary, today, kpiRange, kpiCustomRange) : { total: 0, peak: 0, offPeak: 0, precision: 'exact' as const }),
+    [planEstimatePrefs.enabled, planSummary, today, kpiRange, kpiCustomRange],
   )
   const heroCashCost = kpiAgg.cost
-  const heroRangeCost = planEstimatePrefs.enabled ? heroCashCost + kpiPlan.total : heroCashCost
   const prevDayCost = trend.length >= 2 ? (trend.at(-2)?.cost ?? 0) : 0
-  const heroTodayCost = planEstimatePrefs.enabled ? todayCost + planSummary.today.total : todayCost
-  // trend[-2] 已在开启订阅折算时叠加 planCost，无需再加 yesterday.total。
-  const heroPrevDayCost = prevDayCost
-  const deltaPct = heroPrevDayCost > 0 ? ((heroTodayCost - heroPrevDayCost) / heroPrevDayCost) * 100 : 0
+  const deltaPct = prevDayCost > 0 ? ((todayCost - prevDayCost) / prevDayCost) * 100 : 0
   const planBenchmarkShort = t(PLAN_BENCHMARK_LABEL_KEYS[planEstimatePrefs.benchmark].short)
 
   const dashboard = (
@@ -2407,7 +2394,7 @@ function BillingDashboard({
                         <>
                           {' '}
                           <span className={css.triggerPlanBadge} data-testid="billing-hero-range-plan-badge">
-                            {t(heroCashCost > 0 ? 'planQuotaMixedBadge' : 'planQuotaBadge')}
+                            {t('planQuotaBadge')}
                           </span>
                         </>
                       )}
@@ -2415,7 +2402,7 @@ function BillingDashboard({
                     <div className={css.heroReadout}>
                       <span className={css.heroCurrency} aria-hidden="true">{currencySymbol}</span>
                       <span className={css.heroValue} data-testid="billing-hero-range-value">
-                        {money(heroRangeCost).slice(1)}
+                        {money(heroCashCost).slice(1)}
                       </span>
                     </div>
                     <span className={css.heroMeta}>
@@ -2427,10 +2414,10 @@ function BillingDashboard({
                       )}
                       {planEstimatePrefs.enabled && kpiPlan.total > 0 && (
                         <span className={css.heroPlanSplit} data-testid="billing-hero-plan-split">
-                          {heroCashCost > 0
-                            ? t('planSplitParenBoth').replace('{cash}', money(heroCashCost)).replace('{plan}', money(kpiPlan.total))
-                            : t('planSplitParenOnly')}
-                          {' · '}{planBenchmarkShort}
+                          {t('planEquivShort').replace('{plan}', money(kpiPlan.total))} · {planBenchmarkShort}
+                          {planSummary.hasTierSplit && kpiPlan.precision !== 'exact'
+                            ? ` · ${t(kpiPlan.precision === 'session-ratio' ? 'planPrecisionSessionRatio' : 'planPrecisionApprox')}`
+                            : ''}
                         </span>
                       )}
                     </span>
@@ -2482,11 +2469,11 @@ function BillingDashboard({
                       {t('yearCost')}
                     </span>
                     <span className={css.heroSideValue}>
-                      {money(heroYearCost)}
+                      {money(yearCost)}
                     </span>
                     {planEstimatePrefs.enabled && planSummary.year.total > 0 && (
                       <span className={css.heroPlanSub} data-testid="billing-year-plan-sub">
-                        {t('planSplitBoth').replace('{cash}', money(yearCost)).replace('{plan}', money(planSummary.year.total))}
+                        {t('planEquivShort').replace('{plan}', money(planSummary.year.total))}
                       </span>
                     )}
                   </div>
@@ -2497,22 +2484,23 @@ function BillingDashboard({
                         <>
                           {' '}
                           <span className={css.triggerPlanBadge} data-testid="billing-hero-plan-badge">
-                            {t(todayCost > 0 ? 'planQuotaMixedBadge' : 'planQuotaBadge')}
+                            {t('planQuotaBadge')}
                           </span>
                         </>
                       )}
                     </span>
                     <span className={css.heroSideValue}>
-                      {money(heroTodayCost)}
+                      {money(todayCost)}
                       <span className={clsx(css.delta, deltaPct >= 0 ? css.deltaUp : css.deltaDown)}>
                         {deltaPct >= 0 ? '▲' : '▼'} {Math.abs(deltaPct).toFixed(1)}%
                       </span>
                     </span>
                     {planEstimatePrefs.enabled && planSummary.today.total > 0 && (
                       <span className={css.heroPlanSub} data-testid="billing-hero-plan-sub">
-                        {todayCost > 0
-                          ? `${t('planSplitBothShort').replace('{cash}', money(todayCost)).replace('{plan}', money(planSummary.today.total))} · ${planBenchmarkShort}`
-                          : `${planBenchmarkShort} · ${t('planPeakOffShort').replace('{peak}', money(planSummary.today.peak)).replace('{offPeak}', money(planSummary.today.offPeak))}`}
+                        {t('planEquivShort').replace('{plan}', money(planSummary.today.total))} · {planBenchmarkShort}
+                        {planSummary.hasTierSplit && planSummary.today.peak + planSummary.today.offPeak > 0
+                          ? ` · ${t('planPeakOffShort').replace('{peak}', money(planSummary.today.peak)).replace('{offPeak}', money(planSummary.today.offPeak))}`
+                          : ''}
                       </span>
                     )}
                   </div>
@@ -2675,7 +2663,7 @@ function BillingDashboard({
                     const todayKey = localDayStamp()
                     const todayIdx = days.indexOf(todayKey)
                     const at = (arr: readonly number[], i: number): number => arr[i] ?? 0
-                    const seriesCost = days.map(d => (byDay[d]?.cost ?? 0) + (planEstimatePrefs.enabled ? (planSummary.byDay[d]?.total ?? 0) : 0))
+                    const seriesCost = days.map(d => byDay[d]?.cost ?? 0)
                     const seriesCalls = days.map(d => byDay[d]?.calls ?? 0)
                     const seriesTokens = days.map(d => {
                       const row = byDay[d]
@@ -2754,17 +2742,17 @@ function BillingDashboard({
                             </Tooltip>
                             {planEstimatePrefs.enabled && kpiPlan.total > 0 && (
                               <span className={css.kpiPlanBadge} data-testid="billing-kpi-avg-plan-badge">
-                                {t(heroCashCost > 0 ? 'planQuotaMixedBadge' : 'planSplitOnlyShort')}
+                                {t('planQuotaBadge')}
                               </span>
                             )}
                             {renderDelta(deltaCost)}
                           </div>
-                          <span className={css.kpiValue}>{money(kpiAgg.calls > 0 ? heroRangeCost / kpiAgg.calls : 0)}</span>
+                          <span className={css.kpiValue}>{money(kpiAgg.calls > 0 ? heroCashCost / kpiAgg.calls : 0)}</span>
                           <div className={css.kpiSpark}>{renderSpark(seriesCost, 'var(--ds-blue)')}</div>
                           <span className={css.kpiDetail}>
                             {t('calls')} {kpiAgg.calls.toLocaleString()}
                             {planEstimatePrefs.enabled && kpiPlan.total > 0 && (
-                              <> · {t('planSplitBothShort').replace('{cash}', money(heroCashCost)).replace('{plan}', money(kpiPlan.total))}</>
+                              <> · {t('planEquivShort').replace('{plan}', money(kpiPlan.total))}</>
                             )}
                           </span>
                         </div>
@@ -2855,9 +2843,7 @@ function BillingDashboard({
                   <span className={css.panelHint} data-testid="billing-heatmap-summary">
                     {t('heatmapTotal')} {heatmapMetric === 'tokens' ? formatTokens(heatmapTotal) : money(heatmapTotal)}
                     {heatmapMetric === 'cost' && planEstimatePrefs.enabled && heatmapPlanTotal > 0 && (
-                      heatmapCashTotal > 0
-                        ? t('planSplitParenBoth').replace('{cash}', money(heatmapCashTotal)).replace('{plan}', money(heatmapPlanTotal))
-                        : t('planSplitParenOnly')
+                      t('planEquivParen').replace('{plan}', money(heatmapPlanTotal))
                     )}
                     {' · '}{t('activeDays')} {activeDays} · {t('streakDays')} {streakDays}
                   </span>
@@ -2868,7 +2854,7 @@ function BillingDashboard({
                   t={t}
                   range={heatmapRange}
                   unit={heatmapMetric}
-                  planLabels={{ parenBoth: t('planSplitParenBoth'), parenOnly: t('planSplitParenOnly') }}
+                  planLabels={{ equivParen: t('planEquivParen') }}
                 />
               </section>
             </div>
@@ -3618,88 +3604,112 @@ function BillingDashboard({
                         </button>
                       </div>
                     </div>
-                    <div className={css.ctlRow}>
-                      <span className={css.ctlLabel}>{t('planEstimateBenchmark')}</span>
-                      <div className={css.ctlGroup} data-testid="billing-plan-benchmark">
-                        {PLAN_BENCHMARK_IDS.map((id) => (
-                          <button
-                            key={id}
-                            type="button"
-                            className={clsx(css.floatModeBtn, planEstimatePrefs.benchmark === id && css.floatModeBtnOn)}
-                            data-testid={`billing-plan-benchmark-${id}`}
-                            aria-pressed={planEstimatePrefs.benchmark === id}
-                            onClick={() => onPlanEstimatePrefs({ ...planEstimatePrefs, benchmark: id })}
-                          >
-                            {t(PLAN_BENCHMARK_LABEL_KEYS[id].full)}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div className={css.planCompareWrap} data-testid="billing-plan-compare">
-                      <span className={css.planCompareHead}>{t('planEstimateCompareToday')}</span>
-                      <div className={css.planCompareGrid}>
-                        {planCompareSummaries.map(({ id, summary }) => (
-                          <button
-                            key={id}
-                            type="button"
-                            className={clsx(css.planCompareCard, planEstimatePrefs.benchmark === id && css.planCompareCardActive)}
-                            data-testid={`billing-plan-compare-${id}`}
-                            onClick={() => onPlanEstimatePrefs({ ...planEstimatePrefs, benchmark: id })}
-                          >
-                            <span className={css.planCompareName}>{t(PLAN_BENCHMARK_LABEL_KEYS[id].short)}</span>
-                            <span className={css.planCompareToday}>{money(summary.today.total)}</span>
-                            <span className={css.planCompareMeta}>
-                              {t('planPeakOffShort').replace('{peak}', money(summary.today.peak)).replace('{offPeak}', money(summary.today.offPeak))}
-                            </span>
-                            <span className={css.planCompareMeta}>
-                              {t('planEstimateCompareAll')} {money(summary.all.total)}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    {planSummary.fallbackModels.length > 0 && (
-                      <p className={css.setCardDesc} data-testid="billing-plan-fallback-hint">
-                        {t('planEstimateFallbackHint').replace('{models}', planSummary.fallbackModels.join(language === 'zh' ? '、' : ', '))}
-                      </p>
-                    )}
-                    <div className={css.ctlRow}>
-                      <span className={css.ctlLabel}>{t('planEstimateChannels')}</span>
-                      <div className={css.ctlGroup} data-testid="billing-plan-channels">
-                        <button
-                          type="button"
-                          className={clsx(css.floatModeBtn, planEstimatePrefs.sites.length === 0 && css.floatModeBtnOn)}
-                          data-testid="billing-plan-channel-all"
-                          aria-pressed={planEstimatePrefs.sites.length === 0}
-                          onClick={() => onPlanEstimatePrefs({ ...planEstimatePrefs, sites: [] })}
-                        >
-                          {t('planEstimateAllChannels')}
-                        </button>
-                        {planSummary.availableSites.map((siteKey) => {
-                          const selected = planEstimatePrefs.sites.includes(siteKey)
-                          return (
-                            <button
-                              key={siteKey}
-                              type="button"
-                              className={clsx(css.floatModeBtn, selected && css.floatModeBtnOn)}
-                              data-testid={`billing-plan-channel-${siteKey}`}
-                              aria-pressed={selected}
-                              onClick={() => onPlanEstimatePrefs({
-                                ...planEstimatePrefs,
-                                sites: selected
-                                  ? planEstimatePrefs.sites.filter(item => item !== siteKey)
-                                  : [...planEstimatePrefs.sites, siteKey],
-                              })}
-                            >
-                              {channelNameOf(siteKey)}
-                            </button>
-                          )
-                        })}
-                        {planSummary.availableSites.length === 0 && (
-                          <span className={css.setCardDesc}>{t('planEstimateNoChannels')}</span>
+                    {planEstimatePrefs.enabled && (
+                      <>
+                        <div className={css.ctlRow}>
+                          <span className={css.ctlLabel}>{t('planEstimateBenchmark')}</span>
+                          <div className={css.ctlGroup} data-testid="billing-plan-benchmark">
+                            {PLAN_BENCHMARK_IDS.map((id) => (
+                              <button
+                                key={id}
+                                type="button"
+                                className={clsx(css.floatModeBtn, planEstimatePrefs.benchmark === id && css.floatModeBtnOn)}
+                                data-testid={`billing-plan-benchmark-${id}`}
+                                aria-pressed={planEstimatePrefs.benchmark === id}
+                                onClick={() => onPlanEstimatePrefs({ ...planEstimatePrefs, benchmark: id })}
+                              >
+                                {t(PLAN_BENCHMARK_LABEL_KEYS[id].full)}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div className={css.planCompareWrap} data-testid="billing-plan-compare">
+                          <span className={css.planCompareHead}>{t('planEstimateCompareToday')}</span>
+                          <div className={css.planCompareGrid}>
+                            {planCompareSummaries.map(({ id, summary }) => (
+                              <button
+                                key={id}
+                                type="button"
+                                className={clsx(css.planCompareCard, planEstimatePrefs.benchmark === id && css.planCompareCardActive)}
+                                data-testid={`billing-plan-compare-${id}`}
+                                onClick={() => onPlanEstimatePrefs({ ...planEstimatePrefs, benchmark: id })}
+                              >
+                                <span className={css.planCompareName}>{t(PLAN_BENCHMARK_LABEL_KEYS[id].short)}</span>
+                                {summary.unavailable ? (
+                                  <span className={css.planCompareUnavail} data-testid={`billing-plan-compare-${id}-unavail`}>
+                                    {t('planBenchmarkUnavailable')}
+                                  </span>
+                                ) : (
+                                  <>
+                                    <span className={css.planCompareToday}>{money(summary.today.total)}</span>
+                                    <span className={css.planCompareMeta}>
+                                      {summary.hasTierSplit
+                                        ? `${t('planPeakOffShort').replace('{peak}', money(summary.today.peak)).replace('{offPeak}', money(summary.today.offPeak))} · ${t('planOfficialWindowNote')}`
+                                        : t('planBenchmarkFlatRate')}
+                                    </span>
+                                    <span className={css.planCompareMeta}>
+                                      {t('planEstimateCompareAll')} {money(summary.all.total)}
+                                    </span>
+                                  </>
+                                )}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        {planSummary.unavailable && (
+                          <p className={css.setCardDesc} data-testid="billing-plan-unavailable-hint">
+                            {t('planBenchmarkUnavailableHint')}
+                          </p>
                         )}
-                      </div>
-                    </div>
+                        {!planSummary.unavailable && planSummary.hasTierSplit && planSummary.all.total > 0 && planSummary.all.precision !== 'exact' && (
+                          <p className={css.setCardDesc} data-testid="billing-plan-precision-hint">
+                            {t(planSummary.all.precision === 'session-ratio' ? 'planPrecisionSessionRatio' : 'planPrecisionApprox')}
+                          </p>
+                        )}
+                        {planSummary.fallbackModels.length > 0 && (
+                          <p className={css.setCardDesc} data-testid="billing-plan-fallback-hint">
+                            {t('planEstimateFallbackHint').replace('{models}', planSummary.fallbackModels.join(language === 'zh' ? '、' : ', '))}
+                          </p>
+                        )}
+                        <div className={css.ctlRow}>
+                          <span className={css.ctlLabel}>{t('planEstimateChannels')}</span>
+                          <div className={css.ctlGroup} data-testid="billing-plan-channels">
+                            <button
+                              type="button"
+                              className={clsx(css.planChannelBtn, planEstimatePrefs.sites.length === 0 && css.planChannelBtnOn)}
+                              data-testid="billing-plan-channel-all"
+                              aria-pressed={planEstimatePrefs.sites.length === 0}
+                              onClick={() => onPlanEstimatePrefs({ ...planEstimatePrefs, sites: [] })}
+                            >
+                              {t('planEstimateAllChannels')}
+                            </button>
+                            {planSummary.availableSites.map((siteKey) => {
+                              const selected = planEstimatePrefs.sites.includes(siteKey)
+                              return (
+                                <button
+                                  key={siteKey}
+                                  type="button"
+                                  className={clsx(css.planChannelBtn, selected && css.planChannelBtnOn)}
+                                  data-testid={`billing-plan-channel-${siteKey}`}
+                                  aria-pressed={selected}
+                                  onClick={() => onPlanEstimatePrefs({
+                                    ...planEstimatePrefs,
+                                    sites: selected
+                                      ? planEstimatePrefs.sites.filter(item => item !== siteKey)
+                                      : [...planEstimatePrefs.sites, siteKey],
+                                  })}
+                                >
+                                  {channelNameOf(siteKey)}
+                                </button>
+                              )
+                            })}
+                            {planSummary.availableSites.length === 0 && (
+                              <span className={css.setCardDesc}>{t('planEstimateNoChannels')}</span>
+                            )}
+                          </div>
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
               </section>
@@ -3789,8 +3799,8 @@ function BillingDashboard({
                   </span>
                   <span className={css.ubCardSub}>
                     {latestDate}
-                    {trendMetric === 'cost' && planEstimatePrefs.enabled && trend.some(p => (p.planCost ?? 0) > 0) && (
-                      <> · {t('peakShareWithPlan').replace('{benchmark}', planBenchmarkShort)}</>
+                    {trendMetric === 'cost' && planEstimatePrefs.enabled && trend.some(p => (p.planEquivalent ?? 0) > 0) && (
+                      <> · {t('planTrendLegend').replace('{benchmark}', planBenchmarkShort)}</>
                     )}
                   </span>
                 </div>
@@ -3801,10 +3811,8 @@ function BillingDashboard({
                   metric={trendMetric}
                   t={t}
                   planLabels={{
-                    parenBoth: t('planSplitParenBoth'),
-                    parenOnly: t('planSplitParenOnly'),
-                    shortBoth: t('planSplitBothShort'),
-                    shortOnly: t('planSplitOnlyShort'),
+                    equivRow: t('planEquivShort'),
+                    legend: t('planTrendLegend').replace('{benchmark}', planBenchmarkShort),
                   }}
                 />
               </section>
@@ -3831,19 +3839,22 @@ function BillingDashboard({
                     currency={currency}
                     t={t}
                     planLabels={{
-                      parenBoth: t('planSplitParenBoth'),
-                      parenOnly: t('planSplitParenOnly'),
+                      equivParen: t('planEquivParen'),
                       legend: t('planRoundLegend').replace('{benchmark}', planBenchmarkShort),
                     }}
                   />
                 </section>
               )}
 
-              {/* 3. 峰谷时段占比：ub-card —— 头部 + 分摊条 + 图例（+ 挪谷省钱提示）。 */}
-              {(stats.byTier !== undefined || planPeak + planOffPeak > 0) && (() => {
+              {/* 3. 峰谷时段占比：ub-card —— 实付逐调用占比独立保持原值；开启官方基准折算时下方并列独立区块展示套餐峰谷。 */}
+              {(stats.byTier !== undefined || (planEstimatePrefs.enabled && planSummary.hasTierSplit && planSummary.all.peak + planSummary.all.offPeak > 0)) && (() => {
                 const shareTotal = peakShare.peak + peakShare.offPeak
-                if (shareTotal <= 0) return null
-                const peakPct = (peakShare.peak / shareTotal) * 100
+                const planShareTotal = planEstimatePrefs.enabled && planSummary.hasTierSplit
+                  ? planSummary.all.peak + planSummary.all.offPeak
+                  : 0
+                if (shareTotal <= 0 && planShareTotal <= 0) return null
+                const peakPct = shareTotal > 0 ? (peakShare.peak / shareTotal) * 100 : 0
+                const planPeakPct = planShareTotal > 0 ? (planSummary.all.peak / planShareTotal) * 100 : 0
                 return (
                   <section className={css.ubCard} data-testid="billing-panel-share">
                     <div className={css.ubCardHead}>
@@ -3852,35 +3863,74 @@ function BillingDashboard({
                       </h3>
                       <span className={css.ubCardSub}>
                         {t('peakSharePerCall')}
-                        {planEstimatePrefs.enabled && planSummary.all.total > 0 && (
-                          <> · {t('peakShareWithPlan').replace('{benchmark}', planBenchmarkShort)}</>
+                      </span>
+                    </div>
+                    {shareTotal > 0 && (
+                      <>
+                        <div className={css.shareTrack} data-testid="billing-share-track">
+                          <div className={clsx(css.shareSeg, css.shareSegPeak)} style={{ width: `${peakPct}%` }} />
+                          <div className={clsx(css.shareSeg, css.shareSegOff)} style={{ width: `${100 - peakPct}%` }} />
+                        </div>
+                        <div className={css.shareLegend}>
+                          <span className={css.shareItem}>
+                            <span className={css.shareDot} style={{ background: 'var(--ds-blue)' }} />
+                            {t('peak')}
+                            <span className={css.shareValue} data-testid="billing-share-peak">
+                              {money(peakShare.peak)} · {peakPct.toFixed(1)}%
+                            </span>
+                          </span>
+                          <span className={css.shareItem}>
+                            <span className={css.shareDot} style={{ background: 'color-mix(in srgb, var(--ds-blue) 30%, var(--dsb-3))' }} />
+                            {t('offPeak')}
+                            <span className={css.shareValue} data-testid="billing-share-offpeak">
+                              {money(peakShare.offPeak)} · {(100 - peakPct).toFixed(1)}%
+                            </span>
+                          </span>
+                        </div>
+                        {/* 挪谷省钱提示：峰时实付费用若发生在低谷档可省的金额（官方峰价为谷价 2 倍）。 */}
+                        {offPeakSavings > 0 && (
+                          <div className={css.staleNotice} data-testid="billing-share-savings">
+                            {t('offPeakSavings').replace('{amount}', money(offPeakSavings))}
+                          </div>
                         )}
-                      </span>
-                    </div>
-                    <div className={css.shareTrack} data-testid="billing-share-track">
-                      <div className={clsx(css.shareSeg, css.shareSegPeak)} style={{ width: `${peakPct}%` }} />
-                      <div className={clsx(css.shareSeg, css.shareSegOff)} style={{ width: `${100 - peakPct}%` }} />
-                    </div>
-                    <div className={css.shareLegend}>
-                      <span className={css.shareItem}>
-                        <span className={css.shareDot} style={{ background: 'var(--ds-blue)' }} />
-                        {t('peak')}
-                        <span className={css.shareValue} data-testid="billing-share-peak">
-                          {money(peakShare.peak)} · {peakPct.toFixed(1)}%
-                        </span>
-                      </span>
-                      <span className={css.shareItem}>
-                        <span className={css.shareDot} style={{ background: 'color-mix(in srgb, var(--ds-blue) 30%, var(--dsb-3))' }} />
-                        {t('offPeak')}
-                        <span className={css.shareValue} data-testid="billing-share-offpeak">
-                          {money(peakShare.offPeak)} · {(100 - peakPct).toFixed(1)}%
-                        </span>
-                      </span>
-                    </div>
-                    {/* 挪谷省钱提示：峰时费用若发生在低谷档可省的金额（官方峰价为谷价 2 倍）。 */}
-                    {offPeakSavings > 0 && (
-                      <div className={css.staleNotice} data-testid="billing-share-savings">
-                        {t('offPeakSavings').replace('{amount}', money(offPeakSavings))}
+                      </>
+                    )}
+                    {planShareTotal > 0 && (
+                      <div className={css.sharePlanBlock} data-testid="billing-share-plan">
+                        <div className={css.sharePlanHead}>
+                          <span>{t('planShareTitle').replace('{benchmark}', planBenchmarkShort)}</span>
+                          <span className={css.ubCardSub}>
+                            {t('planOfficialWindowNote')}
+                            {planSummary.all.precision !== 'exact'
+                              ? ` · ${t(planSummary.all.precision === 'session-ratio' ? 'planPrecisionSessionRatio' : 'planPrecisionApprox')}`
+                              : ''}
+                          </span>
+                        </div>
+                        <div className={css.shareTrack}>
+                          <div className={clsx(css.shareSeg, css.shareSegPeak)} style={{ width: `${planPeakPct}%` }} />
+                          <div className={clsx(css.shareSeg, css.shareSegOff)} style={{ width: `${100 - planPeakPct}%` }} />
+                        </div>
+                        <div className={css.shareLegend}>
+                          <span className={css.shareItem}>
+                            <span className={css.shareDot} style={{ background: 'var(--ds-blue)' }} />
+                            {t('peak')}
+                            <span className={css.shareValue}>
+                              {money(planSummary.all.peak)} · {planPeakPct.toFixed(1)}%
+                            </span>
+                          </span>
+                          <span className={css.shareItem}>
+                            <span className={css.shareDot} style={{ background: 'color-mix(in srgb, var(--ds-blue) 30%, var(--dsb-3))' }} />
+                            {t('offPeak')}
+                            <span className={css.shareValue}>
+                              {money(planSummary.all.offPeak)} · {(100 - planPeakPct).toFixed(1)}%
+                            </span>
+                          </span>
+                        </div>
+                        {planSummary.all.peakSavings > 0 && (
+                          <div className={css.staleNotice}>
+                            {t('planShareSavings').replace('{amount}', money(planSummary.all.peakSavings))}
+                          </div>
+                        )}
                       </div>
                     )}
                   </section>
@@ -5466,20 +5516,12 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
   // 每轮费用明细：服务端按起始时间倒序下发；旧快照缺失时为空数组（面板不出现）。
   const turns: readonly RoundChartRow[] = useMemo(() => stats.byTurn ?? [], [stats.byTurn])
   const planSummary = useMemo(
-    () => summarizePlanEstimates(displayStats, planEstimatePrefs, today),
+    () => (planEstimatePrefs.enabled
+      ? summarizePlanEstimates(displayStats, planEstimatePrefs, today)
+      : emptyPlanEstimateSummary(planEstimatePrefs.benchmark)),
     [displayStats, planEstimatePrefs, today, pricingTick],
   )
-  const shownTodayCost = planEstimatePrefs.enabled ? todayCost + planSummary.today.total : todayCost
-  const shownWeekCost = planEstimatePrefs.enabled ? weekCost + planSummary.week.total : weekCost
-  const shownMonthCost = planEstimatePrefs.enabled ? monthCost + planSummary.month.total : monthCost
-  const shownPrevDayCost = planEstimatePrefs.enabled ? prevDayCost + planSummary.yesterday.total : prevDayCost
-  const shownDeltaPct = shownPrevDayCost > 0 ? ((shownTodayCost - shownPrevDayCost) / shownPrevDayCost) * 100 : 0
-  const shownLast7 = useMemo(
-    () => (planEstimatePrefs.enabled
-      ? last7.map(item => ({ ...item, cost: item.cost + (planSummary.byDay[item.date]?.total ?? 0) }))
-      : last7),
-    [planEstimatePrefs.enabled, last7, planSummary.byDay],
-  )
+  const deltaPct = prevDayCost > 0 ? ((todayCost - prevDayCost) / prevDayCost) * 100 : 0
 
   return (
     <>
@@ -5489,10 +5531,10 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
           t={t}
           currency={currency}
           onOpen={openDashboard}
-          monthCost={shownMonthCost}
-          todayCost={shownTodayCost}
-          weekCost={shownWeekCost}
-          days={shownLast7}
+          monthCost={monthCost}
+          todayCost={todayCost}
+          weekCost={weekCost}
+          days={last7}
           vendorStatus={vendorStatus}
           dash={dash}
           cardPrefs={effectiveCardPrefs}
@@ -5502,10 +5544,9 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
           floatPrefs={floatPrefs}
           subscriptions={quotas}
           budgetPressure={budgetPressure}
-          deltaPct={shownDeltaPct}
+          deltaPct={deltaPct}
           planEstimatePrefs={planEstimatePrefs}
           planSummary={planSummary}
-          cashCosts={{ today: todayCost, week: weekCost, month: monthCost }}
           {...(statsError === undefined ? {} : { statsError })}
         />
       )}

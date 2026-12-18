@@ -1,16 +1,25 @@
 /**
- * Subscription plan benchmark estimation: calculates equivalent pay-as-you-go API
- * costs for subscription-plan usage (such as OpenCode Go) across four selectable
- * benchmarks — Official API (peak/off-peak), OpenCode Go, OpenCode Console (PAYG),
- * and Alibaba Cloud Bailian — using exact call-time peak/off-peak token buckets when
- * available (`planTierTokens`). Display-only: never alters real billed `cost`.
+ * Subscription plan benchmark estimation: calculates parallel equivalent pay-as-you-go
+ * API costs for subscription-plan usage (such as OpenCode Go) across four selectable
+ * benchmarks — Official API (time-of-day peak/off-peak), OpenCode Go, OpenCode Console
+ * (PAYG), and Alibaba Cloud Bailian — sourced solely from the catalog and live models.dev
+ * pricing (`LivePricing.benchmarkPrices`, never hardcoded in the client bundle).
+ * Display-only: never alters real billed `cost`, anomalies, or deltas.
  */
 
-import type { LivePrice, PlanBenchmarkId, PlanTierTokens, PlanTokenBuckets, ProviderBenchmarkId } from '../../pricing-shared.ts'
+import type {
+  LivePrice,
+  PlanBenchmarkId,
+  PlanTierPrecision,
+  PlanTierTokens,
+  PlanTokenBuckets,
+  ProviderBenchmarkId,
+} from '../../pricing-shared.ts'
 import {
   DEFAULT_PEAK_SHARE,
   canonModelId,
   computeCostAt,
+  dayProbeMs,
   effectiveTierAt,
   getLiveBenchmarkPrices,
   isPriced,
@@ -22,35 +31,6 @@ import {
 import type { PlanEstimatePrefs } from '../usage-billing-settings.ts'
 import type { AvgCostRange, UsageStats } from './types.ts'
 import { sinceMondayOf } from './week.ts'
-
-/** 内置基准价兜底（models.dev 2026-12 实测单价，USD / 1M tokens）；服务端拉取 live 后优先用 live。 */
-export const BUILTIN_BENCHMARK_PRICES: Readonly<Record<ProviderBenchmarkId, Readonly<Record<string, LivePrice>>>> = {
-  'opencode-go': {
-    flash: { input: 0.15, cacheHit: 0.003, output: 0.6 },
-    pro: { input: 0.66, cacheHit: 0.022, output: 1.98 },
-    'glm-5.3-flash': { input: 0.15, cacheHit: 0.03, output: 0.5 },
-    'glm-5.3': { input: 1.4, cacheHit: 0.26, output: 4.4 },
-    'mimo-v2.6-flash': { input: 0.14, cacheHit: 0.0028, output: 0.28 },
-    'mimo-v2.6-pro': { input: 0.435, cacheHit: 0.003625, output: 0.87 },
-    'minimax-m3.1-flash': { input: 0.15, cacheHit: 0.015, output: 0.6 },
-    'muse-spark-1.2-contributor': { input: 0.1, cacheHit: 0.002, output: 0.2 },
-    'muse-spark-1.3-contributor': { input: 0.1, cacheHit: 0.002, output: 0.2 },
-  },
-  opencode: {
-    flash: { input: 0.12, cacheHit: 0.0024, output: 0.48 },
-    pro: { input: 1.74, cacheHit: 0.145, output: 3.48 },
-    'glm-5.3-flash': { input: 0.15, cacheHit: 0.03, output: 0.5 },
-    'glm-5.3': { input: 0.56, cacheHit: 0.104, output: 1.76 },
-    'muse-spark-1.2': { input: 1.25, cacheHit: 0.15, output: 4.25 },
-    'muse-spark-1.3': { input: 1.25, cacheHit: 0.15, output: 4.25 },
-  },
-  'alibaba-cn': {
-    flash: { input: 0.29754, cacheHit: 0.01488, output: 1.19015 },
-    pro: { input: 1.65, cacheHit: 0.165, output: 3.301 },
-    'glm-5.3-flash': { input: 0.11985, cacheHit: 0.034457, output: 0.419476 },
-    'glm-5.3': { input: 1.197492, cacheHit: 0.299373, output: 4.191221 },
-  },
-}
 
 export interface PlanCellInput {
   calls: number
@@ -71,6 +51,10 @@ export interface PlanCostBreakdown {
   offPeak: number
   peakSavings: number
   fellBackToOfficial: boolean
+  /** 第三方平台实时价目尚未拉取到时为 true，前端据此显示「基准价暂不可用」。 */
+  unavailable: boolean
+  /** 峰/谷分档计算精度：逐调用实测 / 按会话占比估算 / 工作日默认占比近似。 */
+  precision: PlanTierPrecision
 }
 
 export interface PlanPeriodSummary {
@@ -79,12 +63,14 @@ export interface PlanPeriodSummary {
   offPeak: number
   peakSavings: number
   calls: number
+  precision: PlanTierPrecision
 }
 
 export interface PlanSiteModelCost {
   total: number
   peak: number
   offPeak: number
+  precision?: PlanTierPrecision
 }
 
 export interface PlanEstimateSummary {
@@ -100,17 +86,61 @@ export interface PlanEstimateSummary {
   todayBySiteModel: Readonly<Record<string, Readonly<Record<string, PlanSiteModelCost>>>>
   availableSites: readonly string[]
   fallbackModels: readonly string[]
+  /** 所选第三方平台暂无 live models.dev 价目时为 true（官方基准恒可用）。 */
+  unavailable: boolean
+  /** 所选基准是否适用 DeepSeek 峰/谷分时定价（仅官方基准为 true；外部平台为全天统一口径）。 */
+  hasTierSplit: boolean
 }
 
-const emptyPeriod = (): PlanPeriodSummary => ({ total: 0, peak: 0, offPeak: 0, peakSavings: 0, calls: 0 })
+const PRECISION_RANK: Record<PlanTierPrecision, number> = {
+  exact: 0,
+  'session-ratio': 1,
+  approx: 2,
+}
 
-/** 取宿主本地日期戳内北京时间 `beijingHour`:00 的毫秒时间戳（与 peak-ledger.ts 同口径）。 */
-function dayProbeMs(day: string, beijingHour: number): number {
-  const start = new Date(`${day}T00:00:00`).getTime()
-  if (!Number.isFinite(start)) return Date.now()
-  const period = 86_400_000
-  const phase = (beijingHour - 8) * 3_600_000
-  return phase + Math.ceil((start - phase) / period) * period
+function mergePrecision(a: PlanTierPrecision, b: PlanTierPrecision): PlanTierPrecision {
+  return PRECISION_RANK[b] > PRECISION_RANK[a] ? b : a
+}
+
+const emptyPeriod = (): PlanPeriodSummary => ({
+  total: 0,
+  peak: 0,
+  offPeak: 0,
+  peakSavings: 0,
+  calls: 0,
+  precision: 'exact',
+})
+
+/** 该基准在当前客户端是否具备可用价目（官方恒可用；外部平台仅认服务端下发的 live models.dev 价目）。 */
+export function isBenchmarkAvailable(benchmark: PlanBenchmarkId): boolean {
+  if (benchmark === 'official') return true
+  const table = getLiveBenchmarkPrices(benchmark)
+  return table !== undefined && Object.keys(table).length > 0
+}
+
+/** 构造空汇总（功能关闭或第三方基准暂不可用时短路返回）。 */
+export function emptyPlanEstimateSummary(benchmark: PlanBenchmarkId = 'official'): PlanEstimateSummary {
+  return {
+    today: emptyPeriod(),
+    yesterday: emptyPeriod(),
+    week: emptyPeriod(),
+    month: emptyPeriod(),
+    year: emptyPeriod(),
+    all: emptyPeriod(),
+    byDay: {},
+    byDayModel: {},
+    bySiteModel: {},
+    todayBySiteModel: {},
+    availableSites: [],
+    fallbackModels: [],
+    unavailable: !isBenchmarkAvailable(benchmark),
+    hasTierSplit: benchmark === 'official',
+  }
+}
+
+function safeDayProbeMs(day: string, beijingHour: number): number {
+  const ms = dayProbeMs(day, beijingHour)
+  return Number.isFinite(ms) ? ms : Date.now()
 }
 
 function lookupPriceInTable(table: Readonly<Record<string, LivePrice>> | undefined, modelKey: string): LivePrice | undefined {
@@ -121,54 +151,65 @@ function lookupPriceInTable(table: Readonly<Record<string, LivePrice>> | undefin
   return table[resolved] ?? table[rawLower] ?? (canon !== '' ? table[canon] : undefined)
 }
 
-/** 查外部平台基准（OpenCode Go / OpenCode 按量 / 阿里云百炼）的 USD/1M 单价；live 优先于内置兜底。 */
+/** 查外部平台基准（OpenCode Go / OpenCode 按量 / 阿里云百炼）的 USD/1M 实时单价（无客户端硬编码兜底）。 */
 export function providerBenchmarkPrice(benchmark: ProviderBenchmarkId, modelKey: string): LivePrice | undefined {
   return lookupPriceInTable(getLiveBenchmarkPrices(benchmark), modelKey)
-    ?? lookupPriceInTable(BUILTIN_BENCHMARK_PRICES[benchmark], modelKey)
 }
 
 function hasTokens(buckets: PlanTokenBuckets | undefined): buckets is PlanTokenBuckets {
-  return buckets !== undefined && (buckets.input > 0 || buckets.output > 0 || buckets.cacheHit > 0 || buckets.cacheMiss > 0 || buckets.cacheWrite > 0)
+  return buckets !== undefined && (buckets.input > 0 || buckets.output > 0 || buckets.cacheHit > 0 || buckets.cacheMiss > 0 || (buckets.cacheWrite ?? 0) > 0)
+}
+
+function fullBucketsOf(cell: PlanCellInput): PlanTokenBuckets {
+  const write = cell.cacheWrite ?? 0
+  return {
+    input: cell.input,
+    output: cell.output,
+    cacheHit: cell.cacheHit,
+    cacheMiss: cell.cacheMiss,
+    ...(write > 0 ? { cacheWrite: write } : {}),
+  }
 }
 
 function resolveTierBuckets(cell: PlanCellInput, day: string, latencyOnly: boolean): {
   peak?: PlanTokenBuckets
   offPeak?: PlanTokenBuckets
   latencyBuckets?: PlanTokenBuckets
+  precision: PlanTierPrecision
 } {
   if (cell.planTierTokens !== undefined && (hasTokens(cell.planTierTokens.peak) || hasTokens(cell.planTierTokens.offPeak))) {
     return {
       ...(hasTokens(cell.planTierTokens.peak) ? { peak: cell.planTierTokens.peak } : {}),
       ...(hasTokens(cell.planTierTokens.offPeak) ? { offPeak: cell.planTierTokens.offPeak } : {}),
+      precision: cell.planTierTokens.source === 'session-ratio' ? 'session-ratio' : 'exact',
     }
   }
-  const write = cell.cacheWrite ?? 0
-  const full: PlanTokenBuckets = {
-    input: cell.input,
-    output: cell.output,
-    cacheHit: cell.cacheHit,
-    cacheMiss: cell.cacheMiss,
-    cacheWrite: write,
-  }
-  if (!hasTokens(full)) return {}
-  if (latencyOnly) return { latencyBuckets: full }
+  const full = fullBucketsOf(cell)
+  if (!hasTokens(full)) return { precision: 'exact' }
+  if (latencyOnly) return { latencyBuckets: full, precision: 'exact' }
   // 旧快照无 planTierTokens：节假日/周末整日低谷全计入 offPeak，工作日按 DEFAULT_PEAK_SHARE 近似拆分。
-  const probePeakMs = dayProbeMs(day, 10)
-  if (effectiveTierAt(probePeakMs) === 'offPeak') return { offPeak: full }
-  const scale = (ratio: number): PlanTokenBuckets => ({
-    input: full.input * ratio,
-    output: full.output * ratio,
-    cacheHit: full.cacheHit * ratio,
-    cacheMiss: full.cacheMiss * ratio,
-    cacheWrite: full.cacheWrite * ratio,
-  })
+  const probePeakMs = safeDayProbeMs(day, 10)
+  if (effectiveTierAt(probePeakMs) === 'offPeak') return { offPeak: full, precision: 'exact' }
+  const scale = (ratio: number): PlanTokenBuckets => {
+    const write = (full.cacheWrite ?? 0) * ratio
+    return {
+      input: full.input * ratio,
+      output: full.output * ratio,
+      cacheHit: full.cacheHit * ratio,
+      cacheMiss: full.cacheMiss * ratio,
+      ...(write > 0 ? { cacheWrite: write } : {}),
+    }
+  }
   return {
     peak: scale(DEFAULT_PEAK_SHARE),
     offPeak: scale(1 - DEFAULT_PEAK_SHARE),
+    precision: 'approx',
   }
 }
 
-/** 按指定基准计算一个订阅格（模型×日×站点）的折算费用及峰/谷明细（CNY）。 */
+/** 按指定基准计算一个订阅格（模型×日×站点）的折算费用及精度标记（CNY）。
+ *  第三方平台基准按全天统一费率折算（不套用 DeepSeek 中国节假日/峰谷时段），
+ *  并优先使用 `planTierTokens` 中纯订阅部分 token，避免混合格重复计入按量花费。 */
 export function pricePlanCell(
   modelKey: string,
   cell: PlanCellInput,
@@ -176,35 +217,44 @@ export function pricePlanCell(
   benchmark: PlanBenchmarkId,
 ): PlanCostBreakdown {
   if (benchmark !== 'official') {
+    if (!isBenchmarkAvailable(benchmark)) {
+      return { total: 0, peak: 0, offPeak: 0, peakSavings: 0, fellBackToOfficial: false, unavailable: true, precision: 'exact' }
+    }
     const providerPrice = providerBenchmarkPrice(benchmark, modelKey)
     if (providerPrice === undefined) {
       const fallback = pricePlanCell(modelKey, cell, day, 'official')
       return { ...fallback, fellBackToOfficial: fallback.total > 0 }
     }
-    const resolved = resolveCatalogKey(modelKey)
-    const entry = modelOf(resolved, { includeUserPrice: false })
-    const { peak, offPeak, latencyBuckets } = resolveTierBuckets(cell, day, entry.tierSemantics === 'latency')
-    const peakCost = peak === undefined ? 0 : priceBandCost(providerPrice, peak, 'USD')
-    const offPeakCost = offPeak === undefined ? 0 : priceBandCost(providerPrice, offPeak, 'USD')
-    const latencyCost = latencyBuckets === undefined ? 0 : priceBandCost(providerPrice, latencyBuckets, 'USD')
+    let total = 0
+    if (cell.planTierTokens !== undefined && (hasTokens(cell.planTierTokens.peak) || hasTokens(cell.planTierTokens.offPeak))) {
+      if (hasTokens(cell.planTierTokens.peak)) total += priceBandCost(providerPrice, cell.planTierTokens.peak, 'USD')
+      if (hasTokens(cell.planTierTokens.offPeak)) total += priceBandCost(providerPrice, cell.planTierTokens.offPeak, 'USD')
+    } else {
+      const full = fullBucketsOf(cell)
+      if (hasTokens(full)) total = priceBandCost(providerPrice, full, 'USD')
+    }
     return {
-      total: peakCost + offPeakCost + latencyCost,
-      peak: peakCost,
-      offPeak: offPeakCost,
+      total,
+      peak: 0,
+      offPeak: 0,
       peakSavings: 0,
       fellBackToOfficial: false,
+      unavailable: false,
+      precision: 'exact',
     }
   }
 
   const resolved = resolveCatalogKey(modelKey)
-  if (!isPriced(resolved)) return { total: 0, peak: 0, offPeak: 0, peakSavings: 0, fellBackToOfficial: false }
+  if (!isPriced(resolved)) {
+    return { total: 0, peak: 0, offPeak: 0, peakSavings: 0, fellBackToOfficial: false, unavailable: false, precision: 'exact' }
+  }
   const entry = modelOf(resolved, { includeUserPrice: false })
-  const { peak, offPeak, latencyBuckets } = resolveTierBuckets(cell, day, entry.tierSemantics === 'latency')
-  const probePeak = dayProbeMs(day, 10)
-  const probeOff = dayProbeMs(day, 20)
+  const { peak, offPeak, latencyBuckets, precision } = resolveTierBuckets(cell, day, entry.tierSemantics === 'latency')
+  const probePeak = safeDayProbeMs(day, 10)
+  const probeOff = safeDayProbeMs(day, 20)
   if (latencyBuckets !== undefined) {
-    const latencyCost = computeCostAt(entry, latencyBuckets, dayProbeMs(day, 12))
-    return { total: latencyCost, peak: 0, offPeak: 0, peakSavings: 0, fellBackToOfficial: false }
+    const latencyCost = computeCostAt(entry, latencyBuckets, safeDayProbeMs(day, 12))
+    return { total: latencyCost, peak: 0, offPeak: 0, peakSavings: 0, fellBackToOfficial: false, unavailable: false, precision }
   }
   const peakCost = peak === undefined ? 0 : computeCostAt(entry, peak, probePeak, undefined, 'peak')
   const offPeakCost = offPeak === undefined ? 0 : computeCostAt(entry, offPeak, probeOff, undefined, 'offPeak')
@@ -215,6 +265,8 @@ export function pricePlanCell(
     offPeak: offPeakCost,
     peakSavings: Math.max(0, peakCost - peakAtOffRate),
     fellBackToOfficial: false,
+    unavailable: false,
+    precision,
   }
 }
 
@@ -231,6 +283,7 @@ function addPeriod(target: PlanPeriodSummary, delta: PlanCostBreakdown, calls: n
   target.offPeak += delta.offPeak
   target.peakSavings += delta.peakSavings
   target.calls += calls
+  if (delta.total > 0) target.precision = mergePrecision(target.precision, delta.precision)
 }
 
 function addSiteModel(
@@ -240,10 +293,11 @@ function addSiteModel(
   delta: PlanCostBreakdown,
 ): void {
   const byModel = target[siteKey] ??= {}
-  const prev = byModel[modelKey] ??= { total: 0, peak: 0, offPeak: 0 }
+  const prev = byModel[modelKey] ??= { total: 0, peak: 0, offPeak: 0, precision: delta.precision }
   prev.total += delta.total
   prev.peak += delta.peak
   prev.offPeak += delta.offPeak
+  prev.precision = mergePrecision(prev.precision ?? 'exact', delta.precision)
 }
 
 /**
@@ -257,6 +311,7 @@ export function summarizePlanEstimates(
 ): PlanEstimateSummary {
   const availableSiteSet = new Set<string>()
   const siteFilter = prefs.sites.length > 0 ? new Set(prefs.sites) : undefined
+  const benchmarkAvailable = isBenchmarkAvailable(prefs.benchmark)
   const byDay: Record<string, PlanSiteModelCost> = {}
   const byDayModel: Record<string, Record<string, number>> = {}
   const bySiteModel: Record<string, Record<string, PlanSiteModelCost>> = {}
@@ -284,6 +339,7 @@ export function summarizePlanEstimates(
         if (!isPurePlan && !isMixedPlan) continue
 
         availableSiteSet.add(siteKey)
+        if (!benchmarkAvailable) continue
         if (siteFilter !== undefined && !siteFilter.has(siteKey)) continue
 
         const billedCalls = cell.planCalls !== undefined && cell.planCalls > 0 ? cell.planCalls : cell.calls
@@ -294,10 +350,11 @@ export function summarizePlanEstimates(
         }
         if (priced.total <= 0) continue
 
-        const dayRow = byDay[day] ??= { total: 0, peak: 0, offPeak: 0 }
+        const dayRow = byDay[day] ??= { total: 0, peak: 0, offPeak: 0, precision: priced.precision }
         dayRow.total += priced.total
         dayRow.peak += priced.peak
         dayRow.offPeak += priced.offPeak
+        dayRow.precision = mergePrecision(dayRow.precision ?? 'exact', priced.precision)
 
         const dayModelRow = byDayModel[day] ??= {}
         dayModelRow[modelKey] = (dayModelRow[modelKey] ?? 0) + priced.total
@@ -323,6 +380,7 @@ export function summarizePlanEstimates(
     weekSummary.offPeak += row.offPeak
     weekSummary.peakSavings += row.peakSavings
     weekSummary.calls += row.calls
+    if (row.total > 0) weekSummary.precision = mergePrecision(weekSummary.precision, row.precision)
     return row.total
   })
   weekSummary.total = weekTotal
@@ -340,20 +398,22 @@ export function summarizePlanEstimates(
     todayBySiteModel,
     availableSites: [...availableSiteSet].sort(),
     fallbackModels: [...fallbackSet].sort(),
+    unavailable: !benchmarkAvailable,
+    hasTierSplit: prefs.benchmark === 'official',
   }
 }
 
-/** 按概览 Hero / KPI 选定范围（今日/近7天/本周/本月/累计/自定义）提取订阅套餐折算合计。 */
+/** 按概览 Hero / KPI 选定范围（今日/近7天/本周/本月/累计/自定义）提取订阅套餐折算合计与分档精度。 */
 export function sumPlanRange(
   summary: PlanEstimateSummary,
   today: string,
   range: AvgCostRange,
   custom?: { start: string; end: string },
-): PlanSiteModelCost {
-  if (range === 'today') return { total: summary.today.total, peak: summary.today.peak, offPeak: summary.today.offPeak }
-  if (range === 'week') return { total: summary.week.total, peak: summary.week.peak, offPeak: summary.week.offPeak }
-  if (range === 'month') return { total: summary.month.total, peak: summary.month.peak, offPeak: summary.month.offPeak }
-  if (range === 'all') return { total: summary.all.total, peak: summary.all.peak, offPeak: summary.all.offPeak }
+): PlanSiteModelCost & { precision: PlanTierPrecision } {
+  if (range === 'today') return { total: summary.today.total, peak: summary.today.peak, offPeak: summary.today.offPeak, precision: summary.today.precision }
+  if (range === 'week') return { total: summary.week.total, peak: summary.week.peak, offPeak: summary.week.offPeak, precision: summary.week.precision }
+  if (range === 'month') return { total: summary.month.total, peak: summary.month.peak, offPeak: summary.month.offPeak, precision: summary.month.precision }
+  if (range === 'all') return { total: summary.all.total, peak: summary.all.peak, offPeak: summary.all.offPeak, precision: summary.all.precision }
   let start = ''
   let end = today
   if (range === '7d') {
@@ -366,18 +426,20 @@ export function sumPlanRange(
     start = custom.start
     end = custom.end
   }
-  if (start === '' || end === '') return { total: 0, peak: 0, offPeak: 0 }
+  if (start === '' || end === '') return { total: 0, peak: 0, offPeak: 0, precision: 'exact' }
   let total = 0
   let peak = 0
   let offPeak = 0
+  let precision: PlanTierPrecision = 'exact'
   for (const [date, row] of Object.entries(summary.byDay)) {
     if (date >= start && date <= end) {
       total += row.total
       peak += row.peak
       offPeak += row.offPeak
+      if (row.total > 0 && row.precision !== undefined) precision = mergePrecision(precision, row.precision)
     }
   }
-  return { total, peak, offPeak }
+  return { total, peak, offPeak, precision }
 }
 
 /** 逐轮折算入参（`byTurn` 行的结构子集）。 */
@@ -389,13 +451,15 @@ export interface PlanTurnInput {
   cacheHit: number
   cacheMiss: number
   startedAt: number
-  plan?: boolean
   planSite?: string
 }
 
 /**
- * 按选定基准折算单轮订阅调用的等价按量花费（精确使用该轮 `startedAt` 判定峰/谷）。
- * 仅对 `cost === 0` 的订阅轮生效；实际按量付费的轮次返回 `{ planCost: 0, isPlan: false }`。
+ * 按选定基准折算单轮订阅调用的等价按量花费：
+ * - 仅对 `cost === 0` 的纯订阅轮生效；同一轮混有按量与订阅调用（`cost > 0`）因轮级行不拆
+ *   订阅 token 增量，直接跳过返回 `{ planCost: 0, isPlan: false }`（格级汇总仍按 `planTierTokens` 计入）。
+ * - 轮级限制：整轮按 `startedAt` 判峰/谷（跨档轮次按起始时刻单档算），且轮行不含 `cacheWrite` 桶
+ *   （因此按 `cacheWrite: 0` 计，对单列缓存写入加价的 OpenAI / Anthropic 模型精度低于格级）。
  */
 export function pricePlanTurn(
   turn: PlanTurnInput,
@@ -404,7 +468,7 @@ export function pricePlanTurn(
 ): { planCost: number; isPlan: boolean } {
   if (turn.cost > 0) return { planCost: 0, isPlan: false }
   const day = localDayStamp(turn.startedAt)
-  let isPlan = turn.plan === true
+  let isPlan = turn.planSite !== undefined && turn.planSite !== ''
   let site = turn.planSite
   if (!isPlan) {
     const resolvedKey = resolveCatalogKey(turn.model)
@@ -438,7 +502,6 @@ export function pricePlanTurn(
     output: turn.output,
     cacheHit: turn.cacheHit,
     cacheMiss: turn.cacheMiss,
-    cacheWrite: 0,
   }
   const tier = effectiveTierAt(turn.startedAt)
   const syntheticCell: PlanCellInput = {

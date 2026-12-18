@@ -189,17 +189,22 @@ export type UsageBillingKey =
   | 'planEstimateCompareAll'
   | 'planEstimateFallbackHint'
   | 'planQuotaBadge'
-  | 'planQuotaMixedBadge'
+  | 'planCardParen'
+  | 'planEquivParen'
+  | 'planEquivShort'
   | 'planPeakOffShort'
   | 'planPopHeader'
   | 'planPopCashLine'
-  | 'peakShareWithPlan'
-  | 'planSplitBoth'
-  | 'planSplitBothShort'
-  | 'planSplitOnlyShort'
-  | 'planSplitParenBoth'
-  | 'planSplitParenOnly'
+  | 'planBenchmarkFlatRate'
+  | 'planBenchmarkUnavailable'
+  | 'planBenchmarkUnavailableHint'
+  | 'planPrecisionSessionRatio'
+  | 'planPrecisionApprox'
+  | 'planOfficialWindowNote'
+  | 'planTrendLegend'
   | 'planRoundLegend'
+  | 'planShareTitle'
+  | 'planShareSavings'
   | 'triggerMonthTokens'
   | 'triggerTodayTokens'
   | 'triggerWeekTokens'
@@ -691,8 +696,8 @@ export const zh: Record<UsageBillingKey, string> = {
   'cardDeltaShow': '显示',
   'cardDeltaHide': '隐藏',
   'planEstimateTitle': '订阅套餐按量折算',
-  'planEstimateHint': '按所选按量单价折算订阅套餐额度，方便对比官方 API 与各平台花费；不会改动真实账单支出',
-  'planEstimateEnable': '计入消耗金额统计',
+  'planEstimateHint': '按所选按量单价并列展示订阅套餐折算额，方便对比官网与各平台花费；实付金额、环比与异常检测保持原值不变',
+  'planEstimateEnable': '并列显示折算额',
   'planEstimateOn': '开启',
   'planEstimateOff': '关闭',
   'planEstimateBenchmark': '折算价格基准',
@@ -711,17 +716,22 @@ export const zh: Record<UsageBillingKey, string> = {
   'planEstimateCompareAll': '累计',
   'planEstimateFallbackHint': '部分模型在该平台未收录，已自动回退原厂官方价：{models}',
   'planQuotaBadge': '套餐内额度',
-  'planQuotaMixedBadge': '含套餐内额度',
+  'planCardParen': '（折算 {plan}）',
+  'planEquivParen': '（套餐折算 {plan}）',
+  'planEquivShort': '套餐折算 {plan}',
   'planPeakOffShort': '峰 {peak} · 谷 {offPeak}',
   'planPopHeader': '套餐额度折算 · {benchmark}',
-  'planPopCashLine': '套餐外 {cash} · 套餐内 {plan}',
-  'peakShareWithPlan': '含套餐内额度（{benchmark}）',
-  'planSplitBoth': '套餐外 {cash} · 套餐内 {plan}',
-  'planSplitBothShort': '外 {cash} · 内 {plan}',
-  'planSplitOnlyShort': '套餐内',
-  'planSplitParenBoth': '（套餐外 {cash} · 套餐内 {plan}）',
-  'planSplitParenOnly': '（套餐内额度）',
-  'planRoundLegend': '浅蓝柱 = 套餐内额度（{benchmark}）',
+  'planPopCashLine': '实付 {cash} · 折算 {plan}',
+  'planBenchmarkFlatRate': '全天统一基准（无分时峰谷）',
+  'planBenchmarkUnavailable': '基准价暂不可用',
+  'planBenchmarkUnavailableHint': '未能从 models.dev 拉取该平台实时价，可到「费率 → 立即同步」重试，或改选原厂官方 API',
+  'planPrecisionSessionRatio': '含按会话峰谷占比近似拆分',
+  'planPrecisionApprox': '含按工作日默认占比近似拆分',
+  'planOfficialWindowNote': '按 DeepSeek 峰谷时段',
+  'planTrendLegend': '套餐折算（{benchmark}）',
+  'planRoundLegend': '虚顶浅蓝柱 = 套餐折算（{benchmark}，不进实付/异常）',
+  'planShareTitle': '套餐折算峰谷（{benchmark}，独立口径）',
+  'planShareSavings': '套餐峰时若全挪低谷，约省额度折算 {amount}',
   'floatNoTargets': '未指定订阅通道，请在设置中勾选要展示的订阅。',
   'floatNoTargetsHint': '暂无可选的订阅通道。',
   'subscriptionsStale': '订阅额度刷新失败，以下为缓存数据',
@@ -1218,8 +1228,8 @@ export const en: Record<UsageBillingKey, string> = {
   'cardDeltaShow': 'Show',
   'cardDeltaHide': 'Hide',
   'planEstimateTitle': 'Subscription API benchmark',
-  'planEstimateHint': 'Estimate subscription usage at pay-as-you-go API rates to compare providers; never alters actual billed spend',
-  'planEstimateEnable': 'Include in spend display',
+  'planEstimateHint': 'Show pay-as-you-go equivalent alongside real spend for subscription usage; never alters billed spend, deltas, or spike detection',
+  'planEstimateEnable': 'Show benchmark alongside spend',
   'planEstimateOn': 'On',
   'planEstimateOff': 'Off',
   'planEstimateBenchmark': 'Pricing benchmark',
@@ -1238,17 +1248,22 @@ export const en: Record<UsageBillingKey, string> = {
   'planEstimateCompareAll': 'Total',
   'planEstimateFallbackHint': 'Models unlisted on this provider fall back to official rates: {models}',
   'planQuotaBadge': 'In-plan quota',
-  'planQuotaMixedBadge': 'Incl. in-plan',
+  'planCardParen': ' (est. {plan})',
+  'planEquivParen': ' (plan est. {plan})',
+  'planEquivShort': 'Plan est. {plan}',
   'planPeakOffShort': 'Peak {peak} · Off {offPeak}',
   'planPopHeader': 'Plan benchmark · {benchmark}',
-  'planPopCashLine': 'Out-of-plan {cash} · In-plan {plan}',
-  'peakShareWithPlan': 'Incl. in-plan ({benchmark})',
-  'planSplitBoth': 'Out-of-plan {cash} · In-plan {plan}',
-  'planSplitBothShort': 'Out {cash} · In {plan}',
-  'planSplitOnlyShort': 'In-plan',
-  'planSplitParenBoth': ' (Out-of-plan {cash} · In-plan {plan})',
-  'planSplitParenOnly': ' (In-plan quota)',
-  'planRoundLegend': 'Soft-blue bar = In-plan quota ({benchmark})',
+  'planPopCashLine': 'Billed {cash} · Est. {plan}',
+  'planBenchmarkFlatRate': 'Flat benchmark (no peak/off-peak)',
+  'planBenchmarkUnavailable': 'Rates unavailable',
+  'planBenchmarkUnavailableHint': 'Live models.dev rates are unavailable for this benchmark; retry in Rates → Sync now or switch to Official API',
+  'planPrecisionSessionRatio': 'Incl. session-ratio peak/off-peak estimate',
+  'planPrecisionApprox': 'Incl. weekday default peak/off-peak estimate',
+  'planOfficialWindowNote': 'DeepSeek peak/off-peak window',
+  'planTrendLegend': 'Plan equiv. ({benchmark})',
+  'planRoundLegend': 'Dashed soft-blue = Plan equiv. ({benchmark}; excluded from spend/spikes)',
+  'planShareTitle': 'Plan equivalent peak/off-peak ({benchmark}, separate)',
+  'planShareSavings': 'Shifting peak plan usage off-peak saves ~{amount} equiv.',
   'floatNoTargets': 'No subscription selected — pick some in Settings.',
   'floatNoTargetsHint': 'No subscription channel available.',
   'subscriptionsStale': 'Subscription refresh failed — showing cached data',

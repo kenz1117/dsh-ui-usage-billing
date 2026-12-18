@@ -14,19 +14,16 @@
 
 import { useMemo, useState } from 'react'
 import css from './UsageBilling.module.css'
-import { zh } from './locales.ts'
 import { convertFromCny, formatMoney, formatTokens, localDayStamp, type CostCurrency } from './pricing.ts'
 
 /** One heatmap day. */
 export interface HeatmapDay {
   /** ISO date `YYYY-MM-DD` (local calendar). */
   date: string
-  /** Value to intensity-map (daily cost in CNY). */
+  /** Value to intensity-map (strictly real daily cost in CNY, or daily tokens). */
   value: number
-  /** 套餐外（实付按量）当日金额（仅开启订阅折算且含套餐额度时携带）。 */
-  cashValue?: number
-  /** 套餐内（折算额度）当日金额（仅开启订阅折算且含套餐额度时携带）。 */
-  planValue?: number
+  /** 套餐内折算当日金额（并列仅悬停展示，不改变热力图色阶与实付口径）。 */
+  planEquivalent?: number
 }
 
 /** A grid cell (placeholder = non-interactive gray slot, cross-month or future). */
@@ -35,8 +32,7 @@ interface Cell {
   /** Printed date number (previous/next-month days keep their own number). */
   dayNum: number
   value: number
-  cashValue?: number
-  planValue?: number
+  planEquivalent?: number
   level: 0 | 1 | 2 | 3 | 4
   /** true = gray placeholder (leading previous month, future days, trailing next month). */
   placeholder: boolean
@@ -117,8 +113,7 @@ function buildMonthWeeks(days: readonly HeatmapDay[], now: Date): Cell[][] {
         date: iso,
         dayNum,
         value: isFuture ? 0 : value,
-        ...(!isFuture && dayEntry?.cashValue !== undefined ? { cashValue: dayEntry.cashValue } : {}),
-        ...(!isFuture && dayEntry?.planValue !== undefined ? { planValue: dayEntry.planValue } : {}),
+        ...(!isFuture && dayEntry?.planEquivalent !== undefined ? { planEquivalent: dayEntry.planEquivalent } : {}),
         level: isFuture ? 0 : level,
         placeholder: isFuture,
       })
@@ -167,8 +162,7 @@ function buildYearWeeks(days: readonly HeatmapDay[], now: Date, weekCount = 52):
         date: iso,
         dayNum: date.getDate(),
         value,
-        ...(!future && dayEntry?.cashValue !== undefined ? { cashValue: dayEntry.cashValue } : {}),
-        ...(!future && dayEntry?.planValue !== undefined ? { planValue: dayEntry.planValue } : {}),
+        ...(!future && dayEntry?.planEquivalent !== undefined ? { planEquivalent: dayEntry.planEquivalent } : {}),
         level,
         placeholder: future,
       })
@@ -191,17 +185,13 @@ function buildYearWeeks(days: readonly HeatmapDay[], now: Date, weekCount = 52):
  * @param props.unit - value metric: `cost` (default, money formatting) or
  *   `tokens` (compact token formatting).
  */
-export function UsageHeatmap({ days, currency, now, t, range = 'month', unit = 'cost', planLabels }: { days: readonly HeatmapDay[]; currency: CostCurrency; now?: Date; range?: 'month' | 'half' | 'year'; unit?: 'cost' | 'tokens'; planLabels?: { parenBoth: string; parenOnly: string }; t: (key: 'costAbbr' | 'noData' | 'heatmapLess' | 'heatmapMore') => string }): React.ReactNode {
+export function UsageHeatmap({ days, currency, now, t, range = 'month', unit = 'cost', planLabels }: { days: readonly HeatmapDay[]; currency: CostCurrency; now?: Date; range?: 'month' | 'half' | 'year'; unit?: 'cost' | 'tokens'; planLabels: { equivParen: string }; t: (key: 'costAbbr' | 'noData' | 'heatmapLess' | 'heatmapMore') => string }): React.ReactNode {
   const [hover, setHover] = useState<Cell | null>(null)
   const money = (cny: number): string => formatMoney(convertFromCny(cny, currency), currency)
-  const labels = planLabels ?? { parenBoth: zh.planSplitParenBoth, parenOnly: zh.planSplitParenOnly }
   const fmt = (value: number): string => (unit === 'tokens' ? formatTokens(value) : money(value))
   const fmtCell = (cell: Cell): string => {
-    if (unit !== 'cost' || cell.planValue === undefined || cell.planValue <= 0) return fmt(cell.value)
-    const cash = cell.cashValue ?? 0
-    return cash > 0
-      ? `${money(cell.value)}${labels.parenBoth.replace('{cash}', money(cash)).replace('{plan}', money(cell.planValue))}`
-      : `${money(cell.value)}${labels.parenOnly}`
+    if (unit !== 'cost' || cell.planEquivalent === undefined || cell.planEquivalent <= 0) return fmt(cell.value)
+    return `${money(cell.value)}${planLabels.equivParen.replace('{plan}', money(cell.planEquivalent))}`
   }
   // monthWeeks 无条件计算，保证跨 range 切换时 hooks 顺序稳定。
   const monthWeeks = useMemo(() => buildMonthWeeks(days, now ?? new Date()), [days, now])

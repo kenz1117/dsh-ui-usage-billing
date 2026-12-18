@@ -14,6 +14,7 @@ afterEach(() => { cleanup() })
 
 const t = (key: 'costAbbr' | 'noData' | 'heatmapLess' | 'heatmapMore'): string =>
   key === 'noData' ? '多' : key === 'heatmapLess' ? '少' : key === 'heatmapMore' ? '多' : '费用'
+const planLabels = { equivParen: '（套餐折算 {plan}）' }
 
 /** 固定锚点：2026-08-21，使格子数量、首行排布等断言确定化。 */
 const NOW = new Date(2026, 7, 21)
@@ -27,21 +28,21 @@ const DAYS: HeatmapDay[] = [
 
 describe('UsageHeatmap', () => {
   it('renders one cell per day of the current month (1st through today)', () => {
-    const { getAllByTestId } = render(<UsageHeatmap days={DAYS} currency="cny" now={NOW} t={t} />)
+    const { getAllByTestId } = render(<UsageHeatmap days={DAYS} currency="cny" now={NOW} t={t} planLabels={planLabels} />)
     const cells = getAllByTestId('heatmap-cell')
     // 本月 1~today 天数：2026-08-21 = 21 天（8/21 = 周五）。
     expect(cells).toHaveLength(21)
   })
 
   it('lights the cell of a nonzero-cost day', () => {
-    const { getAllByTestId } = render(<UsageHeatmap days={DAYS} currency="cny" now={NOW} t={t} />)
+    const { getAllByTestId } = render(<UsageHeatmap days={DAYS} currency="cny" now={NOW} t={t} planLabels={planLabels} />)
     const lit = getAllByTestId('heatmap-cell').filter(cell => Number(cell.getAttribute('data-level')) > 0)
     expect(lit.length).toBeGreaterThanOrEqual(2)
   })
 
   it('arranges cells in 7-column week rows (August 2026: 1st is Saturday)', () => {
     // 2026-08-01 是周六（getDay()=6）→ 第一行应有 6 个上月补位 + 1 个格子 = 7 列。
-    const { container } = render(<UsageHeatmap days={DAYS} currency="cny" now={NOW} t={t} />)
+    const { container } = render(<UsageHeatmap days={DAYS} currency="cny" now={NOW} t={t} planLabels={planLabels} />)
     const grid = container.querySelector('[aria-label="daily cost heatmap"]') as HTMLElement
     // 完整月视图：上月补位 6 + 本月 31 = 37 格 → 6 行 × 7 = 42 个子元素。
     expect(grid.children.length).toBe(42)
@@ -52,14 +53,14 @@ describe('UsageHeatmap', () => {
   })
 
   it('reveals the date and amount on hover', () => {
-    const { getAllByTestId, getByTestId } = render(<UsageHeatmap days={DAYS} currency="cny" now={NOW} t={t} />)
+    const { getAllByTestId, getByTestId } = render(<UsageHeatmap days={DAYS} currency="cny" now={NOW} t={t} planLabels={planLabels} />)
     fireEvent.mouseEnter(getAllByTestId('heatmap-cell')[0]!)
     const hover = getByTestId('heatmap-hover')
     expect(hover.textContent).toMatch(/· ¥/)
   })
 
   it('renders 52 weeks of compact cells in year range', () => {
-    const { getAllByTestId } = render(<UsageHeatmap days={DAYS} currency="cny" now={NOW} t={t} range="year" />)
+    const { getAllByTestId } = render(<UsageHeatmap days={DAYS} currency="cny" now={NOW} t={t} planLabels={planLabels} range="year" />)
     const cells = getAllByTestId('heatmap-year-cell')
     // 52 周 × 7 天。
     expect(cells.length).toBe(52 * 7)
@@ -69,7 +70,7 @@ describe('UsageHeatmap', () => {
   })
 
   it('labels the year range with month headers and weekday rows', () => {
-    const { getByTestId } = render(<UsageHeatmap days={DAYS} currency="cny" now={NOW} t={t} range="year" />)
+    const { getByTestId } = render(<UsageHeatmap days={DAYS} currency="cny" now={NOW} t={t} planLabels={planLabels} range="year" />)
     // 月份标题：月初列标注月份缩写（如 Aug）。
     const months = getByTestId('heatmap-year-months')
     expect(months.textContent).toMatch(/[A-Z][a-z]{2}/)
@@ -81,7 +82,7 @@ describe('UsageHeatmap', () => {
   })
 
   it('renders 26 weeks of large cells in half range (Codex-style shareable view)', () => {
-    const { getAllByTestId, getByTestId } = render(<UsageHeatmap days={DAYS} currency="cny" now={NOW} t={t} range="half" />)
+    const { getAllByTestId, getByTestId } = render(<UsageHeatmap days={DAYS} currency="cny" now={NOW} t={t} planLabels={planLabels} range="half" />)
     // 26 周 × 7 天。
     expect(getAllByTestId('heatmap-year-cell')).toHaveLength(26 * 7)
     // 半年视图用独立容器 testid 与 `.heatmapHalf` 修饰类（CSS 放大格子）。
@@ -89,7 +90,7 @@ describe('UsageHeatmap', () => {
   })
 
   it('formats hover amounts as tokens when unit=tokens', () => {
-    const { getAllByTestId, getByTestId } = render(<UsageHeatmap days={DAYS} currency="cny" now={NOW} t={t} unit="tokens" />)
+    const { getAllByTestId, getByTestId } = render(<UsageHeatmap days={DAYS} currency="cny" now={NOW} t={t} planLabels={planLabels} unit="tokens" />)
     fireEvent.mouseEnter(getAllByTestId('heatmap-cell')[0]!)
     const hover = getByTestId('heatmap-hover')
     // token 口径：紧凑格式化数字，不带货币符号。

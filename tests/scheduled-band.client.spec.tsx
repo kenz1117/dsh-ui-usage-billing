@@ -46,7 +46,7 @@ describe('source-scoped peak displays', () => {
     }
   })
   it('colors each historical row by its recorded tier', () => {
-    const view = render(<RoundCostChart rounds={[{ ...turn, scheduleTier: 'offPeak' }, { ...turn, turn: 2 }]} flags={[]} currency="cny" t={key => key} />)
+    const view = render(<RoundCostChart rounds={[{ ...turn, scheduleTier: 'offPeak' }, { ...turn, turn: 2 }]} flags={[]} currency="cny" t={key => key} planLabels={{ equivParen: ' (est. {plan})', legend: 'Plan equiv.' }} />)
     const cols = view.container.querySelectorAll('[class*="roundsBarCol_"]')
     expect(cols[0]?.className).toContain('roundsBarColOff')
     expect(cols[1]?.className).toContain('roundsBarColPeak')
