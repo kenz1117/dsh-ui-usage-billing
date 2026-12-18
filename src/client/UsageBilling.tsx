@@ -4660,7 +4660,11 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
   const { usage, balance, subscriptions, relay, reloadStats } = readings
   const stats = usage.data ?? EMPTY_STATS
   const statsError = usage.error
-  const incomplete = usage.stale || (stats.unreadableSessions ?? 0) > 0
+  // 读数过期（取数失败后保留上一次读数 / 回落下发）时数字可能不是最新，按量提醒先不发。
+  // 读不了的会话（unreadableSessions）不计入：可读部分的费用是下界，按下界提醒只会偏晚、
+  // 不会误报；而这个计数对老用户长期存在（极老 v0 会话被宿主拒读后不再恢复），算进来
+  // 等于把预算提醒整体关掉（tests/unreadable-alerts.client.spec.tsx）。
+  const incomplete = usage.stale
   const balances = balance.data?.balances ?? NO_BALANCES
   const reconcile = balance.stale || incomplete ? undefined : balance.data?.reconcile
   const quotas = subscriptions.data ?? NO_QUOTAS
