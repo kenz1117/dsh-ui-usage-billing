@@ -69,7 +69,7 @@ Most billing plugins stop at "token count × unit price". dsh-ui-usage-billing t
 
 ### Eight sections, one consistent ledger
 
-Overview / Queue / Billing / Usage / Trends / Agents / Rates / Settings. The hero and KPIs cover today, 7 days, week, month, all time and custom dates; trends, heatmaps, budgets, rates and searchable settings all read the same real ledger.
+Overview / Queue / Billing / Usage / Trends / Agents / Rates / Settings. The hero and KPIs cover today, 7 days, week, month, all time and custom dates; trends, heatmaps, budgets, rates and searchable settings all read the same real ledger. The 7-day cost preview in the overview does not follow the selected range and opens the 7-day cost trend; day-based ranges are cut in the aggregation host’s time zone (shown in the panel title), so the figures still line up when the host is reached remotely from a browser in another time zone.
 
 ![Overview: range-based hero, year/today/month projection, KPIs and usage heatmap](screenshots/overview.png)
 
@@ -106,7 +106,7 @@ Settings are stored in `DSH_HOME/.dsh-usage-peak-schedule.json`, configurable vi
 - **Subscription quotas**: detect Kimi, Z.ai, OpenCode Go, MiniMax, Claude, CommandCode and more, with remaining quota and reset times; subscription-channel model cost is 0.
 - **Official balances** cover DeepSeek, Kimi, StepFun, SiliconFlow, xAI, Zhipu GLM and Tencent Cloud TokenHub. The dashboard estimates days remaining from the last seven days of spending for single-currency balances.
 - **DeepSeek wallets** appear on separate rows. The Platform wallet uses the API key. The sign-in wallet requires the optional `deepseekAccount` host service and the UI’s host version, language and time zone. If the service or metadata is missing (for example, the host omits its optional `release` field), the sign-in row explains why. The sign-in integration has been tested with a simulated service; host `0.2.3-alpha.3` now provides that service — a signed-out account shows the reason on that row instead of 0. Reading the balance of a really signed-in account is still pending on-device verification.
-- **DeepSeek reconciliation** compares the CNY Platform wallet’s balance change with spending attributable to that wallet since the same baseline. When both wallets are active, the plugin can still reconcile traffic to the official API site if the API-key route owns that site exclusively and there are no ambiguous direct calls. A source change, an unavailable wallet or ambiguous spending resets the baseline.
+- **DeepSeek reconciliation** compares the CNY Platform wallet’s balance change with spending attributable to that wallet since the same baseline. When both wallets are active, the plugin can still reconcile traffic to the official API site if the API-key route owns that site exclusively and there are no ambiguous direct calls. A source change, an unavailable wallet or ambiguous spending resets the baseline. The host’s built-in DeepSeek channel (`deepseek-official`) is reconciled against the Platform API-key wallet, and distinct API-key wallets keep separate baselines.
 - **Relays and reconciliation**: merge keys by site, read New API / Sub2API rolling quotas, and cross-check custom endpoints or official balance deltas against the ledger.
 
 ![Billing: provider billing & subscriptions (balance, plan quota, model usage) and session detail](screenshots/billing.png)
@@ -125,18 +125,19 @@ Settings are stored in `DSH_HOME/.dsh-usage-peak-schedule.json`, configurable vi
 ## 🛡️ Robustness & privacy
 
 - **Real aggregation**: incremental Session-log reads, per-session corruption tolerance, snapshots and a durable ledger; uncatalogued and estimated prices stay explicit.
+- **A failed read is never shown as 0**: usage, balances, subscription quotas and relay quotas are read separately; when one source fails to refresh, the last good reading stays with its timestamp and a retry button, the card shows “—” until the first reading arrives, and a malformed response is treated as a failed read instead of rendering as zeros or breaking the panel.
 - **Read-only by default**: no system-prompt injection, Session creation or Prompt submission; only explicit enqueueing writes a new Session, still under host permissions.
 - **Loopback security**: peer-socket and Host checks on HTTP, plus Origin, Content-Type and body limits on writes; CSV formula-injection protection.
 - **Complete experience**: independent language and three-currency preferences, keyboard focus, and provider health expressed through shape, color and text.
 
 ## 🚀 Quick start
 
-One codebase currently supports DSH `0.1.2-alpha.1` through `0.3.0-rc.4`. Stable and preview releases share the same compatibility matrix: stable releases use npm `latest`, while previews use `alpha`. npm `latest` currently points to stable `1.8.15` (everything in `1.8.14`, the verified `1.8.3-alpha.21` preview — four sidebar entry forms and per-source off-peak queue judging — plus `1.8.3-alpha.22` with relay quota probe exclusions); `alpha` points at `1.8.3-alpha.31` (issue #161: stylesheets refresh in place when the host hot-replaces the plugin after an in-app update; includes the host `0.3.0-rc.3` / `0.3.0-rc.4` declarations, 47 per-version declarations).
+One codebase currently supports DSH `0.1.2-alpha.1` through `0.3.0-rc.4`. Stable and preview releases share the same compatibility matrix: stable releases use npm `latest`, while previews use `alpha`. npm `latest` currently points to stable `1.8.16` (everything in `1.8.15`, the verified `1.8.3-alpha.23` through `1.8.3-alpha.31` previews, plus the dashboard redesign; 47 per-version declarations); `alpha` remains at `1.8.3-alpha.31` (its content is covered by `1.8.16`).
 
 `dsh plugin add` requires an explicit `--profile`. Pinning an exact version is recommended so a package manager's release cooldown cannot resolve a different version. Install the current stable release with:
 
 ```sh
-dsh plugin --profile web add npm:@kenz1117/dsh-ui-usage-billing@1.8.15
+dsh plugin --profile web add npm:@kenz1117/dsh-ui-usage-billing@1.8.16
 ```
 
 Default installations can also use `@latest`. Check the host with `dsh --version` or `npm ls -g @deepseek-ai/dsh`.
@@ -279,7 +280,7 @@ For on-machine debugging: `dsh plugin --profile web add "link:<absolute path to 
 
 ## 📦 Release
 
-This standalone npm package maintains one `main` codebase. Stable releases use non-prerelease versions and npm `latest`; previews use prerelease versions and npm `alpha`. npm `latest` currently points to stable `1.8.15`, while `alpha` remains at `1.8.3-alpha.22`; see [COMPATIBILITY.md](COMPATIBILITY.md).
+This standalone npm package maintains one `main` codebase. Stable releases use non-prerelease versions and npm `latest`; previews use prerelease versions and npm `alpha`. npm `latest` currently points to stable `1.8.16`, while `alpha` remains at `1.8.3-alpha.31`; see [COMPATIBILITY.md](COMPATIBILITY.md).
 
 ```sh
 pnpm test && pnpm run build   # full tests + build before release
@@ -294,7 +295,7 @@ The host discovers the browser side automatically via the `dsh.client` declarati
 
 - **Permission level: high**: reads durable Session logs, calls vendor / subscription / balance / pricing APIs, reads `apiKeyEnv` through the credentials seam, and writes the ledger, snapshots and task queue under the harness home. The plugin itself has **no** command-execution / shell capability; only explicit enqueueing creates a host Session and submits a Prompt, while Agent tools remain governed by the host's existing permissions and approvals.
 - **Update channel: `user-reviewed`**: with file / network / credential capabilities, DSH STORE requires local manual confirmation on every install; review the repo, pinned commit, lifecycle scripts, and impact scope before installing.
-- **Compatibility**: stable and preview releases from the current `main` share one matrix covering DSH `0.1.2-alpha.1` through `0.3.0-rc.4`, with 47 per-version declarations. The current stable release is `1.8.15` (npm `latest`; `1.8.14`, the verified `1.8.3-alpha.21` preview, and `1.8.3-alpha.22`); the preview channel is `1.8.3-alpha.31` (npm `alpha`; issue #161: stylesheets refresh in place when the host hot-replaces the plugin after an in-app update). Release channels and monitoring are documented in [COMPATIBILITY.md](COMPATIBILITY.md). Node.js `^22.19.0 || >=24.0.0`.
+- **Compatibility**: stable and preview releases from the current `main` share one matrix covering DSH `0.1.2-alpha.1` through `0.3.0-rc.4`, with 47 per-version declarations. The current stable release is `1.8.16` (npm `latest`; `1.8.15`, the verified `1.8.3-alpha.23` through `1.8.3-alpha.31` previews, and the dashboard redesign); the preview channel is `1.8.3-alpha.31` (npm `alpha`; its content is covered by the stable release). Release channels and monitoring are documented in [COMPATIBILITY.md](COMPATIBILITY.md). Node.js `^22.19.0 || >=24.0.0`.
 - **Lifecycle**: no `preinstall` / `install` / `postinstall` / `prepare` (ready on install).
 - **No impersonation**: adds only its own entry id `ui-usage-billing`; `@deepseek-ai/dsh-*` packages are `peerDependencies` only (no reinstall / replace / shadowing of official components); the package uses the third-party namespace `@kenz1117/*`.
 - **Build artifacts**: runtime files `lib/*` and `cordis.patch.yml` are committed at the pinned commit and declared in `files`.
