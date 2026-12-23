@@ -11,7 +11,7 @@
 | **正式版** | 非预发布 SemVer（如 `1.8.0`） | `latest` | 正式 Release | 已完成验收、面向默认安装 |
 | **预览版** | 带预发布后缀（如 `1.8.1-alpha.2`） | `alpha` | Pre-release | 新功能与宿主适配的先行验证 |
 
-当前发行状态：npm `latest` 指向 `1.8.16` 正式版（= `1.8.15` + 已验收的 `1.8.3-alpha.23` ~ `1.8.3-alpha.31` + 仪表盘改版，矩阵 47 项）；`alpha` 指向 `1.8.3-alpha.31`（内容已由 `1.8.16` 覆盖）。后续正式版只切 `latest`，预览版只切 `alpha`，不再同时切 `latest`。兼容状态以 [COMPATIBILITY.md](COMPATIBILITY.md) 为准（当前矩阵 47 项，至宿主 `0.3.0-rc.4`）。
+当前发行状态：npm `latest` 指向 `1.8.16` 正式版（= `1.8.15` + 已验收的 `1.8.3-alpha.23` ~ `1.8.3-alpha.31` + 仪表盘改版，矩阵 47 项）；`alpha` 指向 `1.8.3-alpha.32`（预览版：issue #163 低谷队列锁陈旧锁自愈）。后续正式版只切 `latest`，预览版只切 `alpha`，不再同时切 `latest`。兼容状态以 [COMPATIBILITY.md](COMPATIBILITY.md) 为准（当前矩阵 47 项，至宿主 `0.3.0-rc.4`）。
 
 原则：
 
@@ -119,6 +119,7 @@ in-process DSH host 又不带桌面运行时（UI 组件加载不全）。双层
   - **档位与倒计时按候选下发**，横幅按**所选模型**显示（`TaskQueueModel` 带 `tier`/`nextSwitchInMs`）。
   - **模型目录缓存不缓存档位**（档位随时间变，缓存 60s 会显示过期的倒计时）——只缓存目录事实，档位每次快照现算。
   - 由 lint **守卫 14「低谷队列按来源判档」**兜底（钉死走按来源判档、候选要求已配时段、「省什么」三档共用映射、横幅按所选模型）。
+- **队列文件锁要能自愈陈旧锁（2026-12-23，issue #163）**：持锁进程崩溃留下 0 字节/不完整 `<queue>.lock` 时，库层 `holderExited()` 对非 `<pid>\n` 内容返回 false、永不接管 → `pump()` 每轮 `FILE_LOCK_TIMEOUT` 永久卡死。`TaskQueueEngine.update()` 锁等待超时后调 `reclaimStaleQueueLock()`：仅当锁 `mtime` 年龄 ≥ 60s 才删锁并重试一次（与 `src/index.ts` 的 `reclaimStaleLedgerLock()` 同构）；锁太新 / 已消失 / 非超时错误原样上抛。超时判定 `isLockTimeoutError()` 优先认 `code === 'FILE_LOCK_TIMEOUT'`（宿主 0.3.0 起），旧宿主回退匹配消息 `timed out waiting for the writer lock`。`tests/task-queue.spec.ts` 两条用例钉住（陈旧 0 字节锁自愈 / 新鲜锁不误删）。
 - **中转站额度探测的排除项（2026-12-05，issue #152）**：报告者实测——自建网关（只实现 OpenAI 兼容接口、没有余额/额度端点）被每 10 分钟探一次 `/v1/usage` + `/api/status` → 稳定 404，污染网关日志与错误率告警，面板上完全无感知。**根因两条**：①`refreshRelay` 把「配了非官方 baseURL + 能解析到 key」的路由一律当疑似中转站探测，只跳过官方域名；②**识别失败不写指纹缓存**（`fingerprintCache` 只在解析成功时写）→ 每轮都重探；熔断也挡不住（`relayGate` 3 次失败冷却 60s ≪ 10 分钟轮询周期）。
   - **落法**：插件 config 新增 `relayQuotaExclusions?: string[]`，每项可写**路由名**或 **origin**，**精确匹配**、不支持通配/后缀（与 `trustedHosts` 同姿态）。命中即**完全不发请求**、也不在面板占位。
   - **纯增量**：未配置时行为与此前**逐字一致**（存量中转站用户不受影响）——这也是选「排除项」而非「显式添加才探测」的原因：后者会让所有现有中转站用户突然失去额度显示（他们从没「添加」过任何东西），是破坏性变更。
