@@ -2,11 +2,21 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。条目按版本倒序，只记录用户可感知的变更；完整提交历史见 [GitHub commits](https://github.com/kenz1117/dsh-ui-usage-billing/commits/main)。
 
-当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.3.0-rc.5。当前 `latest` 指向 `1.8.16` 正式版（= `1.8.15` + 已验收的 `1.8.3-alpha.23` ~ `1.8.3-alpha.31` + 仪表盘改版；兼容矩阵 47 项，至宿主 `0.3.0-rc.4`）；`alpha` 指向 `1.8.3-alpha.33`（预览版：宿主 `0.3.0-rc.5` 兼容声明——零代码适配，矩阵 47 → 48 项；含上一版 `1.8.3-alpha.32` 的 issue #163 低谷队列锁陈旧锁自愈）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.3.0-rc.5。当前 `latest` 指向 `1.8.17` 正式版（= `1.8.16` + 已验收的 `1.8.3-alpha.32` / `1.8.3-alpha.33`：issue #163 低谷队列锁陈旧锁自愈 + 宿主 `0.3.0-rc.5` 兼容声明；兼容矩阵 48 项，至宿主 `0.3.0-rc.5`）；`alpha` 仍指向 `1.8.3-alpha.33`（其内容已由 `1.8.17` 覆盖）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
 ## 当前版本（1.8.x，适配 DSH 0.1.2-alpha.1 ~ 0.3.0-rc.5）
 
 > 安装建议钉具体版本号，避免包管理器的发布冷静期解析到其他版本。
+
+### v1.8.17（2026-12-23）
+
+**正式版**：晋升 `1.8.16` + 已验收的预览版 `1.8.3-alpha.32` / `1.8.3-alpha.33`（issue #163 低谷队列锁陈旧锁自愈 + 宿主 `0.3.0-rc.5` 兼容声明，零代码适配，兼容矩阵 47 → 48 项）。预览通道停在 `1.8.3-alpha.33`（npm `alpha` 未切换），其内容已由本正式版覆盖。
+
+- **修正：低谷队列被崩溃残留的文件锁永久卡死（issue #163，来自外部 PR #167）**。报告者实测（Windows）在 `%DSH_HOME%` 留下 0 字节的 `.dsh-usage-task-queue.json.lock`（上次进程中断的残留）后，`pump()` 每 15 秒重试一次、每次等 5 秒后抛 `FILE_LOCK_TIMEOUT`，日志持续刷、队列再也不动。根因：锁库的 `holderExited()` 只认 `<pid>\n` 记录，0 字节 / 不完整内容一律当作「持有者仍活着」、永不接管（账本锁在 issue #48 已有同类自愈，队列锁此前漏了）。落法：`TaskQueueEngine.update()` 锁等待超时后调用 `reclaimStaleQueueLock()`——仅当锁 `mtime` 年龄 ≥ 60s 才删除陈旧锁并重试一次；锁太新、已消失或非超时错误一律原样上抛。超时判定优先认 `code === 'FILE_LOCK_TIMEOUT'`（宿主 0.3.0 起），旧宿主（0.1.2 ~ 0.2.x 只抛普通 Error）回退匹配消息 `timed out waiting for the writer lock`。与 `src/index.ts` 的 `reclaimStaleLedgerLock()` 同构。
+- **兼容：声明宿主 `0.3.0-rc.5`（矩阵 47 → 48 项），零代码适配**。宿主 `0.3.0-rc.5`（2026-12-23，Pre-release；npm `next`）的变更清单两条——pwsh 工具支持省略 `description` 参数直接运行命令、前台命令超时转后台的状态显示优化——都不在本插件的依赖面。逐包比对 59 个 `dsh-*` pin（rc.4 / rc.5 两版 tarball，逐个核对包内 `version`）：653 个 `.d.ts` 去注释 / 版本串后 token 级全等（零增删改）；运行时只有 `dsh-client-ui-sidebar/lib/client.js` 的构建版本串不同（`0.3.0-rc.4-63fc956` → `0.3.0-rc.5-2166715`）。
+- devDependencies 59 个 `dsh-*` pin 全部对齐 `0.3.0-rc.5`（`dsh-invariants` 仍 `0.2.0-rc.2`）；重锁后 `pnpm-lock.yaml` 3699 行不增不减，仅 integrity 随版本变化。
+- **体积**：客户端 bundle **450,529 字节（440.0 KiB，自设强线 500 KiB，余量 60.0 KiB）**（与 `1.8.16` 相同）；`lib/index.js` 473,474 字节（较 `1.8.16` +1,723，即 #163 的锁自愈代码）。
+- **验收**：1279 用例（118 文件）全绿（新增 2 条：陈旧 0 字节锁自愈 / 新鲜锁不误删）/ lint 十七条纪律守卫 + 平台种子校验全绿（参照 tag `dsh-v0.3.0-rc.5`，11 模块一致）/ 兼容矩阵 48 项（`check-compat` 全绿）与目录校验全绿 / 重建的 `lib/index.js` 与提交逐字节一致。真机：①隔离宿主 `0.3.0-rc.5`（端口 3104，profile 指向本仓构建）`pluginVersion` = `1.8.17`，13 条端点状态码正确（`session-usage` 缺参 400 / 不存在 404 为预期）；与宿主 `0.3.0-rc.3`（端口 3105）同数据 A/B，`usage-stats` 去掉 `updatedAt` 后逐字段相同；②#163 修复在隔离宿主 `0.3.0-rc.3`（端口 3103）验证：放入 0 字节陈旧锁（mtime 拨到 2 分钟前）后 `POST /api/billing/task-queue`（`clearFinished`）等约 5.1 秒返回 200、锁被删除、日志记下「队列锁已存在 126s（崩溃残留），清理后重试」；再放一把新鲜 0 字节锁 → 5.1 秒后返回 503 且锁未被误删；移除后同一请求 1.4ms 返回 200。
 
 ### v1.8.3-alpha.33（2026-12-23）
 
