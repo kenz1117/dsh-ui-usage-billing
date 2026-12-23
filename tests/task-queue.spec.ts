@@ -6,7 +6,7 @@
  * engines sharing DSH_HOME cannot admit the same prompt twice.
  */
 
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -860,4 +860,33 @@ describe('TaskQueueEngine source Session reuse (issue #118)', () => {
     })
     expect(prompts).toHaveLength(1)
   })
+})
+
+describe('TaskQueueEngine stale queue lock recovery (issue #163)', () => {
+  it('reclaims a stale empty queue lock and enqueues the task', async () => {
+    const { controller } = fakeController()
+    const engine = makeEngine(controller, () => PEAK)
+    // 0 字节锁：库层 holderExited() 永不接管，只能靠年龄自愈。
+    const lockPath = join(root, 'queue.json.lock')
+    const stale = new Date(Date.now() - 120_000)
+    await writeFile(lockPath, '')
+    await utimes(lockPath, stale, stale)
+
+    await enqueue(engine)
+
+    expect((await engine.snapshot()).tasks[0]?.status).toBe('queued')
+    expect(await readFile(join(root, 'queue.json'), 'utf8')).toContain('harmless task')
+    await expect(stat(lockPath)).rejects.toThrow()
+  }, 15_000)
+
+  it('keeps failing while the contending queue lock is fresh', async () => {
+    const { controller } = fakeController()
+    const engine = makeEngine(controller, () => PEAK)
+    // 新鲜锁：持有者 pid 为当前进程（恒存活），库层不会接管，也不得被自愈误删。
+    const lockPath = join(root, 'queue.json.lock')
+    await writeFile(lockPath, `${process.pid}\n`)
+
+    await expect(enqueue(engine)).rejects.toThrow('timed out waiting for the writer lock')
+    await expect(stat(lockPath)).resolves.toBeTruthy()
+  }, 15_000)
 })

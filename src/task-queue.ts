@@ -8,7 +8,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, rm } from 'node:fs/promises'
 import { dirname, isAbsolute } from 'node:path'
 import { writeFileAtomic, withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import type { SessionController } from '@deepseek-ai/dsh-api-session-controller'
@@ -46,6 +46,43 @@ function isInsideDirectory(cwd: string, project: string): boolean {
   return cwd === project || cwd.startsWith(`${project}/`)
 }
 const LOCK_WAIT_MS = 5_000
+/**
+ * 锁年龄超过该值判为崩溃残留的孤儿锁。队列锁持锁期间只做本地
+ * read-mutate-write，毫秒级；没有活跃 writer 会合法持有 60s。
+ */
+const STALE_QUEUE_LOCK_MS = 60_000
+
+/**
+ * 锁等待超时判定（issue #163）。宿主 0.3.0 起抛 `FileLockError`（code
+ * `FILE_LOCK_TIMEOUT`）；0.1.2 ~ 0.2.x 只抛普通 Error，只能退回消息匹配
+ * （所有受支持版本的消息都含 `timed out waiting for the writer lock`）。
+ */
+function isLockTimeoutError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  if ((error as { code?: unknown }).code === 'FILE_LOCK_TIMEOUT') return true
+  return error.message.includes('timed out waiting for the writer lock')
+}
+
+/**
+ * 队列锁等待超时后的孤儿锁自愈（issue #163）：仅当锁文件年龄超过
+ * STALE_QUEUE_LOCK_MS 才清理，避免误删慢 writer 的活跃锁。
+ * @param queuePath - 队列文件路径（锁为其 `.lock` 兄弟文件）。
+ * @returns 是否清理了孤儿锁；false = 锁已消失或太新鲜，调用方上抛原错误。
+ */
+async function reclaimStaleQueueLock(queuePath: string): Promise<boolean> {
+  const lockPath = `${queuePath}.lock`
+  let ageMs: number
+  try {
+    ageMs = Date.now() - (await lstat(lockPath)).mtimeMs
+  } catch {
+    // 锁在超时前后已消失（慢 writer 完成）：无可清理对象。
+    return false
+  }
+  if (ageMs < STALE_QUEUE_LOCK_MS) return false
+  console.warn(`[usage-billing] 队列锁已存在 ${Math.round(ageMs / 1000)}s（崩溃残留），清理后重试：${lockPath}`)
+  await rm(lockPath, { force: true })
+  return true
+}
 const LEASE_MS = 45_000
 const HEARTBEAT_MS = 15_000
 const OPTIONS_CACHE_MS = 60_000
@@ -786,7 +823,7 @@ export class TaskQueueEngine {
 
   private async update(mutate: (tasks: StoredTask[]) => void): Promise<void> {
     await mkdir(dirname(this.options.filePath), { recursive: true, mode: 0o700 })
-    await withFileLock(this.options.filePath, async () => {
+    const commit = async (): Promise<void> => {
       const { document, rawMain } = await this.readDocumentWithRaw()
       const tasks = [...document.tasks]
       mutate(tasks)
@@ -803,7 +840,16 @@ export class TaskQueueEngine {
       }
       const next: QueueDocument = { version: QUEUE_VERSION, tasks }
       await writeFileAtomic(this.options.filePath, JSON.stringify(next), { mode: 0o600, dirMode: 0o700 })
-    }, { waitMs: LOCK_WAIT_MS })
+    }
+    try {
+      await withFileLock(this.options.filePath, commit, { waitMs: LOCK_WAIT_MS })
+    } catch (error) {
+      // 仅锁等待超时进入孤儿锁自愈（issue #163）：锁持有者崩溃后残留的锁无人
+      // 释放，库层竞争者永不删除存在的锁，队列写入会永久超时。其余错误原样上抛。
+      if (!isLockTimeoutError(error)) throw error
+      if (!(await reclaimStaleQueueLock(this.options.filePath))) throw error
+      await withFileLock(this.options.filePath, commit, { waitMs: LOCK_WAIT_MS })
+    }
   }
 
   private async readDocument(): Promise<QueueDocument> {
