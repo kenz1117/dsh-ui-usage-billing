@@ -132,7 +132,7 @@ Settings are stored in `DSH_HOME/.dsh-usage-peak-schedule.json`, configurable vi
 
 ## 🚀 Quick start
 
-One codebase currently supports DSH `0.1.2-alpha.1` through `0.3.0-rc.4`. Stable and preview releases share the same compatibility matrix: stable releases use npm `latest`, while previews use `alpha`. npm `latest` currently points to stable `1.8.16` (everything in `1.8.15`, the verified `1.8.3-alpha.23` through `1.8.3-alpha.31` previews, plus the dashboard redesign; 47 per-version declarations); `alpha` points at `1.8.3-alpha.32` (issue #163: stale task queue lock self-heal).
+One codebase currently supports DSH `0.1.2-alpha.1` through `0.3.0-rc.5`. Stable and preview releases share the same compatibility matrix: stable releases use npm `latest`, while previews use `alpha`. npm `latest` currently points to stable `1.8.16` (everything in `1.8.15`, the verified `1.8.3-alpha.23` through `1.8.3-alpha.31` previews, plus the dashboard redesign; 47 per-version declarations); `alpha` points at `1.8.3-alpha.33` (host `0.3.0-rc.5` compatibility declaration — zero code adaptation, the matrix grew from 47 to 48 per-version declarations; plus `1.8.3-alpha.32`'s issue #163 stale task queue lock self-heal).
 
 `dsh plugin add` requires an explicit `--profile`. Pinning an exact version is recommended so a package manager's release cooldown cannot resolve a different version. Install the current stable release with:
 
@@ -280,7 +280,7 @@ For on-machine debugging: `dsh plugin --profile web add "link:<absolute path to 
 
 ## 📦 Release
 
-This standalone npm package maintains one `main` codebase. Stable releases use non-prerelease versions and npm `latest`; previews use prerelease versions and npm `alpha`. npm `latest` currently points to stable `1.8.16`, while `alpha` points at `1.8.3-alpha.32`; see [COMPATIBILITY.md](COMPATIBILITY.md).
+This standalone npm package maintains one `main` codebase. Stable releases use non-prerelease versions and npm `latest`; previews use prerelease versions and npm `alpha`. npm `latest` currently points to stable `1.8.16`, while `alpha` points at `1.8.3-alpha.33`; see [COMPATIBILITY.md](COMPATIBILITY.md).
 
 ```sh
 pnpm test && pnpm run build   # full tests + build before release
@@ -295,7 +295,7 @@ The host discovers the browser side automatically via the `dsh.client` declarati
 
 - **Permission level: high**: reads durable Session logs, calls vendor / subscription / balance / pricing APIs, reads `apiKeyEnv` through the credentials seam, and writes the ledger, snapshots and task queue under the harness home. The plugin itself has **no** command-execution / shell capability; only explicit enqueueing creates a host Session and submits a Prompt, while Agent tools remain governed by the host's existing permissions and approvals.
 - **Update channel: `user-reviewed`**: with file / network / credential capabilities, DSH STORE requires local manual confirmation on every install; review the repo, pinned commit, lifecycle scripts, and impact scope before installing.
-- **Compatibility**: stable and preview releases from the current `main` share one matrix covering DSH `0.1.2-alpha.1` through `0.3.0-rc.4`, with 47 per-version declarations. The current stable release is `1.8.16` (npm `latest`; `1.8.15`, the verified `1.8.3-alpha.23` through `1.8.3-alpha.31` previews, and the dashboard redesign); the preview channel is `1.8.3-alpha.32` (npm `alpha`; issue #163 stale task queue lock self-heal). Release channels and monitoring are documented in [COMPATIBILITY.md](COMPATIBILITY.md). Node.js `^22.19.0 || >=24.0.0`.
+- **Compatibility**: stable and preview releases from the current `main` share one matrix covering DSH `0.1.2-alpha.1` through `0.3.0-rc.5`, with 48 per-version declarations. The current stable release is `1.8.16` (npm `latest`; `1.8.15`, the verified `1.8.3-alpha.23` through `1.8.3-alpha.31` previews, and the dashboard redesign); the preview channel is `1.8.3-alpha.33` (npm `alpha`; host `0.3.0-rc.5` compatibility declaration — zero code adaptation, the matrix grew from 47 to 48 per-version declarations; plus `1.8.3-alpha.32`'s issue #163 stale task queue lock self-heal). Release channels and monitoring are documented in [COMPATIBILITY.md](COMPATIBILITY.md). Node.js `^22.19.0 || >=24.0.0`.
 - **Lifecycle**: no `preinstall` / `install` / `postinstall` / `prepare` (ready on install).
 - **No impersonation**: adds only its own entry id `ui-usage-billing`; `@deepseek-ai/dsh-*` packages are `peerDependencies` only (no reinstall / replace / shadowing of official components); the package uses the third-party namespace `@kenz1117/*`.
 - **Build artifacts**: runtime files `lib/*` and `cordis.patch.yml` are committed at the pinned commit and declared in `files`.

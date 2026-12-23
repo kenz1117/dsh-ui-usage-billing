@@ -2,11 +2,20 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。条目按版本倒序，只记录用户可感知的变更；完整提交历史见 [GitHub commits](https://github.com/kenz1117/dsh-ui-usage-billing/commits/main)。
 
-当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.3.0-rc.4。当前 `latest` 指向 `1.8.16` 正式版（= `1.8.15` + 已验收的 `1.8.3-alpha.23` ~ `1.8.3-alpha.31` + 仪表盘改版；兼容矩阵 47 项，至宿主 `0.3.0-rc.4`）；`alpha` 指向 `1.8.3-alpha.32`（预览版：issue #163 低谷队列锁陈旧锁自愈）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.3.0-rc.5。当前 `latest` 指向 `1.8.16` 正式版（= `1.8.15` + 已验收的 `1.8.3-alpha.23` ~ `1.8.3-alpha.31` + 仪表盘改版；兼容矩阵 47 项，至宿主 `0.3.0-rc.4`）；`alpha` 指向 `1.8.3-alpha.33`（预览版：宿主 `0.3.0-rc.5` 兼容声明——零代码适配，矩阵 47 → 48 项；含上一版 `1.8.3-alpha.32` 的 issue #163 低谷队列锁陈旧锁自愈）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
-## 当前版本（1.8.x，适配 DSH 0.1.2-alpha.1 ~ 0.3.0-rc.4）
+## 当前版本（1.8.x，适配 DSH 0.1.2-alpha.1 ~ 0.3.0-rc.5）
 
 > 安装建议钉具体版本号，避免包管理器的发布冷静期解析到其他版本。
+
+### v1.8.3-alpha.33（2026-12-23）
+
+**预览版**：宿主 `0.3.0-rc.5` 兼容声明（零代码适配，兼容矩阵 47 → 48 项）。正式通道仍停 `1.8.16`，本版只走 npm `alpha` 与 GitHub Pre-release。
+
+- **兼容：声明宿主 `0.3.0-rc.5`（矩阵 47 → 48 项），零代码适配**。宿主 `0.3.0-rc.5`（2026-12-23，Pre-release；npm `next`）的变更清单两条——pwsh 工具支持省略 `description` 参数直接运行命令、前台命令超时转后台的状态显示优化——都不在本插件的依赖面。逐包比对 59 个 `dsh-*` pin（rc.4 / rc.5 两版 tarball，逐个核对包内 `version`）：653 个 `.d.ts` 去注释 / 版本串后 token 级全等（零增删改）；运行时只有 `dsh-client-ui-sidebar/lib/client.js` 的构建版本串不同（`0.3.0-rc.4-63fc956` → `0.3.0-rc.5-2166715`）。
+- devDependencies 59 个 `dsh-*` pin 全部对齐 `0.3.0-rc.5`（`dsh-invariants` 仍 `0.2.0-rc.2`）；重锁后 `pnpm-lock.yaml` 3699 行不增不减，仅 integrity 随版本变化。`tsc -b` 零错误，重建产物与 `1.8.3-alpha.32` 逐字节相同（本版不提交 `lib`）——对用户是纯元数据变更，变的只有兼容声明。
+- **体积**：客户端 bundle **450,529 字节（440.0 KiB，自设强线 500 KiB，余量 60.0 KiB）**（不变）；`lib/index.js` 473,474 字节（不变）。
+- **验收**：1279 用例（118 文件）全绿（依赖已对齐 `0.3.0-rc.5`）/ lint 十七条纪律守卫 + 平台种子校验全绿（参照 tag `dsh-v0.3.0-rc.5`，11 模块一致）/ 兼容矩阵 48 项（`check-compat` 全绿）与目录校验全绿。真机（隔离宿主 `0.3.0-rc.5`，端口 3104，profile 指向本仓构建）：`pluginVersion` = `1.8.3-alpha.33`，13 条端点状态码正确（`session-usage` 缺参 400 / 不存在 404 为预期）；与宿主 `0.3.0-rc.3`（端口 3105）同数据 A/B，`usage-stats` 去掉 `updatedAt` 后逐字段相同。
 
 ### v1.8.3-alpha.32（2026-12-23）
 
