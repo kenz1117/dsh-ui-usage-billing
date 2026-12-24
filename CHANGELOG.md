@@ -8,6 +8,13 @@
 
 > 安装建议钉具体版本号，避免包管理器的发布冷静期解析到其他版本。
 
+### 未发布 / Unreleased
+
+- 自定义单价候选区分模型配置状态、历史调用与目录来源。仪表盘和即时代费条的会话合计按自定义单价重估时，保留可核实的搜索请求费用。历史渠道继续展示可核实的用量，设置中可按来源、模型和日期单独估算中转分组的充值成本。
+- 低谷队列跳过无法确认来源的通道，历史账单仍保留其可核实的费用。快照通道明细损坏时，显示独立的提示和重试入口。
+- Pricing candidates distinguish configuration status, call history and catalog entries. Token-price overrides preserve search fees in dashboard and live session totals. Historical channels retain attributable usage, and dated relay tariffs estimate recharge costs separately by source and model.
+- 构建体积（相对 `1.8.17`）：`lib/client.js` 从 450,529 增至 479,754 字节（+29,225，距本仓 500 KiB 强线余 32,246 字节），`lib/index.js` 从 473,474 增至 488,381 字节（+14,907）。
+
 ### v1.8.17（2026-12-23）
 
 **正式版**：晋升 `1.8.16` + 已验收的预览版 `1.8.3-alpha.32` / `1.8.3-alpha.33`（issue #163 低谷队列锁陈旧锁自愈 + 宿主 `0.3.0-rc.5` 兼容声明，零代码适配，兼容矩阵 47 → 48 项）。预览通道停在 `1.8.3-alpha.33`（npm `alpha` 未切换），其内容已由本正式版覆盖。

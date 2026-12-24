@@ -136,6 +136,22 @@ describe('客户端取数失败不再吞成空统计（issue #119）', () => {
     expect(result.stats.sessionListError).toBe('corrupt session log: header id mismatch')
   })
 
+  it.each([[{ name: 'Asia/Shanghai', offset: '+08:00' }, true], [{ name: 'UTC' }, false], [null, false]] as const)('forwards complete host timezone metadata: %j', async (timezone, complete) => {
+    const total = { calls: 1, input: 10, output: 5, cacheHit: 0, cacheMiss: 10, cost: 0.1 }
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ total, timezone })))
+    const result = await loadUsageStats()
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.stats.timezone).toEqual(complete ? timezone : undefined)
+      expect(result.stats.total.reasoning).toBe(0)
+    }
+  })
+
+  it('rejects invalid totals even when the host timezone is complete', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ total: {}, timezone: { name: 'UTC', offset: '+00:00' } })))
+    expect(await loadUsageStats()).toMatchObject({ ok: false, reason: expect.stringContaining('Invalid usage data') })
+  })
+
   it('网络异常：带原因失败（不再返回 null）', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('network down') }))
     const result = await loadUsageStats()

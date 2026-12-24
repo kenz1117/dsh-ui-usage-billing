@@ -39,6 +39,11 @@ describe('provider alias completeness', () => {
 })
 
 describe('canonModelId / resolveCatalogKey', () => {
+  it.each(['constructor', '__proto__', 'toString'])('preserves uncatalogued model ID %s', key => {
+    expect(resolveCatalogKey(key)).toBe(key)
+    expect(isPriced(key)).toBe(false)
+  })
+
   it('canonicalizes case, separators, and parenthetical annotations', () => {
     expect(canonModelId('DeepSeek V4 PRO')).toBe('deepseekv4pro')
     expect(canonModelId('glm-5.2')).toBe('glm52')

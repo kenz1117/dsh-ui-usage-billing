@@ -73,7 +73,7 @@ export declare function TokenPanel(props: {
     money: (cny: number) => string;
     /** 通道桶 key → 通道显示名（issue #126：模型行标注提供方）。 */
     channelName?: (siteKey: string) => string;
-    t: (key: UsageBillingKey) => string;
+    t: (key: UsageBillingKey, params?: Record<string, unknown>) => string;
 }): React.ReactNode;
 export {};
 //# sourceMappingURL=TokenPanel.d.ts.map
