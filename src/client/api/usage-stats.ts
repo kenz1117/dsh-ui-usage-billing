@@ -47,10 +47,11 @@ function validBuckets(value: unknown, depth: number, valid = hasCoreNumbers): bo
   return Object.values(value).every(child => validBuckets(child, depth - 1, valid))
 }
 
-/** 取统计文档；失败时带原因（不再静默返回 null）。 */
-export async function loadUsageStats(signal?: AbortSignal): Promise<UsageStatsLoad> {
+/** 取统计文档；失败时带原因（不再静默返回 null）。仅 `includePlan` 为真时请求 `plan=1` 携带订阅折算明细。 */
+export async function loadUsageStats(signal?: AbortSignal, options?: { includePlan?: boolean }): Promise<UsageStatsLoad> {
   try {
-    const response = await fetchBilling(USAGE_STATS_PATH, { signal: signal ?? null })
+    const url = options?.includePlan === true ? `${USAGE_STATS_PATH}?plan=1` : USAGE_STATS_PATH
+    const response = await fetchBilling(url, { signal: signal ?? null })
     // The web server's SPA fallback answers unknown paths with HTML, so a
     // 200 is not proof of JSON; parse the text and only accept objects.
     const text = await response.text()

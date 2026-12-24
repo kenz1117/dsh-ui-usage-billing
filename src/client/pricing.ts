@@ -19,7 +19,7 @@
  * table apply the discount factor until the deadline, then auto-revert.
  */
 
-import type { ExtraModelPrice, LivePrice, LivePricing } from '../pricing-shared.ts'
+import type { ExtraModelPrice, LivePrice, LivePricing, ProviderBenchmarkId } from '../pricing-shared.ts'
 import { FALLBACK_RATES } from './plan-knowledge.ts'
 
 /**
@@ -40,6 +40,7 @@ let liveRate: number | undefined
 let liveEurRate: number | undefined
 let livePrices: Readonly<Record<string, LivePrice>> | undefined
 let liveExtraModels: readonly ExtraModelPrice[] | undefined
+let liveBenchmarkPrices: LivePricing['benchmarkPrices']
 let liveCatalogModels: readonly CatalogModel[] | undefined
 /**
  * 用户自定义模型别名（插件配置 `modelKeyAliases`，聚合启动时注入）：真实日志
@@ -204,6 +205,12 @@ export function applyLivePricing(pricing: LivePricing): void {
     : undefined
   livePrices = pricing.prices
   liveExtraModels = pricing.extraModels
+  liveBenchmarkPrices = pricing.benchmarkPrices
+}
+
+/** 获取指定基准平台（OpenCode Go / OpenCode 按量 / 阿里云百炼）的最新 models.dev 价格表（USD / 1M tokens）。 */
+export function getLiveBenchmarkPrices(id: ProviderBenchmarkId): Readonly<Record<string, LivePrice>> | undefined {
+  return liveBenchmarkPrices?.[id]
 }
 
 /**
@@ -1086,7 +1093,7 @@ export function catalogEntries(nowMs: number = Date.now()): readonly ModelEntry[
  * `band.cacheMiss ?? band.input`、缓存写入按 `band.cacheWrite ?? band.input`
  * ——`cacheWrite` 缺省时两者同价，与旧口径逐字一致。
  */
-function priceBandCost(band: PriceBand, buckets: TokenUsageBuckets, currency: 'CNY' | 'USD'): number {
+export function priceBandCost(band: PriceBand, buckets: TokenUsageBuckets, currency: 'CNY' | 'USD'): number {
   const missTotal = buckets.cacheMiss > 0 ? buckets.cacheMiss : Math.max(0, buckets.input - buckets.cacheHit)
   // 缓存写入是 cacheMiss 的子集：先切出来，剩余部分按普通未命中计价。
   const write = Math.min(buckets.cacheWrite ?? 0, missTotal)
@@ -1140,6 +1147,11 @@ function tariffV1At(timeMs: number): PriceTierId {
   return isPeakHour(beijingHour) ? 'peak' : 'offPeak'
 }
 
+/** 按事件时刻生效的峰谷档位判定（v1 规则切换分界与现行周末全谷口径一致）。 */
+export function effectiveTierAt(timeMs: number): PriceTierId {
+  return timeMs < WEEKEND_OFFPEAK_START_MS ? tariffV1At(timeMs) : tierAt(timeMs)
+}
+
 /**
  * 按调用时刻精确判定高峰/空闲档并计价（P0-1：替代固定比例混合）。时刻未知
  * （null/NaN，理论不发生在真实事件流）时回退 {@link DEFAULT_PEAK_SHARE} 混合，
@@ -1179,7 +1191,7 @@ export function computeCostAt(
     ? FLASH_REPRICED_OFFPEAK[entry.key]
     : undefined
   if (repriced !== undefined) {
-    const tier = tierOverride ?? (timeMs < WEEKEND_OFFPEAK_START_MS ? tariffV1At(timeMs) : tierAt(timeMs))
+    const tier = tierOverride ?? effectiveTierAt(timeMs)
     const band = tier === 'peak'
       ? { input: repriced.input * 2, cacheHit: repriced.cacheHit * 2, output: repriced.output * 2 }
       : repriced
@@ -1195,7 +1207,7 @@ export function computeCostAt(
     return peak * peakShare + off * (1 - peakShare)
   }
   // 档位判定按事件时刻分段适用规则：v1 窗口不豁免周末，分界起周末全谷。
-  const tier = tierOverride ?? (timeMs < WEEKEND_OFFPEAK_START_MS ? tariffV1At(timeMs) : tierAt(timeMs))
+  const tier = tierOverride ?? effectiveTierAt(timeMs)
   const band = tier === 'peak' ? priced.price : priced.price.offPeak
   return priceBandCost(band, buckets, priced.price.currency)
 }
@@ -1275,6 +1287,15 @@ export function localDayStamp(time = Date.now()): string {
   const date = new Date(time)
   const pad = (n: number): string => String(n).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+/** 取宿主本地日期戳内北京时间 `beijingHour`:00 的毫秒时间戳（无效日期返回 NaN）。 */
+export function dayProbeMs(day: string, beijingHour: number): number {
+  const start = new Date(`${day}T00:00:00`).getTime()
+  if (!Number.isFinite(start)) return Number.NaN
+  const period = 86_400_000
+  const phase = (beijingHour - 8) * 3_600_000
+  return phase + Math.ceil((start - phase) / period) * period
 }
 
 /** Format a large token count with B/M/K suffix. */

@@ -390,15 +390,36 @@ body {
   min-width: 0;
 }
 
-/* 币符+数值横排行（issue #51 修正）：¥ 与数字保持同行 baseline 对齐。 */
+/* 币符+数值横排行（issue #51 修正）：¥ 与数字保持同行 baseline 对齐；开启并列折算时允许括号副金额自然换行不截断。 */
 .triggerValueRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px;
+  column-gap: 4px;
+  row-gap: 1px;
   min-width: 0;
 }
 
+.triggerPlanParen {
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 500;
+  color: var(--ds-blue);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+
 /* 维度标签（当月）：小灰字。 */
+.triggerLabelRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .triggerLabel {
   font-size: 11px;
   line-height: 15px;
@@ -407,6 +428,31 @@ body {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.triggerPlanBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 9px;
+  line-height: 14px;
+  font-weight: 600;
+  color: var(--ds-blue);
+  background: color-mix(in srgb, var(--ds-blue) 12%, transparent);
+  white-space: nowrap;
+  flex: none;
+}
+
+.triggerPlanSub {
+  font-size: 10px;
+  line-height: 13px;
+  color: var(--ds-t-3);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 /* 币种符号：小号弱化。 */
@@ -559,7 +605,9 @@ body {
     transform: none;
   }
   .triggerSpark,
-  .triggerLabel {
+  .triggerLabel,
+  .triggerPlanBadge,
+  .triggerPlanSub {
     display: none;
   }
 }
@@ -763,6 +811,36 @@ body {
   white-space: nowrap;
 }
 .metricValueSuccess { color: var(--ds-green); }
+.popPlanBox {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: var(--ds-r-1);
+  border: 1px solid color-mix(in srgb, var(--ds-blue) 22%, var(--ds-border));
+  background: color-mix(in srgb, var(--ds-blue) 7%, transparent);
+}
+.popPlanHead {
+  font-size: 10px;
+  line-height: 14px;
+  font-weight: 600;
+  color: var(--ds-blue);
+}
+.popPlanRow {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--ds-t-1);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+.popPlanMeta {
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--ds-t-3);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
 .popModel {
   display: flex;
   flex-direction: column;
@@ -1424,6 +1502,18 @@ body {
 .heroSideItem:last-child { justify-content: flex-end; padding-right: 0; }
 .heroSideItem + .heroSideItem { border-left: 1px solid rgb(213 229 255 / 20%); }
 .heroSideLabel { color: var(--ds-t-3); font-size: 12px; }
+.heroPlanSplit {
+  display: block;
+  margin-top: 3px;
+  color: var(--ds-blue);
+  font-size: 11px;
+  line-height: 15px;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .heroSideValue {
   font-family: var(--font-num);
   font-size: 15px;
@@ -1431,6 +1521,19 @@ body {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+}
+
+.heroPlanSub {
+  display: block;
+  flex-basis: 100%;
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--ds-t-3);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: inherit;
 }
 .delta {
   display: inline-block;
@@ -1650,6 +1753,22 @@ body {
   line-height: 18px;
   cursor: help;
 }
+.kpiPlanBadge {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  margin-top: 2px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 9px;
+  line-height: 14px;
+  font-weight: 600;
+  color: var(--ds-blue);
+  background: color-mix(in srgb, var(--ds-blue) 12%, transparent);
+  white-space: nowrap;
+  flex: none;
+}
+
 .kpiSpark { width: 36%; max-width: 47px; height: 20px; flex: none; }
 .kpiValue {
   font-family: var(--font-num);
@@ -1862,6 +1981,25 @@ body {
   display: flex;
   align-items: center;
   gap: 16px;
+}
+
+.sharePlanBlock {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--ds-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sharePlanHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--ds-t-2);
 }
 
 .shareItem {
@@ -2136,6 +2274,23 @@ body {
   overflow-wrap: anywhere;
 }
 
+.chartBarPlan {
+  fill: color-mix(in srgb, var(--ds-blue) 45%, var(--ds-cyan));
+  stroke: var(--ds-blue);
+  stroke-width: 1;
+  stroke-dasharray: 2 1.5;
+}
+
+.chartLegendPlan {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ds-blue) 45%, var(--ds-cyan));
+  border: 1px dashed var(--ds-blue);
+}
+
 .chartTooltipDate {
   font-size: 11px;
   font-weight: 600;
@@ -2167,7 +2322,7 @@ body {
   margin-bottom: 3px;
 }
 
-.chartTooltipHead .chartTooltipDate {
+.chartTooltipDate {
   margin-bottom: 0;
 }
 
@@ -2196,6 +2351,13 @@ body {
   font-size: 10.5px;
   line-height: 14px;
   color: var(--ds-t-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.chartTooltipPlan {
+  font-size: 10px;
+  color: var(--ds-blue);
+  font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
 }
 
@@ -3893,6 +4055,19 @@ span.bandDot { cursor: default; }
   position: relative;
 }
 
+.roundsBarLabelPlan {
+  color: var(--ds-blue);
+}
+
+.roundsBarPlan {
+  width: 100%;
+  min-height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: color-mix(in srgb, var(--ds-blue) 45%, var(--ds-cyan));
+  border-top: 1px dashed var(--ds-blue);
+  position: relative;
+}
+
 .roundsBarFlagged {
   width: 100%;
   min-height: 2px;
@@ -3914,9 +4089,14 @@ span.bandDot { cursor: default; }
 .roundsAxis {
   display: flex;
   justify-content: space-between;
+  gap: 8px;
   margin-top: 6px;
   font-size: 10px;
   color: var(--ds-t-3);
+}
+
+.roundsPlanLegend {
+  color: var(--ds-blue);
 }
 
 .roundsEmpty {
@@ -4204,6 +4384,29 @@ span.bandDot { cursor: default; }
 .floatModeBtn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* 订阅通道多选胶囊：长通道名/站点域名允许自动换行、绝不截断（issue #126 口径）。 */
+.planChannelBtn {
+  flex: 0 1 auto;
+  max-width: 100%;
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-border-l1) 75%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 60%, transparent);
+  color: var(--dsw-alias-label-secondary);
+  padding: 6px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  cursor: pointer;
+}
+
+.planChannelBtnOn {
+  border-color: var(--ds-blue);
+  color: var(--dsw-alias-label-primary);
+  background: color-mix(in srgb, var(--ds-blue) 16%, transparent);
 }
 
 /* 平价消耗胶囊位置行：标签居左、下拉靠右，与开关头部的视觉重心对齐。 */
@@ -4802,6 +5005,93 @@ span.bandDot { cursor: default; }
 
 /* 设置卡内的说明行（issue #126 通道可见性：已隐藏几个通道、统计口径已排除）。 */
 .setHint {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--ds-t-3);
+}
+
+.setDivider {
+  height: 1px;
+  background: var(--ds-border);
+  margin: 2px 0;
+}
+
+/* 订阅套餐四口径折算对比条（设置页即时对比不同平台基准价）。 */
+.planCompareWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.planCompareHead {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--ds-t-3);
+}
+
+.planCompareGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .planCompareGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.planCompareCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-r-1);
+  background: var(--dsb-2);
+  color: var(--ds-t-2);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--ds-t-fast), background-color var(--ds-t-fast);
+}
+
+.planCompareCard:hover {
+  border-color: var(--ds-blue);
+}
+
+.planCompareCardActive {
+  border-color: var(--ds-blue);
+  background: color-mix(in srgb, var(--ds-blue) 10%, transparent);
+  color: var(--ds-t-1);
+}
+
+.planCompareName {
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 600;
+  color: inherit;
+}
+
+.planCompareToday {
+  font-size: 14px;
+  line-height: 18px;
+  font-weight: 700;
+  color: var(--ds-t-1);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.planCompareMeta {
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--ds-t-3);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.planCompareUnavail {
   font-size: 11px;
   line-height: 16px;
   color: var(--ds-t-3);

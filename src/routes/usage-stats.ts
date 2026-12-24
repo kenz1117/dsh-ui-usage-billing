@@ -127,11 +127,91 @@ export function usageStatsShapeError(doc: unknown): string | null {
   return null
 }
 
+/** 解析请求查询参数：仅 `plan=1` 时下发订阅折算明细（`planTierTokens` / `planSite`）。 */
+export function wantsPlanBreakdown(url: string | undefined): boolean {
+  if (url === undefined) return false
+  try {
+    return new URL(url, 'http://127.0.0.1').searchParams.get('plan') === '1'
+  } catch {
+    // 畸形 URL 按默认关闭处理，不抛错。
+    return false
+  }
+}
+
+/**
+ * 在响应出口剥除仅订阅折算功能消费的大体积明细字段（`byDayModelsSite[*][*][*].planTierTokens`
+ * 与 `byTurn[*].planSite`），保留 `plan` / `planCalls` 等核心标识不变；纯函数不改动输入文档，
+ * 未含目标字段时尽可能复用原引用。
+ */
+export function stripPlanBreakdownFields(doc: Record<string, unknown>): Record<string, unknown> {
+  let nextByDayModelsSite: Record<string, unknown> | undefined
+  const rawSite = doc.byDayModelsSite
+  if (rawSite !== null && typeof rawSite === 'object' && !Array.isArray(rawSite)) {
+    const siteDays = rawSite as Record<string, unknown>
+    let daysChanged = false
+    const clonedDays: Record<string, unknown> = {}
+    for (const [day, modelsVal] of Object.entries(siteDays)) {
+      if (modelsVal === null || typeof modelsVal !== 'object' || Array.isArray(modelsVal)) {
+        clonedDays[day] = modelsVal
+        continue
+      }
+      const models = modelsVal as Record<string, unknown>
+      let modelsChanged = false
+      const clonedModels: Record<string, unknown> = {}
+      for (const [modelKey, sitesVal] of Object.entries(models)) {
+        if (sitesVal === null || typeof sitesVal !== 'object' || Array.isArray(sitesVal)) {
+          clonedModels[modelKey] = sitesVal
+          continue
+        }
+        const sites = sitesVal as Record<string, unknown>
+        let sitesChanged = false
+        const clonedSites: Record<string, unknown> = {}
+        for (const [siteKey, cellVal] of Object.entries(sites)) {
+          if (cellVal !== null && typeof cellVal === 'object' && !Array.isArray(cellVal) && 'planTierTokens' in cellVal) {
+            const { planTierTokens: _omitted, ...rest } = cellVal as Record<string, unknown>
+            clonedSites[siteKey] = rest
+            sitesChanged = true
+          } else {
+            clonedSites[siteKey] = cellVal
+          }
+        }
+        clonedModels[modelKey] = sitesChanged ? clonedSites : sitesVal
+        if (sitesChanged) modelsChanged = true
+      }
+      clonedDays[day] = modelsChanged ? clonedModels : modelsVal
+      if (modelsChanged) daysChanged = true
+    }
+    if (daysChanged) nextByDayModelsSite = clonedDays
+  }
+
+  let nextByTurn: unknown[] | undefined
+  const rawTurns = doc.byTurn
+  if (Array.isArray(rawTurns)) {
+    let turnsChanged = false
+    const clonedTurns = rawTurns.map(row => {
+      if (row !== null && typeof row === 'object' && !Array.isArray(row) && 'planSite' in row) {
+        const { planSite: _omitted, ...rest } = row as Record<string, unknown>
+        turnsChanged = true
+        return rest
+      }
+      return row
+    })
+    if (turnsChanged) nextByTurn = clonedTurns
+  }
+
+  if (nextByDayModelsSite === undefined && nextByTurn === undefined) return doc
+  return {
+    ...doc,
+    ...(nextByDayModelsSite !== undefined ? { byDayModelsSite: nextByDayModelsSite } : {}),
+    ...(nextByTurn !== undefined ? { byTurn: nextByTurn } : {}),
+  }
+}
+
 export function registerUsageStatsRoute(ctx: Context, deps: UsageStatsDeps): void {
-  // 响应体缓存：30s 轮询期间复用同一聚合文档的装饰 + 序列化结果（数百 KiB）。
-  let statsBodyCache:
-    | { doc: Record<string, unknown>; budget: number | undefined; threshold: number | undefined; body: string }
-    | undefined
+  // 响应体缓存：按是否带 plan=1 分两槽缓存，避免开/关请求互相击穿。
+  type BodyCacheEntry = { doc: Record<string, unknown>; budget: number | undefined; threshold: number | undefined; body: string }
+  let statsBodyCacheFull: BodyCacheEntry | undefined
+  let statsBodyCacheStripped: BodyCacheEntry | undefined
   ctx.effect(
     () => ctx.webServer.register({
       kind: 'exact',
@@ -139,6 +219,7 @@ export function registerUsageStatsRoute(ctx: Context, deps: UsageStatsDeps): voi
       ...ANONYMOUS_ROUTE_AUTH,
       handler: async (req: IncomingMessage, res: ServerResponse) => {
         if (!guardLoopback(req, res, deps.trustedHosts)) return
+        const includePlan = wantsPlanBreakdown(req.url)
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
         // 宿主配置（月度预算 / 余额告警阈值）与插件版本不是聚合产物：在响应边界
         // 注入，实时与快照两条路径一致。
@@ -148,12 +229,15 @@ export function registerUsageStatsRoute(ctx: Context, deps: UsageStatsDeps): voi
           ...(deps.config.monthlyBudget === undefined ? {} : { budget: deps.config.monthlyBudget }),
           ...(deps.config.lowBalanceThreshold === undefined ? {} : { lowBalanceThreshold: deps.config.lowBalanceThreshold }),
         })
+        const project = (doc: Record<string, unknown>): Record<string, unknown> =>
+          includePlan ? doc : stripPlanBreakdownFields(doc)
         const statsBodyOf = (doc: Record<string, unknown>): string => {
           const budget = deps.config.monthlyBudget
           const threshold = deps.config.lowBalanceThreshold
-          if (statsBodyCache !== undefined && statsBodyCache.doc === doc
-            && statsBodyCache.budget === budget && statsBodyCache.threshold === threshold) {
-            return statsBodyCache.body
+          const cache = includePlan ? statsBodyCacheFull : statsBodyCacheStripped
+          if (cache !== undefined && cache.doc === doc
+            && cache.budget === budget && cache.threshold === threshold) {
+            return cache.body
           }
           // 形状金丝雀：每次文档换代（缓存未命中 = 新聚合轮）校验一次，漂移告警
           // 留在宿主日志；不拦截下发——客户端 typeof 守卫兜底，绝不因 schema 把面板 500。
@@ -161,8 +245,10 @@ export function registerUsageStatsRoute(ctx: Context, deps: UsageStatsDeps): voi
           if (shapeError !== null) {
             console.warn('[usage-billing] usage-stats document shape drift (serving anyway):', shapeError)
           }
-          const body = JSON.stringify(decorate(doc))
-          statsBodyCache = { doc, budget, threshold, body }
+          const body = JSON.stringify(decorate(project(doc)))
+          const entry: BodyCacheEntry = { doc, budget, threshold, body }
+          if (includePlan) statsBodyCacheFull = entry
+          else statsBodyCacheStripped = entry
           return body
         }
         // stale-while-revalidate：见文件头注释；超时立刻回最近一次快照。
@@ -198,7 +284,7 @@ export function registerUsageStatsRoute(ctx: Context, deps: UsageStatsDeps): voi
         const degraded = sessionListError === undefined ? {} : { sessionListError }
         const recent = deps.lastDoc?.()
         if (recent !== undefined) {
-          res.end(JSON.stringify({ ...decorate(recent), staleSnapshot: true, ...degraded }))
+          res.end(JSON.stringify({ ...decorate(project(recent)), staleSnapshot: true, ...degraded }))
           return
         }
         for (const candidate of deps.candidates) {
@@ -206,7 +292,7 @@ export function registerUsageStatsRoute(ctx: Context, deps: UsageStatsDeps): voi
           // Accept only parseable JSON so a stale or partial file never
           // reaches the dashboard as if it were real.
           if (doc === null) continue
-          res.end(JSON.stringify({ ...decorate(doc), staleSnapshot: true, ...degraded }))
+          res.end(JSON.stringify({ ...decorate(project(doc)), staleSnapshot: true, ...degraded }))
           return
         }
         res.end(JSON.stringify({ error: 'usage stats unavailable', ...degraded }))

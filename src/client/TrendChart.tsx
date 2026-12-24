@@ -30,14 +30,18 @@ export interface TrendSeriesModel {
 export interface TrendPoint {
   /** ISO date `YYYY-MM-DD`. */
   date: string
-  /** Total cost that day. */
+  /** Total cost that day (strictly real billed spend in CNY). */
   cost: number
   /** API calls that day (total across models). */
   calls: number
   /** Total tokens that day (input+output — stats.input already includes cache hit/miss); used by the `tokens` metric. */
   tokens?: number
-  /** Per-model cost that day (stats key → CNY); absent entries plot zero. */
+  /** Per-model real cost that day (stats key → CNY); absent entries plot zero. */
   byModel?: Readonly<Record<string, number>>
+  /** 并列展示的套餐内折算当日总金额（独立柱层与悬停行，不混入实付 `cost`）。 */
+  planEquivalent?: number
+  /** 各模型当日套餐内折算金额，用于悬停明细独立列出。 */
+  planByModel?: Readonly<Record<string, number>>
 }
 
 const H = 220
@@ -78,7 +82,7 @@ export type TrendMetric = 'cost' | 'tokens'
  * @param props.currency - display currency for the cost labels.
  * @param props.metric - `cost` (stacked per-model CNY, default) or `tokens` (single-color total tokens).
  */
-export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost', today = localDayStamp(), label, t }: { today?: string; label?: string; data: readonly TrendPoint[]; models?: readonly TrendSeriesModel[]; currency?: CostCurrency; metric?: TrendMetric; t?: (key: 'trendEmpty' | 'trendTotal' | 'calls') => string }): React.ReactNode {
+export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost', today = localDayStamp(), label, t, planLabels }: { today?: string; label?: string; data: readonly TrendPoint[]; models?: readonly TrendSeriesModel[]; currency?: CostCurrency; metric?: TrendMetric; t?: (key: 'trendEmpty' | 'trendTotal' | 'calls') => string; planLabels: { equivRow: string; legend: string } }): React.ReactNode {
   // 省略 t 时回落到中文词典，保持既有调用方（含测试）行为不变。
   const tr = t ?? ((key: 'trendEmpty' | 'trendTotal' | 'calls'): string => zh[key])
   const [hover, setHover] = useState<number | null>(null)
@@ -86,6 +90,7 @@ export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost
   const axisOf = (value: number): string => metric === 'tokens' ? shortNumber(value) : money(value)
   // Column value source by metric: cost (stacked) vs total tokens (single color).
   const valueOf = (d: TrendPoint): number => metric === 'tokens' ? (d.tokens ?? 0) : d.cost
+  const hasPlan = metric === 'cost' && data.some(d => (d.planEquivalent ?? 0) > 0)
 
   const { width: W, measure } = useChartWidth()
   const layout = useMemo(() => {
@@ -94,12 +99,11 @@ export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost
     const plotW = W - PAD.left - PAD.right
     const plotH = H - PAD.top - PAD.bottom
     const inner = (i: number): number => PAD.left + plotW * (i + 0.5) / n
-    // 刻度按「单日总费用」：堆叠柱顶端即当日总费用，直方更饱满。
-    // 刻度按当前指标的最大值：费用用堆叠顶端，Token 用当日总量。
+    // 刻度按当前指标的最大值：费用取「实付堆叠」与「并列套餐折算独立柱」的较大者，互不叠加。
     const maxCost = metric === 'tokens'
       ? Math.max(...data.map(d => d.tokens ?? 0), 0.0001)
       : Math.max(
-          ...data.map(d => Math.max(d.cost, Object.values(d.byModel ?? {}).reduce((sum, v) => sum + v, 0))),
+          ...data.map(d => Math.max(d.cost, Object.values(d.byModel ?? {}).reduce((sum, v) => sum + v, 0), d.planEquivalent ?? 0)),
           0.0001,
         )
     const yCost = (value: number): number => PAD.top + plotH - (value / maxCost) * plotH
@@ -108,11 +112,11 @@ export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost
     const yCalls = (value: number): number => PAD.top + plotH - (value / maxCalls) * plotH
 
     const groupW = plotW / n
-    const barW = Math.min(26, groupW * 0.6)
+    const barW = hasPlan ? Math.min(13, groupW * 0.3) : Math.min(26, groupW * 0.6)
 
-    // 堆叠柱：每天一根柱，各模型费用自下而上拼成色段；顶部段圆角收尾。
+    // 堆叠柱：每天一根实付柱（开启并列套餐折算时左实付、右折算独立柱，永不堆入同一柱数值）。
     const bars: Bar[] = data.flatMap((d, i) => {
-      const x = inner(i) - barW / 2
+      const x = hasPlan ? inner(i) - barW - 1 : inner(i) - barW / 2
       if (models.length === 0 || metric === 'tokens') {
         // 无模型明细或 Token 指标：单色总费用/总量柱兜底。
         //（柱体只读 model.color/key；name 从不渲染，不再按 locale 生成。）
@@ -131,6 +135,12 @@ export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost
         return bar
       })
     })
+    const planBars = hasPlan
+      ? data.flatMap((d, i) => {
+        const equiv = d.planEquivalent ?? 0
+        return equiv > 0 ? [{ date: d.date, x: inner(i) + 1, value: equiv }] : []
+      })
+      : []
 
     const costTicks = [0, 0.25, 0.5, 0.75, 1].map(f => maxCost * f).reverse()
     const callsTicks = [0, 0.25, 0.5, 0.75, 1].map(f => maxCalls * f).reverse()
@@ -139,14 +149,14 @@ export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost
       const y = yCalls(d.calls)
       return `${i === 0 ? 'M' : 'L'}${inner(i)} ${y}`
     }).join(' ')
-    return { n, plotW, plotH, inner, yCost, yCalls, barW, bars, costTicks, callsTicks, linePath }
-  }, [data, models, metric, W])
+    return { n, plotW, plotH, inner, yCost, yCalls, barW, bars, planBars, costTicks, callsTicks, linePath }
+  }, [data, models, metric, W, hasPlan])
 
   if (layout === null) {
     return <div className={css.chartEmpty}>{tr('trendEmpty')}</div>
   }
 
-  const { n, plotW, plotH, inner, yCost, yCalls, barW, bars, costTicks, callsTicks, linePath } = layout
+  const { n, plotW, plotH, inner, yCost, yCalls, barW, bars, planBars, costTicks, callsTicks, linePath } = layout
   const activePoint = hover === null ? undefined : data[hover]
   const compact = W < 440
   const indices = dateTicks(n, plotW)
@@ -228,6 +238,20 @@ export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost
         return null
       })}
 
+        {/* 独立并列套餐折算柱层：与实付柱并排显示，永不混入实付总额与色段。 */}
+        {planBars.map(bar => (
+          <rect
+            key={`${bar.date}-plan`}
+            x={bar.x}
+            y={yCost(bar.value)}
+            width={barW}
+            height={yCost(0) - yCost(bar.value)}
+            rx={2}
+            className={css.chartBarPlan}
+            data-testid="trend-plan-bar"
+          />
+        ))}
+
         {/* Calls line (right axis): the daily call volume trend. */}
         <path d={linePath} fill="none" className={css.chartLine} />
         {data.map((d, i) => <circle key={d.date} cx={inner(i)} cy={yCalls(d.calls)} r="3" className={css.chartPoint} />)}
@@ -304,6 +328,14 @@ export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost
             <span className={css.chartLegendBar} />
             {tr('trendTotal')} <strong>{metric === 'tokens' ? shortNumber(activePoint.tokens ?? 0) : money(activePoint.cost)}</strong>
           </div>
+          {metric !== 'tokens' && (activePoint.planEquivalent ?? 0) > 0 && (
+            <div className={css.chartTooltipRow} data-testid="trend-tooltip-plan">
+              <span className={css.chartLegendPlan} />
+              <span className={css.chartTooltipPlan}>
+                {planLabels.equivRow.replace('{plan}', money(activePoint.planEquivalent ?? 0))}
+              </span>
+            </div>
+          )}
           <div className={css.chartTooltipRow}>
             <span className={css.chartLegendLine} />
             {tr('calls')} <strong>{activePoint.calls.toLocaleString()}</strong>
@@ -311,8 +343,8 @@ export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost
         </div>
       )}
 
-      {/* Model legend: colored squares are per-model cost, the line is calls. */}
-      {metric !== 'tokens' && models.length > 0 && (
+      {/* Model legend: colored squares are per-model cost, dashed blue is plan equivalent, the line is calls. */}
+      {((metric !== 'tokens' && models.length > 0) || hasPlan) && (
         <div className={css.chartLegend}>
           {models.map(model => (
             <span key={model.key}>
@@ -320,6 +352,12 @@ export function TrendChart({ data, models = [], currency = 'cny', metric = 'cost
               {model.name}
             </span>
           ))}
+          {hasPlan && (
+            <span data-testid="trend-plan-legend">
+              <span className={css.chartLegendPlan} />
+              {planLabels.legend}
+            </span>
+          )}
           <span>
             <span className={css.chartLegendLine} />
             {tr('calls')}

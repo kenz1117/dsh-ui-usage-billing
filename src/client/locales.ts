@@ -171,6 +171,45 @@ export type UsageBillingKey =
   | 'cardDeltaBadge'
   | 'cardDeltaShow'
   | 'cardDeltaHide'
+  | 'planEstimateTitle'
+  | 'planEstimateHint'
+  | 'planEstimateEnable'
+  | 'planEstimateOn'
+  | 'planEstimateOff'
+  | 'planEstimateBenchmark'
+  | 'planBenchmarkOfficial'
+  | 'planBenchmarkOfficialShort'
+  | 'planBenchmarkOpencodeGo'
+  | 'planBenchmarkOpencodeGoShort'
+  | 'planBenchmarkOpencode'
+  | 'planBenchmarkOpencodeShort'
+  | 'planBenchmarkAlibabaCn'
+  | 'planBenchmarkAlibabaCnShort'
+  | 'planEstimateChannels'
+  | 'planEstimateAllChannels'
+  | 'planEstimateNoChannels'
+  | 'planEstimateCompareToday'
+  | 'planEstimateCompareAll'
+  | 'planEstimateFallbackHint'
+  | 'planQuotaBadge'
+  | 'planCardParen'
+  | 'planEquivParen'
+  | 'planEquivShort'
+  | 'planPeakOffShort'
+  | 'planPopHeader'
+  | 'planPopCashLine'
+  | 'planBenchmarkFlatRate'
+  | 'planBenchmarkUnavailable'
+  | 'planBenchmarkUnavailableHint'
+  | 'planBenchmarkSourceNote'
+  | 'planCacheHitEstimatedHint'
+  | 'planPrecisionSessionRatio'
+  | 'planPrecisionApprox'
+  | 'planOfficialWindowNote'
+  | 'planTrendLegend'
+  | 'planRoundLegend'
+  | 'planShareTitle'
+  | 'planShareSavings'
   | 'triggerMonthTokens'
   | 'triggerTodayTokens'
   | 'triggerWeekTokens'
@@ -696,6 +735,45 @@ export const zh: Record<UsageBillingKey, string> = {
   'cardDeltaBadge': '今日环比徽章',
   'cardDeltaShow': '显示',
   'cardDeltaHide': '隐藏',
+  'planEstimateTitle': '订阅套餐按量折算',
+  'planEstimateHint': '按所选按量单价并列展示订阅套餐折算额，方便对比官网与各平台花费；实付金额、账单列、环比与异常检测保持原值不变',
+  'planEstimateEnable': '并列显示折算额',
+  'planEstimateOn': '开启',
+  'planEstimateOff': '关闭',
+  'planEstimateBenchmark': '折算价格基准',
+  'planBenchmarkOfficial': '原厂官方 API（默认）',
+  'planBenchmarkOfficialShort': '官网价',
+  'planBenchmarkOpencodeGo': 'OpenCode Go',
+  'planBenchmarkOpencodeGoShort': 'OpenCode Go',
+  'planBenchmarkOpencode': 'OpenCode Console（按量价）',
+  'planBenchmarkOpencodeShort': 'OpenCode 按量',
+  'planBenchmarkAlibabaCn': '阿里云百炼',
+  'planBenchmarkAlibabaCnShort': '阿里云百炼',
+  'planEstimateChannels': '统计的订阅通道',
+  'planEstimateAllChannels': '全部订阅通道',
+  'planEstimateNoChannels': '暂未检测到订阅套餐用量',
+  'planEstimateCompareToday': '今日四口径折算对比',
+  'planEstimateCompareAll': '累计',
+  'planEstimateFallbackHint': '部分模型在该平台未收录，已自动回退原厂官方价：{models}',
+  'planQuotaBadge': '含套餐折算',
+  'planCardParen': '（折算 {plan}）',
+  'planEquivParen': '（套餐折算 {plan}）',
+  'planEquivShort': '套餐折算 {plan}',
+  'planPeakOffShort': '峰 {peak} · 谷 {offPeak}',
+  'planPopHeader': '套餐折算 · {benchmark}',
+  'planPopCashLine': '实付 {cash} · 折算 {plan}',
+  'planBenchmarkFlatRate': '全天统一基准（无分时峰谷）',
+  'planBenchmarkUnavailable': '基准价暂不可用',
+  'planBenchmarkUnavailableHint': '未能从 models.dev 拉取该平台实时价，可到「费率 → 立即同步」重试，或改选原厂官方 API',
+  'planBenchmarkSourceNote': '第三方基准价取自 models.dev（USD），按实时汇率折算；阿里云百炼对内置目录已收录的通义模型直接使用官方人民币价，其余托管模型取自 models.dev（USD × 实时汇率）。models.dev 未声明缓存命中价的条目按输入价 10% 估算。',
+  'planCacheHitEstimatedHint': '当前折算含 models.dev 未声明 cache_read 的模型，其缓存命中价按输入价 10% 估算',
+  'planPrecisionSessionRatio': '含按会话峰谷占比近似拆分',
+  'planPrecisionApprox': '含按工作日默认占比近似拆分',
+  'planOfficialWindowNote': '按 DeepSeek 峰谷时段',
+  'planTrendLegend': '套餐折算（{benchmark}）',
+  'planRoundLegend': '虚顶浅蓝柱 = 套餐折算（{benchmark}，不进实付/异常）',
+  'planShareTitle': '套餐折算峰谷（{benchmark}，独立口径）',
+  'planShareSavings': '这些峰时用量若挪到低谷，按官网价折算约少 {amount}',
   'floatNoTargets': '未指定订阅通道，请在设置中勾选要展示的订阅。',
   'floatNoTargetsHint': '暂无可选的订阅通道。',
   'subscriptionsStale': '订阅额度刷新失败，以下为缓存数据',
@@ -1226,6 +1304,45 @@ export const en: Record<UsageBillingKey, string> = {
   'cardDeltaBadge': 'Day-over-day badge',
   'cardDeltaShow': 'Show',
   'cardDeltaHide': 'Hide',
+  'planEstimateTitle': 'Subscription API benchmark',
+  'planEstimateHint': 'Show pay-as-you-go equivalent alongside real spend for subscription usage; never alters billed spend, Bills column, deltas, or spike detection',
+  'planEstimateEnable': 'Show benchmark alongside spend',
+  'planEstimateOn': 'On',
+  'planEstimateOff': 'Off',
+  'planEstimateBenchmark': 'Pricing benchmark',
+  'planBenchmarkOfficial': 'Official API (default)',
+  'planBenchmarkOfficialShort': 'Official',
+  'planBenchmarkOpencodeGo': 'OpenCode Go',
+  'planBenchmarkOpencodeGoShort': 'OpenCode Go',
+  'planBenchmarkOpencode': 'OpenCode Console (PAYG)',
+  'planBenchmarkOpencodeShort': 'OpenCode PAYG',
+  'planBenchmarkAlibabaCn': 'Alibaba Cloud Bailian',
+  'planBenchmarkAlibabaCnShort': 'Bailian',
+  'planEstimateChannels': 'Subscription channels',
+  'planEstimateAllChannels': 'All plans',
+  'planEstimateNoChannels': 'No subscription usage detected yet',
+  'planEstimateCompareToday': 'Today’s 4-way benchmark comparison',
+  'planEstimateCompareAll': 'Total',
+  'planEstimateFallbackHint': 'Models unlisted on this provider fall back to official rates: {models}',
+  'planQuotaBadge': 'Incl. plan est.',
+  'planCardParen': ' (est. {plan})',
+  'planEquivParen': ' (plan est. {plan})',
+  'planEquivShort': 'Plan est. {plan}',
+  'planPeakOffShort': 'Peak {peak} · Off {offPeak}',
+  'planPopHeader': 'Plan benchmark · {benchmark}',
+  'planPopCashLine': 'Billed {cash} · Est. {plan}',
+  'planBenchmarkFlatRate': 'Flat benchmark (no peak/off-peak)',
+  'planBenchmarkUnavailable': 'Rates unavailable',
+  'planBenchmarkUnavailableHint': 'Live models.dev rates are unavailable for this benchmark; retry in Rates → Sync now or switch to Official API',
+  'planBenchmarkSourceNote': 'Third-party rates come from models.dev (USD) converted via live FX; Alibaba Cloud Bailian uses built-in official CNY catalog rates for listed Qwen models and falls back to models.dev (USD × live FX) for other hosted models. Entries without a declared cache_read rate estimate cache hits at 10% of input.',
+  'planCacheHitEstimatedHint': 'Includes models without a declared cache_read on models.dev (cache-hit estimated at 10% of input)',
+  'planPrecisionSessionRatio': 'Incl. session-ratio peak/off-peak estimate',
+  'planPrecisionApprox': 'Incl. weekday default peak/off-peak estimate',
+  'planOfficialWindowNote': 'DeepSeek peak/off-peak window',
+  'planTrendLegend': 'Plan equiv. ({benchmark})',
+  'planRoundLegend': 'Dashed soft-blue = Plan equiv. ({benchmark}; excluded from spend/spikes)',
+  'planShareTitle': 'Plan equivalent peak/off-peak ({benchmark}, separate)',
+  'planShareSavings': 'Shifting these peak calls off-peak would be ~{amount} less at official rates',
   'floatNoTargets': 'No subscription selected — pick some in Settings.',
   'floatNoTargetsHint': 'No subscription channel available.',
   'subscriptionsStale': 'Subscription refresh failed — showing cached data',
