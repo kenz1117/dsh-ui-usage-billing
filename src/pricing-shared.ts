@@ -19,6 +19,8 @@ export interface LivePrice {
   input: number
   /** Cache-hit input price per 1M tokens (estimated as 10% of input; the router list carries no cache band). */
   cacheHit: number
+  /** true = 上游（models.dev）未声明 `cache_read`，`cacheHit` 为按 `input * 0.1` 的估算值。 */
+  cacheHitEstimated?: boolean
   /** Output price per 1M tokens. */
   output: number
   /**
@@ -27,6 +29,29 @@ export interface LivePrice {
    * 时不猜（与 `cacheHit` 的声明优先口径一致）。
    */
   cacheWrite?: number
+}
+
+export type PlanBenchmarkId = 'official' | 'opencode-go' | 'opencode' | 'alibaba-cn'
+export type ProviderBenchmarkId = Exclude<PlanBenchmarkId, 'official'>
+/** 订阅折算峰谷拆分精度：逐调用实测 / 按会话 byTier 占比回填 / 无桶工作日固定比例近似。 */
+export type PlanTierPrecision = 'exact' | 'session-ratio' | 'approx'
+
+/** 订阅通道调用按实际时刻（峰/谷）拆分的 token 桶，供客户端按选定基准价折算。 */
+export interface PlanTokenBuckets {
+  input: number
+  output: number
+  cacheHit: number
+  cacheMiss: number
+  /** 仅 > 0 时序列化下发，减少 usage-stats 载荷。 */
+  cacheWrite?: number
+}
+
+/** 订阅套餐三维格（模型×日×站点）附带的峰/谷分档 token 拆分。 */
+export interface PlanTierTokens {
+  peak?: PlanTokenBuckets
+  offPeak?: PlanTokenBuckets
+  /** 缺省/exact = 逐调用实测；session-ratio = 历史无日志会话按整会话 byTier 占比估算。 */
+  source?: Exclude<PlanTierPrecision, 'approx'>
 }
 
 /** Response of `/api/billing/pricing` consumed by the dashboard. */
@@ -45,6 +70,8 @@ export interface LivePricing {
    * 内置目录未收录」的模型也能计价并出现在费率表。
    */
   extraModels?: readonly ExtraModelPrice[]
+  /** 订阅折算对照基准价（按 models.dev 指定提供方归档，USD / 1M tokens）。 */
+  benchmarkPrices?: Readonly<Partial<Record<ProviderBenchmarkId, Readonly<Record<string, LivePrice>>>>>
   /** 上次价格目录同步完成的本机时间戳（毫秒）；0 = 尚未完成过任何一次同步。 */
   syncedAt?: number
 }

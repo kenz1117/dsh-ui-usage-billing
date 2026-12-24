@@ -17,12 +17,12 @@ import { accountRoute, type PeakSchedule, type ScheduleHistory } from './peak-sc
 import * as sessionTypes from '@deepseek-ai/dsh-session/types'
 import type { SessionEvent, SessionHeader, SessionId, SessionLogOffset as SessionLogOffsetT } from '@deepseek-ai/dsh-session/types'
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
-import { isPriced, resolveCatalogKey, computeCostAt, modelOf, tierAt, DEFAULT_PEAK_SHARE } from './client/pricing.ts'
+import { isPriced, resolveCatalogKey, computeCostAt, modelOf, tierAt, effectiveTierAt, DEFAULT_PEAK_SHARE } from './client/pricing.ts'
 import { scheduleTier, legacyScheduleSource, addTokens, emptyTokens, addPrice, emptyPrice, priceLedgerTokens, tokenFields, type PeakIndex } from './peak-ledger.ts'
 import type { ModelEntry, TokenUsageBuckets } from './client/pricing.ts'
 import { BUILTIN_MODEL_KEY_ALIASES } from './builtin-catalog.ts'
 import { isSubscriptionProviderId } from './subscriptions.ts'
-import { siteBucketKey, siteKeyParts, type SiteRef } from './pricing-shared.ts'
+import { siteBucketKey, siteKeyParts, type PlanTierTokens, type PlanTokenBuckets, type SiteRef } from './pricing-shared.ts'
 export { siteBucketKey, type SiteRef, type SiteKind } from './pricing-shared.ts'
 
 /** 会话日志偏移：宿主 0.1.2-alpha.4 前的 dsh-session/types 不导出 SessionLogOffset
@@ -295,6 +295,8 @@ export interface ModelUsage {
   officialCalls: number
   /** 走官方渠道的费用（CNY）；三方费用 = cost - officialCost。 */
   officialCost: number
+  /** 仅模型×日×站点三维格携带：订阅调用按实际时刻分出的峰/谷 token 桶，供基准折算对照。 */
+  planTierTokens?: PlanTierTokens
   /**
    * 联网搜索辅助请求的估算调用数（`web/deepseek-search-llm-request`，日志只有
    * 请求无用量事件）；已按每次 `searchCallEstimateCny` 估算计入 `cost`，不计
@@ -436,6 +438,18 @@ function foldModelCall(ctx: CallFoldContext): { entry: ModelEntry | undefined; c
       const miss = usage.inputTokens + write
       addTokens(tokens, { input: hit + miss, output: usage.outputTokens, cacheHit: hit, cacheMiss: miss, cacheWrite: write })
     }
+  }
+  if (subscription && siteBucket !== 'unknown' && entry.tierSemantics !== 'latency') {
+    const hit = usage.cacheReadTokens ?? 0
+    const write = usage.cacheWriteTokens ?? 0
+    const miss = usage.inputTokens + write
+    addPlanTierTokens(siteCell, effectiveTierAt(timeMs), {
+      input: hit + miss,
+      output: usage.outputTokens,
+      cacheHit: hit,
+      cacheMiss: miss,
+      ...(write > 0 ? { cacheWrite: write } : {}),
+    })
   }
   foldUsage(siteCell, usage, modelKey, subscription, timeMs, official, thisCost, unverifiedChannel)
   foldUsage(usageCell(fold.bySite, siteBucket), usage, modelKey, subscription, timeMs, official, thisCost, unverifiedChannel)
@@ -778,6 +792,8 @@ export interface TurnUsageRow {
   startedAt: number
   /** 轮结束时刻（毫秒）；未结束轮缺失。 */
   endedAt?: number
+  /** 订阅通道桶 key（如 `site:https://opencode.ai` / `direct:opencode-go`；cost === 0 时代表订阅轮）。 */
+  planSite?: string
 }
 
 /** 会话内折叠的每轮行（不含 sessionId，合并时补齐）。 */
@@ -1378,6 +1394,8 @@ export function mergeUsageLedgerDocuments(document: UsageLedgerDocument, existin
 // cacheMiss 按普通输入价计，厂商对写入缓存单独收费时（OpenAI/Anthropic 恒为
 // 输入价 125%）按其官方单价计。两者都改变费用总额，bump 让日志仍在的会话
 // 全量重折补齐；日志已删的行按「历史定格」留在旧口径。
+// 注：订阅格 `planTierTokens` 随后续自然折叠写入，不 bump FOLD_VERSION（避免升级首启对所有用户全量重折）；
+// 存量未重折行由客户端按三档精度分级标注近似回退。
 export const FOLD_VERSION = 24
 
 /** 账本里拒读记录的条数上限：防异常环境（大量损坏日志）把账本撑爆；
@@ -1499,8 +1517,8 @@ function serializeFold(fold: SessionFold): SerializedSessionFold {
   }
 }
 
-/** Restore a JSON-safe ledger fold into the in-memory Map/Set representation. */
-function deserializeFold(fold: SerializedSessionFold): SessionFold {
+/** @internal Restore a JSON-safe ledger fold into the in-memory Map/Set representation. */
+export function deserializeFold(fold: SerializedSessionFold): SessionFold {
   return {
     total: fold.total,
     byModel: new Map(Object.entries(fold.byModel)),
@@ -1537,7 +1555,7 @@ function deserializeFold(fold: SerializedSessionFold): SessionFold {
  * 计价」、账单少算这笔钱）。报告者实测：同一中转通道下两行同名
  * DeepSeek V4.1 Flash，token 数完全一致——同一批数据被拆成两个 byModel 键。
  *
- * 本函数做两件事：
+ * 本函数做三件事：
  *
  * 1. **键归一**：按 {@link resolveCatalogKey} 把各模型桶的键归到目录键，同键合并
  *    （含模型×日、模型×日×通道、订阅计数与性能摘要各桶）。归一后账单只剩一行，
@@ -1547,6 +1565,9 @@ function deserializeFold(fold: SerializedSessionFold): SessionFold {
  *    探针时刻后按 {@link DEFAULT_PEAK_SHARE} 混合（与客户端「目录价预估」同一
  *    口径）；价格时代分段（峰谷时代 / flash 调价分界）与促销窗口仍按该时刻判定，
  *    不套现行价重算历史。
+ * 3. **订阅格回填**：仅当历史账本行缺少 `planTierTokens` 且会话自身 `byTier` 有实测
+ *    占比（非 latency 模型）时，按整会话 `byTier` 占比补回 `planTierTokens` 并标记
+ *    `source: 'session-ratio'`；对免费订阅轮在同日同模型仅单一订阅通道时补齐 `planSite`。
  *
  * 只补「落盘时未收录」的那部分：落盘时已计价的用量其费用原样保留（历史事件按
  * 事件发生时刻的官方规则计价，不能被按日估算覆盖）；订阅通道的调用恒免费，
@@ -1556,7 +1577,7 @@ function deserializeFold(fold: SerializedSessionFold): SessionFold {
  * @param officialProviderIds - 官方直连 provider 名单（决定官方/三方拆分）。
  * @returns 归一并补价后的折叠；无需改动时原样返回。
  */
-function reconcileLedgerFold(fold: SessionFold, officialProviderIds: ReadonlySet<string> | undefined, schedule: PeakIndex, fingerprint?: string): SessionFold {
+export function reconcileLedgerFold(fold: SessionFold, officialProviderIds: ReadonlySet<string> | undefined, schedule: PeakIndex = indexPeakHistory(undefined), fingerprint?: string): SessionFold {
   // ① 收集全部模型键（模型桶 / 未收录集合口径一致）。
   const rawKeys = new Set<string>()
   for (const key of fold.byModel.keys()) rawKeys.add(key)
@@ -1576,7 +1597,48 @@ function reconcileLedgerFold(fold: SessionFold, officialProviderIds: ReadonlySet
   for (const key of fold.unpricedModels) {
     if (isPriced(resolvedKeyOf(key))) repriceKeys.add(key)
   }
-  if (!rekey && repriceKeys.size === 0) return fold
+  const tierPeakWeight = (fold.byTier.get('peak')?.input ?? 0) + (fold.byTier.get('peak')?.output ?? 0)
+  const tierOffWeight = (fold.byTier.get('offPeak')?.input ?? 0) + (fold.byTier.get('offPeak')?.output ?? 0)
+  const tierWeightTotal = tierPeakWeight + tierOffWeight
+  const peakShareRatio = tierWeightTotal > 0 ? tierPeakWeight / tierWeightTotal : undefined
+
+  // ②b 旧账本行中已豁免计费的订阅格缺失 planTierTokens：仅在存在订阅调用计数时扫描，且延迟调用 modelOf。
+  const hasPlanCalls = fold.planCalls.size > 0 || fold.planSiteCalls.size > 0
+  let needsPlanBackfill = false
+  if (hasPlanCalls && peakShareRatio !== undefined) {
+    for (const [day, models] of fold.byDayModelsSite) {
+      for (const [rawKey, sites] of models) {
+        let checkedLatency = false
+        let latencyOnly = false
+        for (const [site, siteCell] of sites) {
+          if (site === 'unknown' || siteCell.planTierTokens !== undefined || siteCell.calls <= 0 || siteCell.cost !== 0) continue
+          if (siteCell.input === 0 && siteCell.output === 0) continue
+          const planCount = fold.planSiteCalls.get(planSiteKey(day, rawKey, site))
+            ?? (fold.planSiteCalls.size === 0 ? (fold.planCalls.get(rawKey) ?? 0) : 0)
+          if (planCount <= 0) continue
+          if (!checkedLatency) {
+            checkedLatency = true
+            latencyOnly = modelOf(resolvedKeyOf(rawKey)).tierSemantics === 'latency'
+          }
+          if (!latencyOnly) {
+            needsPlanBackfill = true
+            break
+          }
+        }
+        if (needsPlanBackfill) break
+      }
+      if (needsPlanBackfill) break
+    }
+  }
+  if (hasPlanCalls && !needsPlanBackfill) {
+    for (const row of fold.turns) {
+      if (row.cost === 0 && row.planSite === undefined && inferredTurnPlanSite(fold, dayStamp(row.startedAt), row.model) !== undefined) {
+        needsPlanBackfill = true
+        break
+      }
+    }
+  }
+  if (!rekey && repriceKeys.size === 0 && !needsPlanBackfill) return fold
 
   // ③ 重建各桶：模型键归一后同键合并。
   const byModel = new Map<string, ModelUsage>()
@@ -1601,8 +1663,20 @@ function reconcileLedgerFold(fold: SessionFold, officialProviderIds: ReadonlySet
     const target = new Map<string, Map<string, ModelUsage>>()
     for (const [key, sites] of models) {
       const siteTarget = new Map<string, ModelUsage>()
-      for (const [site, cell] of sites) mergeUsageInto(usageCell(siteTarget, site), cell)
       const resolved = resolvedKeyOf(key)
+      const latencyOnly = modelOf(resolved).tierSemantics === 'latency'
+      for (const [site, cell] of sites) {
+        let nextCell = cell
+        if (cell.planTierTokens === undefined && site !== 'unknown' && cell.calls > 0 && cell.cost === 0 && !latencyOnly && peakShareRatio !== undefined) {
+          const planCount = fold.planSiteCalls.get(planSiteKey(day, key, site))
+            ?? (fold.planSiteCalls.size === 0 ? (fold.planCalls.get(key) ?? 0) : 0)
+          if (planCount > 0) {
+            const backfilled = splitPlanTokensByRatio(cell, peakShareRatio)
+            if (backfilled !== undefined) nextCell = { ...cell, planTierTokens: backfilled }
+          }
+        }
+        mergeUsageInto(usageCell(siteTarget, site), nextCell)
+      }
       const existing = target.get(resolved)
       if (existing === undefined) {
         target.set(resolved, siteTarget)
@@ -1737,14 +1811,16 @@ function reconcileLedgerFold(fold: SessionFold, officialProviderIds: ReadonlySet
   //（每轮行带真实时刻，比按日估算更准；已计价的轮次不动——其 token 可能混着别的模型）。
   const turns = fold.turns.map(row => {
     const resolved = resolvedKeyOf(row.model)
-    if (!repriceKeys.has(row.model) || row.cost > 0) return { ...row, model: resolved }
     const day = dayStamp(row.startedAt)
+    const backfilledPlanSite = row.cost === 0 && row.planSite === undefined ? inferredTurnPlanSite(fold, day, row.model) : undefined
+    const withPlan = backfilledPlanSite !== undefined ? { planSite: backfilledPlanSite } : {}
+    if (!repriceKeys.has(row.model) || row.cost > 0) return { ...row, ...withPlan, model: resolved }
     const sites = fold.byDayModelsSite.get(day)?.get(row.model)
     const onlySite = sites?.size === 1 ? sites.keys().next().value : undefined
     const dayCell = fold.byDayModels.get(day)?.get(row.model)
     const homogeneous = onlySite && sites?.get(onlySite)?.calls === dayCell?.calls
     const source = row.unpricedSource ?? (homogeneous && safeLegacySource(onlySite) ? onlySite : undefined)
-    if (row.unpricedSource === null || (!row.unpricedSource && (fold.planCalls.get(row.model) || onlySite === 'unknown'))) return { ...row, model: resolved }
+    if (row.unpricedSource === null || (!row.unpricedSource && (fold.planCalls.get(row.model) || onlySite === 'unknown'))) return { ...row, ...withPlan, model: resolved }
     const entry = modelOf(resolved)
     const override = scheduleTier(schedule, source, entry, resolved, row.startedAt)
     const cost = computeCostAt(entry, {
@@ -1754,7 +1830,7 @@ function reconcileLedgerFold(fold: SessionFold, officialProviderIds: ReadonlySet
       cacheWrite: 0,
       output: row.output,
     }, row.startedAt, undefined, override)
-    return { ...row, model: resolved, cost, ...(override && { scheduleTier: override }) }
+    return { ...row, ...withPlan, model: resolved, cost, ...(override && { scheduleTier: override }) }
   })
 
   // ⑥ 角色归因：输入/输出侧拆分随补价同步，否则 byRole 合计会小于总费用。
@@ -1955,6 +2031,7 @@ interface TurnState {
   cost: number
   startedAt: number
   endedAt?: number
+  planSite?: string
 }
 
 /** Get-or-create one turn's accumulation state. */
@@ -2264,6 +2341,9 @@ function foldInto(
     if (thisCost !== undefined && entry !== undefined) {
       state.cost += thisCost
     }
+    if (subscription && siteBucket !== 'unknown') {
+      state.planSite = siteBucket
+    }
     if (state.startedAt === Number.MAX_SAFE_INTEGER) state.startedAt = event.time
     // 性能样本：该 step 的 TTFT / 生成速度 / 总延迟；无效样本不入集。
     // 工具续写步骤无独立 request/header（perfState.requestTime 缺失）时以 step/start 估算。
@@ -2304,6 +2384,7 @@ function refreshTurns(fold: SessionFold, machine: FoldMachine): void {
       cost: state.cost,
       startedAt: state.startedAt === Number.MAX_SAFE_INTEGER ? fold.lastActive : state.startedAt,
       ...(state.endedAt === undefined ? {} : { endedAt: state.endedAt }),
+      ...(state.cost === 0 && state.planSite !== undefined ? { planSite: state.planSite } : {}),
     }))
 }
 
@@ -2366,6 +2447,94 @@ function perfSampleOf(state: StepPerf, model: string, outputTokens: number, endT
   }
 }
 
+/** 把一次订阅调用的 token 增量写入 `planTierTokens[tier]`；`cacheWrite` 为 0 时省略以压缩载荷。 */
+function addPlanTierTokens(target: ModelUsage, tier: 'peak' | 'offPeak', buckets: PlanTokenBuckets): void {
+  const holder = target.planTierTokens ??= {}
+  const prev = holder[tier]
+  const write = buckets.cacheWrite ?? 0
+  if (prev === undefined) {
+    holder[tier] = {
+      input: buckets.input,
+      output: buckets.output,
+      cacheHit: buckets.cacheHit,
+      cacheMiss: buckets.cacheMiss,
+      ...(write > 0 ? { cacheWrite: write } : {}),
+    }
+    return
+  }
+  prev.input += buckets.input
+  prev.output += buckets.output
+  prev.cacheHit += buckets.cacheHit
+  prev.cacheMiss += buckets.cacheMiss
+  const nextWrite = (prev.cacheWrite ?? 0) + write
+  if (nextWrite > 0) prev.cacheWrite = nextWrite
+}
+
+/** 合并两份 `planTierTokens`（总是拷贝新桶，不共享或修改源对象；任一方为会话占比回填则继承降档标记）。 */
+function mergePlanTierTokens(acc: ModelUsage, source: PlanTierTokens | undefined): void {
+  if (source === undefined) return
+  if (source.peak !== undefined) addPlanTierTokens(acc, 'peak', source.peak)
+  if (source.offPeak !== undefined) addPlanTierTokens(acc, 'offPeak', source.offPeak)
+  if (source.source === 'session-ratio' && acc.planTierTokens !== undefined) {
+    acc.planTierTokens.source = 'session-ratio'
+  }
+}
+
+/** 若旧账本行同日同模型仅有一个订阅通道且无按量实付通道，反推该免费轮次的订阅 siteKey。 */
+function inferredTurnPlanSite(fold: SessionFold, day: string, rawModelKey: string): string | undefined {
+  const sites = fold.byDayModelsSite.get(day)?.get(rawModelKey)
+  if (sites === undefined) return undefined
+  let subSite: string | undefined
+  for (const [site, cell] of sites) {
+    if (site === 'unknown') continue
+    if (cell.cost > 0) return undefined
+    const planCount = fold.planSiteCalls.get(planSiteKey(day, rawModelKey, site))
+      ?? (fold.planSiteCalls.size === 0 ? (fold.planCalls.get(rawModelKey) ?? 0) : 0)
+    if (planCount > 0) {
+      if (subSite !== undefined) return undefined
+      subSite = site
+    }
+  }
+  return subSite
+}
+
+/** 按会话 `byTier` 实测占比为旧账本订阅格拆分近似 `planTierTokens`（保持各桶总和守恒，并标明 `session-ratio`）。 */
+function splitPlanTokensByRatio(cell: ModelUsage, peakRatio: number): PlanTierTokens | undefined {
+  if (cell.input === 0 && cell.output === 0) return undefined
+  const clamped = Math.max(0, Math.min(1, peakRatio))
+  const split = (total: number): [number, number] => {
+    const p = Math.round(total * clamped)
+    return [p, total - p]
+  }
+  const [pInput, oInput] = split(cell.input)
+  const [pOutput, oOutput] = split(cell.output)
+  const [pHit, oHit] = split(cell.cacheHit)
+  const [pMiss, oMiss] = split(cell.cacheMiss)
+  const [pWrite, oWrite] = split(cell.cacheWrite ?? 0)
+  const result: PlanTierTokens = {}
+  if (pInput > 0 || pOutput > 0 || pHit > 0 || pMiss > 0 || pWrite > 0) {
+    result.peak = {
+      input: pInput,
+      output: pOutput,
+      cacheHit: pHit,
+      cacheMiss: pMiss,
+      ...(pWrite > 0 ? { cacheWrite: pWrite } : {}),
+    }
+  }
+  if (oInput > 0 || oOutput > 0 || oHit > 0 || oMiss > 0 || oWrite > 0) {
+    result.offPeak = {
+      input: oInput,
+      output: oOutput,
+      cacheHit: oHit,
+      cacheMiss: oMiss,
+      ...(oWrite > 0 ? { cacheWrite: oWrite } : {}),
+    }
+  }
+  if (result.peak === undefined && result.offPeak === undefined) return undefined
+  result.source = 'session-ratio'
+  return result
+}
+
 /** Accumulate one ModelUsage into another (merge step of the incremental aggregator). */
 function mergeUsageInto(acc: ModelUsage, cell: ModelUsage): void {
   acc.calls += cell.calls
@@ -2381,6 +2550,7 @@ function mergeUsageInto(acc: ModelUsage, cell: ModelUsage): void {
   acc.officialCost += cell.officialCost
   // 旧快照无 searchCalls 维度：只在来源确实携带时才落字段（保持缺省语义）。
   if (cell.searchCalls !== undefined) acc.searchCalls = (acc.searchCalls ?? 0) + cell.searchCalls
+  mergePlanTierTokens(acc, cell.planTierTokens)
 }
 
 /** 分位数（0..1）：先拷贝排序，再线性插值；空数组返回 0。 */
