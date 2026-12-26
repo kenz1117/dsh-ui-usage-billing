@@ -251,6 +251,8 @@ export declare const USER_PRICES_STORAGE_KEY = "dsh.ui-usage-billing.prices";
  * 迁移为「条目列表」（origin 缺省 = 该模型默认价）。仅在浏览器半区调用。
  */
 export declare function loadUserPrices(): UserPriceMap;
+export declare function loadPricePickerCatalog(): boolean;
+export declare function savePricePickerCatalog(show: boolean): void;
 /**
  * 自定义价变更事件（issue #157）：仪表盘设置页保存后广播，输入框旁的即时代费条
  * （另一棵 React 树）据此重读价表并重估「本轮 / 会话」费用。

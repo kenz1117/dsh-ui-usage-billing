@@ -572,6 +572,14 @@ export function loadUserPrices(): UserPriceMap {
   return out
 }
 
+const PRICE_PICKER_CATALOG_KEY = 'dsh.ui-usage-billing.price-picker.show-catalog'
+export function loadPricePickerCatalog(): boolean {
+  return readRaw(PRICE_PICKER_CATALOG_KEY) !== '0'
+}
+export function savePricePickerCatalog(show: boolean): void {
+  writeStored(PRICE_PICKER_CATALOG_KEY, show ? '1' : '0')
+}
+
 /**
  * 自定义价变更事件（issue #157）：仪表盘设置页保存后广播，输入框旁的即时代费条
  * （另一棵 React 树）据此重读价表并重估「本轮 / 会话」费用。

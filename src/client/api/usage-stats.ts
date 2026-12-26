@@ -92,7 +92,7 @@ export async function loadUsageStats(signal?: AbortSignal): Promise<UsageStatsLo
       ...scheduleFields(candidate.peakSchedule),
       total: { ...candidate.total, reasoning: candidate.total.reasoning ?? 0 },
       ...(typeof candidate.timezone?.name === 'string' && typeof candidate.timezone.offset === 'string'
-        ? { timezone: candidate.timezone } : {}),
+        ? { timezone: { name: candidate.timezone.name, offset: candidate.timezone.offset } } : {}),
       byModel: candidate.byModel ?? {},
       byDay: candidate.byDay ?? {},
       ...(candidate.byDayModels !== undefined ? { byDayModels: candidate.byDayModels } : {}),
@@ -101,6 +101,7 @@ export async function loadUsageStats(signal?: AbortSignal): Promise<UsageStatsLo
       ...(candidate.updatedAt !== undefined ? { updatedAt: candidate.updatedAt } : {}),
       // 回落下发（聚合超预算/失败）：面板据此提示「数据来自上次计算」。
       ...(candidate.staleSnapshot === true ? { staleSnapshot: true } : {}),
+      ...(candidate.snapshotSourceIncomplete === true ? { snapshotSourceIncomplete: true } : {}),
       ...(typeof candidate.budget === 'number' ? { budget: candidate.budget } : {}),
       ...(typeof candidate.lowBalanceThreshold === 'number' ? { lowBalanceThreshold: candidate.lowBalanceThreshold } : {}),
       ...(Array.isArray(candidate.bySession) ? { bySession: candidate.bySession } : {}),
@@ -110,6 +111,7 @@ export async function loadUsageStats(signal?: AbortSignal): Promise<UsageStatsLo
       ...(Array.isArray(candidate.byWorkspace) ? { byWorkspace: candidate.byWorkspace } : {}),
       // 可选聚合维度：旧快照缺失。此前白名单漏掉 bySite / unpricedModels /
       // staleLedgerSessions，导致中转站面板与旧账本提示从未收到数据，一并补上。
+      ...(isObj(candidate.channelStatus) ? { channelStatus: candidate.channelStatus } : {}),
       ...(isObj(candidate.bySite) ? { bySite: candidate.bySite } : {}),
       ...(isObj(candidate.byTier) ? { byTier: candidate.byTier } : {}),
       ...(isObj(candidate.byTool) ? { byTool: candidate.byTool } : {}),

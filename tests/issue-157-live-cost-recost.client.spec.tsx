@@ -150,6 +150,24 @@ describe('recostWithUserPrices 的每轮明细（仪表盘逐轮图与代费条�
 })
 
 describe('recostSliceCost（单会话切片走仪表盘同一个重估函数）', () => {
+  it('会话和后代切片按各自的搜索小计重估，旧混合格无法拆分时保留宿主金额', () => {
+    applyUserPrices(PRICE)
+    const mixed = (fee: number | null): UsageSlice => {
+      const cell = { ...ownSlice().total, calls: 3, cost: 5, searchCalls: 1, searchCostCny: fee }
+      return {
+        total: cell, byModel: { 'my-custom-model': cell }, byDay: { [DAY]: cell },
+        byDayModels: { [DAY]: { 'my-custom-model': cell } },
+        byDayModelsSite: { [DAY]: { 'my-custom-model': { 'direct:deepseek': cell } } },
+      }
+    }
+    const own = mixed(0.02)
+    const family = mixed(null)
+    const amounts = sessionCostOfSlice({ own, family }, null, 'sess-1')
+    expect(amounts.cost).toBeCloseTo(OWN_COST + 0.02 + 5, 10)
+    expect(amounts.subCost).toBe(5)
+    expect(recostWithUserPrices(own).total.cost).toBeCloseTo(OWN_COST + 0.02, 10)
+  })
+
   it('切片按用户价重估后的合计 = 同样的格喂给仪表盘重估得到的合计', () => {
     applyUserPrices(PRICE)
     const slice = ownSlice()

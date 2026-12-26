@@ -43,6 +43,21 @@ describe('queueRouteChannel（issue #143 第二轮）', () => {
     expect(queueRouteChannel('ghost-route', inputs)).toBeUndefined()
   })
 
+  it('历史账单保留的 unresolved 来源不能用于排程，即使同名路由仍在 registry', () => {
+    const inputs = reporterInputs({
+      piViews: { 'my relay': { baseURL: 'relay.example.com' } },
+      registeredIds: new Set(['my relay']),
+    })
+    expect(queueRouteChannel('my relay', inputs)).toBeUndefined()
+  })
+
+  it.each(['openai+compat', 'my relay', '中转/1'])('特殊名称 %s 按登记来源归位，站点配置优先', route => {
+    const inputs = reporterInputs({ registeredIds: new Set([route]) })
+    expect(queueRouteChannel(route, inputs)).toEqual({ source: `direct:${route}`, saving: 'schedule' })
+    const piViews = { [route]: { baseURL: 'https://relay.example.com/v1' } }
+    expect(queueRouteChannel(route, { ...inputs, piViews })).toEqual({ source: 'site:https://relay.example.com', saving: 'cash' })
+  })
+
   it('llm-pi-ai 路由带 baseURL → site 桶省现金；无 baseURL → 直连但只声明「按配置排程」（口径不变）', () => {
     const inputs = reporterInputs({
       piViews: {

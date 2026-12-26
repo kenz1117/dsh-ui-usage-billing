@@ -17,6 +17,8 @@
 import { useMemo, useState } from 'react'
 import { dateTicks, useChartWidth } from './chart-layout.ts'
 import clsx from 'clsx'
+import { channelCostText, channelKindOf, historicalKind, incompleteChannelCost } from './provider-display.ts'
+import { safeSiteKey } from '../pricing-shared.ts'
 import css from './UsageBilling.module.css'
 import type { UsageBillingKey } from './locales.ts'
 import { billingDay, shiftDay } from './domain/period.ts'
@@ -63,8 +65,10 @@ interface DayModelsRow {
 interface ModelChannelRow {
   /** 通道桶 key（`site:<origin>` / `direct:<provider>` / `unknown`）。 */
   siteKey: string
+  costIncomplete: boolean
   tokens: number
   cost: number
+  calls: number
 }
 
 /** 模型 token 行。 */
@@ -129,7 +133,7 @@ export function TokenPanel(props: {
   money: (cny: number) => string
   /** 通道桶 key → 通道显示名（issue #126：模型行标注提供方）。 */
   channelName?: (siteKey: string) => string
-  t: (key: UsageBillingKey) => string
+  t: (key: UsageBillingKey, params?: Record<string, unknown>) => string
 }): React.ReactNode {
   const { stats, trendDays, onTrendDays, t } = props
   const today = billingDay(stats.timezone)
@@ -275,13 +279,16 @@ export function TokenPanel(props: {
       for (const [modelKey, sites] of Object.entries(models)) {
         const rows = out.get(modelKey) ?? []
         for (const [siteKey, cell] of Object.entries(sites)) {
+          const costIncomplete = incompleteChannelCost(channelKindOf(siteKey, stats.channelStatus), cell, stats.byModel[modelKey]?.plan)
           const hit = rows.find(row => row.siteKey === siteKey)
           if (hit === undefined) {
-            rows.push({ siteKey, tokens: cell.input + cell.output, cost: cell.cost })
+            rows.push({ siteKey, costIncomplete, tokens: cell.input + cell.output, cost: cell.cost, calls: cell.calls })
             continue
           }
           hit.tokens += cell.input + cell.output
           hit.cost += cell.cost
+          hit.costIncomplete ||= costIncomplete
+          hit.calls += cell.calls
         }
         out.set(modelKey, rows)
       }
@@ -290,7 +297,7 @@ export function TokenPanel(props: {
       out.set(modelKey, [...rows].sort((a, b) => b.tokens - a.tokens))
     }
     return out
-  }, [stats.byDayModelsSite])
+  }, [stats.byDayModelsSite, stats.channelStatus, stats.byModel])
 
   // 结构 KPI 已并入概览 KPI 七卡（issue #47 反馈），此处不再重复渲染。
 
@@ -605,15 +612,20 @@ export function TokenPanel(props: {
                       <span className={css.modelName}>{m.name}</span>
                       {(modelChannels.get(m.key) ?? []).length > 0 && (
                         <span className={css.modelChannels} data-testid={`billing-token-model-channels-${m.key}`}>
-                          {(modelChannels.get(m.key) ?? []).slice(0, 3).map(row => (
+                          {(modelChannels.get(m.key) ?? []).map(row => {
+                            const historic = historicalKind(channelKindOf(row.siteKey, stats.channelStatus))
+                            const name = props.channelName?.(safeSiteKey(row.siteKey)) ?? safeSiteKey(row.siteKey)
+                            const detail = t('channelUsageTooltip', { name, calls: row.calls.toLocaleString(), tokens: row.tokens.toLocaleString(), cost: channelCostText(row.cost, row.costIncomplete, money, t) })
+                            return (
                             <span
                               key={row.siteKey}
-                              className={css.modelChannelTag}
-                              title={`${props.channelName?.(row.siteKey) ?? row.siteKey} · ${formatTokens(row.tokens)} token · ${money(row.cost)}`}
+                              className={clsx(css.modelChannelTag, historic && css.historicalChannelTag)}
+                              title={detail}
                             >
-                              {props.channelName?.(row.siteKey) ?? row.siteKey} · {m.total > 0 ? `${((row.tokens / m.total) * 100).toFixed(0)}%` : '—'}
+                              {historic ? detail : name} · {m.total > 0 ? `${((row.tokens / m.total) * 100).toFixed(0)}%` : '—'}
                             </span>
-                          ))}
+                            )
+                          })}
                         </span>
                       )}
                     </td>

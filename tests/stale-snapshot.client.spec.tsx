@@ -28,7 +28,7 @@ beforeEach(() => {
 const t = (key: string): string => (zh as Record<string, string>)[key] ?? key
 
 /** 构造 usage-stats 响应：staleSnapshot 决定是否带滞后标记。 */
-function stubUsageStats(staleSnapshot: boolean): void {
+function stubUsageStats(staleSnapshot: boolean, snapshotSourceIncomplete = false): void {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
     if (url.includes('/api/billing/usage-stats')) {
@@ -37,6 +37,7 @@ function stubUsageStats(staleSnapshot: boolean): void {
         byModel: {}, byDay: {}, byDayModels: {}, byDayModelsSite: {},
         updatedAt: 1_700_000_000_000,
         ...(staleSnapshot ? { staleSnapshot: true } : {}),
+        ...(snapshotSourceIncomplete ? { snapshotSourceIncomplete: true } : {}),
       }), { status: 200, headers: { 'content-type': 'application/json' } })
     }
     return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
@@ -68,6 +69,35 @@ async function openDashboard(): Promise<ReturnType<typeof render>> {
 }
 
 describe('滞后数据提示（issue #103）', () => {
+  it.each([false, true])('通道明细不完整时独立显示重试入口，不重复标题栏状态 (stale=%s)', async stale => {
+    stubUsageStats(stale, true)
+    const view = await openDashboard()
+    const notice = await view.findByTestId('billing-incomplete-sources')
+    expect(notice.textContent).toContain(t('snapshotSourceIncompleteNotice'))
+    expect(view.queryAllByTestId('billing-stale-snapshot')).toHaveLength(stale ? 1 : 0)
+    stubUsageStats(false)
+    fireEvent.click(notice.querySelector('button')!)
+    await waitFor(() => expect(view.queryByTestId('billing-incomplete-sources')).toBeNull())
+  })
+
+  it('明细损坏后刷新失败时保留两个原因，共用一次重试操作', async () => {
+    stubUsageStats(false, true)
+    const view = await openDashboard()
+    const notice = await view.findByTestId('billing-incomplete-sources')
+    vi.stubGlobal('fetch', async () => new Response('', { status: 503 }))
+    fireEvent.click(notice.querySelector('button')!)
+    const error = await view.findByRole('alert')
+    expect(error.textContent).toContain('HTTP 503')
+    expect(view.getByTestId('billing-incomplete-sources').textContent).toContain(t('snapshotSourceIncompleteNotice'))
+    expect(notice.querySelector('button')).toBeNull()
+    stubUsageStats(false)
+    fireEvent.click(error.querySelector('button')!)
+    await waitFor(() => {
+      expect(view.queryByTestId('billing-stats-error')).toBeNull()
+      expect(view.queryByTestId('billing-incomplete-sources')).toBeNull()
+    })
+  })
+
   it('重算时标题内显示更新状态，点击刷新后在原页面自动收起', async () => {
     stubUsageStats(true)
     const view = await openDashboard()
