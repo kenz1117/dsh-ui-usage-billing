@@ -72,6 +72,7 @@ export function floatingStatus(leads: ReturnType<typeof floatingLeads>, balances
     if (rows.length + relayRows.length !== 1 || relayRows.some(row => row.sourceAmbiguous)) return unavailable
     const relay = relayRows[0]
     if (relay) {
+      if (relay.unsupported) return undefined
       if (relay.status !== 'ok') return failure(relay.displayName, subscriptionStatusText(relay.status, t))
       // Relay adapters do not declare a currency. Never convert or apply a CNY threshold.
       return relay.balance !== undefined ? { text: `${relay.displayName} · ${relay.balance.toFixed(2)} (${t('popUnknownUnit')})`, low: false } : unavailable
@@ -105,6 +106,7 @@ export function floatingStatus(leads: ReturnType<typeof floatingLeads>, balances
     // A route may report both a wallet and windows. Prefer its explicit plan quota when present.
     const q = matches[0] ?? relayMatches[0]
     if (!q) return quotaUnavailable
+    if ('unsupported' in q && q.unsupported) return undefined
     if (q.status !== 'ok') return failure(q.displayName, subscriptionStatusText(q.status, t))
     if (!q.windows?.length) return failure(q.displayName, t('subscriptionNoApi'))
     const pct = Math.min(...q.windows.map(w => w.remainingPercent))
@@ -117,14 +119,15 @@ export function floatingStatus(leads: ReturnType<typeof floatingLeads>, balances
     if (row.sources.size > 1) return { name, text: t('popMultipleSources'), low: false }
     const [source] = row.sources
     if (!source || (kind === 'paid' && row.unattributedCalls > 0)) return { name, text: t('popSourceUnknown'), low: false }
-    if (kind === 'paid') return { name, ...wallet(source) }
-    const quota = subscription(source)
+    const quota = kind === 'paid' ? wallet(source) : subscription(source)
+    if (!quota) return undefined
     // This quota describes the identified channel only. Legacy calls without
     // a site count toward ranking but cannot claim its quota.
     const text = row.unattributedCalls > 0 ? `${quota.text} · ${t('popPartialSource')}` : quota.text
     return { name, ...quota, text }
   }
   return {
+    hasUsage: Boolean(leads.paid || leads.plan),
     direct: leads.paid && status(leads.paid, 'paid'),
     sub: leads.plan && status(leads.plan, 'plan'),
   }

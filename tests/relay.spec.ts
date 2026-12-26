@@ -118,7 +118,7 @@ describe('queryRelayQuota', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404 })))
     // 用不同 origin 隔离缓存。
     const row = await queryRelayQuota(ctx, { route: 'r4', baseURL: 'https://relay4.example.com', apiKeyRefs: ['STUB_KEY'] })
-    expect(row).toMatchObject({ kind: 'unknown', status: 'unavailable' })
+    expect(row).toMatchObject({ kind: 'unknown', status: 'unavailable', unsupported: true })
   })
 
   it('resolves the key from a conventional ref when no explicit apiKeyEnv exists (new-host shape)', async () => {

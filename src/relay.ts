@@ -286,7 +286,11 @@ export async function queryRelayQuota(ctx: Context, route: RelayRoute): Promise<
       relayGate.fail(gateKey)
       return { ...base, kind: 'new-api', status: 'invalid-response' }
     }
-    // 两个端点都不是这套程序（404）或不可达。
+    // fetchRelayJson 仅在 404 时返回 ok:false。双 404 不应触发暂时故障熔断。
+    if (sub2.status === 404 && na.status === 404) {
+      relayGate.success(gateKey)
+      return { ...base, kind: 'unknown', status: 'unavailable', unsupported: true }
+    }
     relayGate.fail(gateKey)
     return { ...base, kind: 'unknown', status: 'unavailable' }
   } catch (error) {

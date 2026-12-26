@@ -16,6 +16,7 @@ export declare function floatingLeads(stats: ModelStats, span: BillingCardSpan, 
     plan: Lead | undefined;
 };
 export declare function floatingStatus(leads: ReturnType<typeof floatingLeads>, balances: readonly ProviderBalance[], relays: readonly RelayQuota[], quotas: readonly SubscriptionQuota[], threshold: number, t: (key: UsageBillingKey) => string): {
+    hasUsage: boolean;
     direct: {
         name: string;
         text: string;

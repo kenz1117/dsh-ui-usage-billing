@@ -15,6 +15,13 @@ function selected(sites: Record<string, ReturnType<typeof row>>, calls = 1) {
 const status = (leads: ReturnType<typeof floatingLeads>, wallets = [wallet], relays = [relay]) => floatingStatus(leads, wallets, relays, [], 10, t).direct
 
 describe('floating card scope and wallet provenance', () => {
+  it('hides only confirmed unsupported relays without claiming zero usage (#162)', () => {
+    const leads = selected({ 'site:https://a.example': row(9) })
+    const offline = { ...relay, status: 'unavailable', kind: 'unknown' } as const
+    expect(status(leads, [], [offline])?.text).toContain('Relay A')
+    expect(floatingStatus(leads, [], [{ ...offline, unsupported: true }], [], 10, t))
+      .toMatchObject({ hasUsage: true, direct: undefined, sub: undefined })
+  })
   it('ranks day, natural week, and month by model, excluding future and previous month', () => {
     const stats = { byModel: {}, byDayModels: { [today]: { day: row(1) }, '2026-11-23': { week: row(4) }, '2026-11-22': { month: row(5) }, '2026-11-26': { future: row(100) }, '2026-10-31': { past: row(200) } } }
     expect((['day', 'week', 'month'] as const).map(s => floatingLeads(stats, s, today).paid?.name)).toEqual(['day', 'week', 'month'])
@@ -50,7 +57,7 @@ describe('floating card scope and wallet provenance', () => {
   })
   it('has no leads without usage and reports unknown provenance for an uncovered paid row', () => {
     const empty = floatingLeads({ byModel: {}, byDayModels: { [today]: { model: row(0, 0) } } }, 'day', today)
-    expect(floatingStatus(empty, [wallet], [relay], [], 10, t)).toEqual({ direct: undefined, sub: undefined })
+    expect(floatingStatus(empty, [wallet], [relay], [], 10, t)).toEqual({ hasUsage: false, direct: undefined, sub: undefined })
     expect(status(selected({}))).toEqual({ name: 'model', text: t('popSourceUnknown'), low: false })
   })
   it('ranks on displayed costs and keeps the identified quota with a legacy plan residual', () => {

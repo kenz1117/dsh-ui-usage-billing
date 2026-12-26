@@ -238,6 +238,8 @@ export interface RelayQuota {
     sourceAmbiguous?: true;
     /** 站点显示名。 */
     displayName: string;
+    /** 两种额度端点均明确返回 404。 */
+    unsupported?: true;
     kind: RelayKind;
     status: SubscriptionStatus;
     /** 上游明确携带的钱包余额（不猜币种，币种由上游决定）。 */

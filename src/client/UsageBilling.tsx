@@ -266,6 +266,7 @@ function UsageBillingTrigger(
     weekTokens: number
     /** hover 速览「主力直联/订阅消耗」+ 对应余额/配额数值文本与低值标记。 */
     vendorStatus: {
+      hasUsage: boolean
       direct: { name: string; text: string; low: boolean } | undefined
       sub: { name: string; text: string; low: boolean } | undefined
     }
@@ -664,7 +665,7 @@ function UsageBillingTrigger(
                 </span>
               </span>
             </span>
-            <span className={css.popModel}>
+            {(!vendorStatus.hasUsage || vendorStatus.direct || vendorStatus.sub) && <span className={css.popModel}>
               <span className={css.popModelLabel}>
                 {t('popTodayModel')} · {t(cardPrefs.span === 'day' ? 'cardSpanDay' : cardPrefs.span === 'week' ? 'cardSpanWeek' : 'cardSpanMonth')}
               </span>
@@ -699,7 +700,7 @@ function UsageBillingTrigger(
                     <span className={css.popModelStatus}>{t('popNoConsumption')}</span>
                   </span>
                 )}
-            </span>
+            </span>}
             </>}
           </>
         )}
