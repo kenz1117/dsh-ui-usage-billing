@@ -74,6 +74,8 @@ export type BillingCardMode = 'auto' | 'full' | 'compact' | 'hidden';
  * 纯 client 偏好，存 localStorage（不依赖 node 半区接口/设置 schema）。
  */
 export interface BillingCardPrefs {
+    /** 无存档时用中性；旧存档缺此字段时保留蓝色。 */
+    tone?: 'neutral' | 'blue';
     /** 侧栏入口模式（默认 `auto`：按座位容量自动决定；老偏好缺字段时按自动处理）。 */
     mode: BillingCardMode;
     /** 主指标：花费金额（CNY/USD 按币种）/ Token 消耗。 */

@@ -127,6 +127,10 @@ describe('侧栏入口三档显示', () => {
 
     const floatSetting = within(getByTestId('billing-float-setting'))
     const cardSetting = within(getByTestId('billing-card-setting'))
+    expect(getByTestId('billing-trigger').getAttribute('data-tone')).toBe('blue')
+    fireEvent.click(cardSetting.getByTestId('billing-card-tone-neutral'))
+    expect(getByTestId('billing-trigger').getAttribute('data-tone')).toBe('neutral')
+    expect(JSON.parse(localStorage.getItem(BILLING_CARD_STORAGE_KEY)!).tone).toBe('neutral')
     const entryMode = floatSetting.getByTestId('billing-card-mode')
     expect(cardSetting.queryByTestId('billing-card-mode')).toBeNull()
     expect(entryMode.compareDocumentPosition(floatSetting.getByTestId('billing-float-mode')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()

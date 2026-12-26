@@ -225,6 +225,13 @@ body {
   transition: border-color var(--ds-t-fast), transform var(--ds-t-fast), box-shadow var(--ds-t-fast);
 }
 
+.trigger[data-tone="neutral"],
+.railButton[data-tone="neutral"],
+.triggerShared[data-tone="neutral"] {
+  --ds-blue: var(--ds-t-2);
+  background: color-mix(in srgb, var(--dsb-2) 62%, transparent);
+}
+
 .trigger:hover,
 .trigger:focus-visible {
   border-color: var(--ds-border-strong);

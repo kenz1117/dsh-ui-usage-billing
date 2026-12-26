@@ -20,10 +20,16 @@ import {
 beforeEach(() => { localStorage.clear() })
 
 describe('计费卡显示偏好', () => {
+  it('新用户默认中性，切换蓝色后持久化 (#164)', () => {
+    expect(loadBillingCardPrefs().tone).toBe('neutral')
+    saveBillingCardPrefs({ ...loadBillingCardPrefs(), tone: 'blue' })
+    expect(loadBillingCardPrefs().tone).toBe('blue')
+  })
+
   it('老偏好没有 mode 字段时按自动档处理（issue #148：默认档改为 auto）', () => {
     localStorage.setItem(BILLING_CARD_STORAGE_KEY, JSON.stringify({ metric: 'tokens', span: 'month', showDelta: false }))
 
-    expect(loadBillingCardPrefs()).toEqual({ mode: 'auto', metric: 'tokens', span: 'month', showDelta: false })
+    expect(loadBillingCardPrefs()).toEqual({ tone: 'blue', mode: 'auto', metric: 'tokens', span: 'month', showDelta: false })
     expect(DEFAULT_BILLING_CARD_PREFS.mode).toBe('auto')
   })
 

@@ -168,6 +168,8 @@ export type BillingCardMode = 'auto' | 'full' | 'compact' | 'hidden'
  * 纯 client 偏好，存 localStorage（不依赖 node 半区接口/设置 schema）。
  */
 export interface BillingCardPrefs {
+  /** 无存档时用中性；旧存档缺此字段时保留蓝色。 */
+  tone?: 'neutral' | 'blue'
   /** 侧栏入口模式（默认 `auto`：按座位容量自动决定；老偏好缺字段时按自动处理）。 */
   mode: BillingCardMode
   /** 主指标：花费金额（CNY/USD 按币种）/ Token 消耗。 */
@@ -179,7 +181,7 @@ export interface BillingCardPrefs {
 }
 
 /** 默认计费卡偏好：自动形态 + 花费金额 + 今日口径 + 显示环比徽章。 */
-export const DEFAULT_BILLING_CARD_PREFS: BillingCardPrefs = { mode: 'auto', metric: 'money', span: 'day', showDelta: true }
+export const DEFAULT_BILLING_CARD_PREFS: BillingCardPrefs = { tone: 'neutral', mode: 'auto', metric: 'money', span: 'day', showDelta: true }
 
 /** localStorage key（与 budget store 的 `dsh.ui-usage-billing.*` 命名空间一致）。 */
 export const BILLING_CARD_STORAGE_KEY = 'dsh.ui-usage-billing.card'
@@ -193,6 +195,7 @@ export function loadBillingCardPrefs(): BillingCardPrefs {
   if (parsed === null || typeof parsed !== 'object') return { ...DEFAULT_BILLING_CARD_PREFS }
   const prefs = parsed as Partial<BillingCardPrefs>
   return {
+    tone: prefs.tone === 'neutral' ? 'neutral' : 'blue',
     // 认得四档；认不出的（含老版本遗留的脏值）按 `auto` 处理。
     // 老用户已存的 `full` 保持 `full`——在 issue #148 的新语义下它是「强制宽卡」，
     // 正是这批用户想要的（他们此前被自动收窄、无法取回宽卡）。

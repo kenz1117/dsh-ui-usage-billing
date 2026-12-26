@@ -157,6 +157,9 @@ export type UsageBillingKey =
   | 'displayPlacementBoth'
   | 'displayPlacementHint'
   | 'displayPlacementFallback'
+  | 'cardTone'
+  | 'cardNeutral'
+  | 'cardBlue'
   | 'cardMode'
   | 'cardModeAuto'
   | 'cardModeAutoHint'
@@ -698,6 +701,9 @@ export const zh: Record<UsageBillingKey, string> = {
   'displayPlacementBoth': '均显示',
   'displayPlacementHint': '左侧入口打开宿主主面板；底部入口仍打开独立弹窗。位置与完整卡片、紧凑图标、完全隐藏互不影响。',
   'displayPlacementFallback': '当前宿主没有左侧主面板所需的插槽，已保留底侧边栏入口；左侧选项在支持的宿主上可用。',
+  'cardTone': '卡片配色',
+  'cardNeutral': '中性',
+  'cardBlue': '蓝色',
   'cardMode': '侧栏入口',
   'cardModeAuto': '自动（按空间）',
   'cardModeAutoHint': '按座位容量自动决定形态：放得下就显示完整卡片，同槽有其它入口或座位过窄时收为图标钮，点击仍可查看完整仪表盘。',
@@ -1248,6 +1254,9 @@ export const en: Record<UsageBillingKey, string> = {
   'displayPlacementBoth': 'Show in both',
   'displayPlacementHint': 'The left entry opens the host main panel; the bottom entry opens the standalone modal. Location is independent of full card, compact icon, and hidden modes.',
   'displayPlacementFallback': 'This host lacks the slots required by the left main panel, so the bottom sidebar entry remains available. Left-side options are enabled on supported hosts.',
+  'cardTone': 'Card color',
+  'cardNeutral': 'Neutral',
+  'cardBlue': 'Blue',
   'cardMode': 'Sidebar entry',
   'cardModeAuto': 'Auto (fit to space)',
   'cardModeAutoHint': 'Picks the form by seat capacity: shows the full card when it fits, and collapses to an icon button when other occupants share the slot or the seat is too narrow; click still opens the complete dashboard.',

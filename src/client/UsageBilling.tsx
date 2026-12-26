@@ -446,6 +446,7 @@ function UsageBillingTrigger(
           budgetPressure !== 'none' && css.triggerBudgetPulse,
           budgetPressure === 'over' && css.triggerBudgetOver,
         )}
+        data-tone={cardPrefs.tone ?? 'blue'}
         data-testid="billing-rail-button"
         onClick={onOpen}
         title={triggerTitle}
@@ -482,6 +483,7 @@ function UsageBillingTrigger(
           budgetPressure !== 'none' && css.triggerBudgetPulse,
           budgetPressure === 'over' && css.triggerBudgetOver,
         )}
+        data-tone={cardPrefs.tone ?? 'blue'}
         data-testid="billing-trigger-shared"
         aria-label={triggerTitle}
         onClick={onOpen}
@@ -506,6 +508,7 @@ function UsageBillingTrigger(
           budgetPressure !== 'none' && css.triggerBudgetPulse,
           budgetPressure === 'over' && css.triggerBudgetOver,
         )}
+        data-tone={cardPrefs.tone ?? 'blue'}
         data-testid="billing-trigger"
         onClick={onOpen}
         title={triggerTitle}
@@ -3435,6 +3438,23 @@ function BillingDashboard({
                     </div>
                     <div className={css.ctlCol}>
                       <div className={css.ctlRow}>
+                        <span className={css.ctlLabel}>{t('cardTone')}</span>
+                        <div className={css.ctlGroup} data-testid="billing-card-tone" role="group" aria-label={t('cardTone')}>
+                          {(['neutral', 'blue'] as const).map(tone => (
+                            <button
+                              type="button"
+                              key={tone}
+                              data-testid={`billing-card-tone-${tone}`}
+                              aria-pressed={cardPrefs.tone === tone}
+                              className={clsx(css.floatModeBtn, cardPrefs.tone === tone && css.floatModeBtnOn)}
+                              onClick={() => onCardPrefs({ ...cardPrefs, tone })}
+                            >
+                              {t(tone === 'neutral' ? 'cardNeutral' : 'cardBlue')}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className={css.ctlRow}>
                         <span className={css.ctlLabel}>{t('cardMetric')}</span>
                         <div className={css.ctlGroup} data-testid="billing-card-metric">
                           <button
@@ -4559,7 +4579,7 @@ const SETTINGS_KEYWORDS = {
   budget: ['预算', '金额', '本月', '花费', '进度', 'budget', 'amount', 'spend', 'progress'],
   alert: ['峰谷', '峰', '谷', '提醒', '通知', '预览', '切换', '余额', '不足', 'peak', 'off-peak', 'alert', 'notify', 'preview', 'balance', 'low'],
   display: ['usage_stats', '工具', '即时代费', '胶囊', '中转站', '站点', '隐藏', '低谷', '队列', 'relay', 'site', 'live', 'cost', 'hide', 'queue', 'off-peak'],
-  'display-extra': ['悬浮', '订阅', '计费卡', '指标', '环比', '主数字', '侧栏', '入口', '位置', '左侧', '底部', '均显示', '隐藏', '通道', '可见', 'float', 'subscription', 'card', 'metric', 'delta', 'sidebar', 'trigger', 'placement', 'left', 'footer', 'panel', 'both', 'hidden', 'channel', 'visibility'],
+  'display-extra': ['配色', '中性', '蓝色', 'color', 'neutral', 'blue', '悬浮', '订阅', '计费卡', '指标', '环比', '主数字', '侧栏', '入口', '位置', '左侧', '底部', '均显示', '隐藏', '通道', '可见', 'float', 'subscription', 'card', 'metric', 'delta', 'sidebar', 'trigger', 'placement', 'left', 'footer', 'panel', 'both', 'hidden', 'channel', 'visibility'],
   advanced: ['自定义', '单价', '价格', '低谷', '中转', '分组', '充值', '倍率', '美元', 'custom', 'price', 'relay', 'group', 'credit', 'multiplier'],
   about: ['关于', '版本', '作者', '许可', '仓库', 'about', 'version', 'author', 'license', 'repo'],
 } as const
