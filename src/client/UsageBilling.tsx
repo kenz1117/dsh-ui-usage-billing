@@ -2172,7 +2172,7 @@ function BillingDashboard({
               <svg width="22" height="22" viewBox="0 0 22 22" fill="none" strokeWidth="3.5" strokeLinecap="round">
                 <path d="M4.5 16V12" stroke="#71edda" />
                 <path d="M11 16V5" stroke="white" />
-                <path d="M17.5 16V8.5" stroke="#bcd4ff" />
+                <path d="M17.5 16V8.5" stroke="#bfe8f8" />
               </svg>
             </span>
             <div>

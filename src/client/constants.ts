@@ -46,8 +46,11 @@ export const EMPTY_STATS: UsageStats = {
  * 取设计 spec §3.4 七段色板（与 CSS --ds-c-1..7 同值；SVG presentation
  * attribute 不解析 var()，故用同值字面量而非令牌引用），后三位保持
  * 原有高区分度补位色，10 路循环不变。
+ * 第 0 位是插件的湖蓝主色（2026-12-27，与 CSS :root 的 --ds-blue 回退值、--ds-c-1 同值，
+ * tests/lake-blue-palette.spec.ts 钉住三处一致）；第 6 位 #38bdf8 与它同色相、更浅，
+ * 两色只按深浅区分——7 路以上的图里靠后几位本就是近似补位（第 9 位与第 1 位同为青绿）。
  */
 export const CHART_PALETTE: readonly string[] = [
-  '#4f8cff', '#2dd4bf', '#a78bfa', '#f59e0b', '#f472b6',
+  '#0d97d8', '#2dd4bf', '#a78bfa', '#f59e0b', '#f472b6',
   '#fbbf24', '#38bdf8', '#6366f1', '#f97316', '#14b8a6',
 ]

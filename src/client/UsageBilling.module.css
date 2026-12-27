@@ -32,9 +32,11 @@
  *  12.  杂项（na / close* / currency*）
  */
 
-/* 宿主别名作为回退，仪表盘与侧栏的明暗色阶仅在 .dsh-billing-root 内覆盖。 */
+/* 宿主别名作为回退，仪表盘与侧栏的明暗色阶仅在 .dsh-billing-root 内覆盖。
+   --ds-blue 的回退值 = 亮一档的湖蓝（与 --ds-c-1、CHART_PALETTE[0] 同值）：插件各挂载点都带
+   .dsh-billing-root、吃主题块的值，这里只在根类缺席时兜底，故取浅 / 深底都看得清的中间档。 */
 :root {
-  --ds-blue: #4f8cff;
+  --ds-blue: #0d97d8;
   --ds-cyan: #2dd4bf;
   --ds-green: #34d399;
   --ds-amber: #f59e0b;
@@ -74,7 +76,7 @@ body {
   --ds-t-2: var(--dsw-alias-label-secondary);
   --ds-t-3: var(--dsw-alias-label-tertiary);
   --ds-t-4: var(--dsw-alias-label-dimmed);
-  --ds-c-1: #4f8cff;
+  --ds-c-1: #0d97d8;
   --ds-c-2: #2dd4bf;
   --ds-c-3: #a78bfa;
   --ds-c-4: #f59e0b;
@@ -245,10 +247,10 @@ body {
   --ds-blue: var(--ds-t-2);
 }
 
-/* 蓝色档 = 湖蓝（2026-12-27 用户反馈「蓝色有点太深」）：只换侧栏卡自己的强调色，仪表盘
-   与悬停速览的插件主色不动。浅色主题 #0d97d8（白底 3.2:1——保住图形对比 3:1 的最亮一档，
-   再亮的 #0ea5e9 只有 2.8:1），深色主题 #38bdf8（#1b2435 底 7.3:1，色相与浅色一致）。
-   卡片里的蓝色只落在仪表图标、热柱、底色晕染与 hover 上，没有小字正文，所以能比正文色亮。 */
+/* 蓝色档 = 亮一档的湖蓝（2026-12-27）：插件主色已是湖蓝（见文件后方的主题块），卡片上没有
+   小字正文，蓝色只落在仪表图标、热柱、底色晕染与 hover 上，所以可以比当文字用的主色再亮一档
+   ——浅色主题 #0d97d8（白底 3.2:1，保住图形对比 3:1 的最亮一档，再亮的 #0ea5e9 只有 2.8:1），
+   深色主题 #38bdf8（与主题块的 --ds-blue 同值）。 */
 .trigger[data-tone="blue"],
 .railButton[data-tone="blue"],
 .triggerShared[data-tone="blue"] {
@@ -895,12 +897,16 @@ body {
   backdrop-filter: blur(8px) saturate(1.25);
 }
 
-/* 仅插件表面使用这套明暗色阶。主色文字与实底按钮分离，深色模式仍保留白字对比。 */
+/* 仅插件表面使用这套明暗色阶。主色文字与实底按钮分离，深色模式仍保留白字对比。
+   主色是湖蓝（2026-12-27 用户反馈「蓝色有点太深」，色相 199° ~ 201°）。三个值的深浅由对比度
+   定死，不是审美微调：--ds-accent-text / --ds-blue 都当文字色用，白底与最深的浅色面（--dsb-3）
+   上都要 ≥ 4.5:1；--ds-action 是实心底、上面压白字。要更亮只能改字色方案，不能直接提亮。
+   tests/lake-blue-palette.spec.ts 钉住取值与对比度。 */
 :global(.dsh-billing-root) {
-  --ds-action: #265ade;
-  --ds-accent-text: #214ec5;
+  --ds-action: #0a79ad;
+  --ds-accent-text: #0a5f8c;
   --ds-calls: #7135a7;
-  --ds-blue: #285fde;
+  --ds-blue: #0b74a3;
   --ds-cyan: #008574;
   --ds-green: #087359;
   --ds-amber: #935000;
@@ -922,9 +928,9 @@ body {
   --ds-shadow-2: 0 20px 64px rgb(9 26 59 / 23%), 0 3px 12px rgb(9 26 59 / 9%);
 }
 :global(body[data-ds-dark-theme] .dsh-billing-root) {
-  --ds-accent-text: #a9c8ff;
+  --ds-accent-text: #7dd3fc;
   --ds-calls: #d5acff;
-  --ds-blue: #87b2ff;
+  --ds-blue: #38bdf8;
   --ds-cyan: #4bd5be;
   --ds-green: #65dabc;
   --ds-amber: #ffbf64;
@@ -984,8 +990,8 @@ body {
   width: 36px;
   height: 36px;
   border-radius: 10px;
-  background: #19377e;
-  box-shadow: inset 0 0 0 1px rgb(125 174 255 / 28%);
+  background: #0b74a3;
+  box-shadow: inset 0 0 0 1px rgb(125 211 252 / 32%);
 }
 .dashboardHeading {
   display: flex;
@@ -1244,8 +1250,8 @@ body {
 /* 首行依次显示金额、近七天走势和可选的月度预算，参考值独占下方一行。 */
 .hero {
   --ds-t-1: #fff;
-  --ds-t-2: #e1ebff;
-  --ds-t-3: #c1d2f4;
+  --ds-t-2: #e6f6fb;
+  --ds-t-3: #d6f0f8;
   --ds-red: #ffacb4;
   position: relative;
   display: grid;
@@ -1254,8 +1260,11 @@ body {
   padding: 18px 22px 15px;
   border-radius: var(--ds-r-3);
   color: var(--ds-t-1);
-  background: linear-gradient(112deg, #101f45, #1b397e 68%, #174793);
-  box-shadow: inset 0 0 0 1px rgb(133 175 255 / 24%), 0 4px 10px rgb(19 44 98 / 10%);
+  /* 湖蓝渐变底（2026-12-27，原为藏青 #101f45 → #1b397e → #174793）：整张卡压白字，最亮一档
+     （右端 #0a6a97）由次要文字 --ds-t-3 的 4.5:1 定死（实测 5.0:1）——再亮一档 #0a6f9f 就只剩
+     4.67:1。想更亮只能改成「亮湖蓝底 + 深色字」，那是另一套字色，未做。 */
+  background: linear-gradient(112deg, #073d55, #0a5c85 68%, #0a6a97);
+  box-shadow: inset 0 0 0 1px rgb(125 211 252 / 22%), 0 4px 10px rgb(7 61 85 / 12%);
 }
 .heroTop {
   display: grid;
@@ -1444,7 +1453,7 @@ body {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
-  border-top: 1px solid rgb(213 229 255 / 20%);
+  border-top: 1px solid rgb(214 240 248 / 20%);
   padding-top: 13px;
 }
 .heroSideItem {
@@ -1458,7 +1467,7 @@ body {
 }
 .heroSideItem:first-child { justify-content: flex-start; padding-left: 0; }
 .heroSideItem:last-child { justify-content: flex-end; padding-right: 0; }
-.heroSideItem + .heroSideItem { border-left: 1px solid rgb(213 229 255 / 20%); }
+.heroSideItem + .heroSideItem { border-left: 1px solid rgb(214 240 248 / 20%); }
 .heroSideLabel { color: var(--ds-t-3); font-size: 12px; }
 .heroSideValue {
   font-family: var(--font-num);
@@ -1473,7 +1482,7 @@ body {
   margin-left: 5px;
   border-radius: 5px;
   padding: 2px 6px;
-  background: rgb(213 229 255 / 12%);
+  background: rgb(214 240 248 / 14%);
   color: var(--ds-t-2);
   font-family: var(--font-num);
   font-size: 11px;
@@ -3969,22 +3978,23 @@ span.bandDot { cursor: default; }
 
 /* ── 用量热力图（月度活跃地图：每天一格大圆角卡片，周日开头 7 列） ──── */
 
-/* 参考「活跃地图」：格子为横向圆角矩形、日期数字居中、薄荷绿渐变，
-   上月补位以灰色数字呈现、今日之后留空。 */
-/* 亮色下从浅至深，暗色下反向。两种主题都用同一顺序表达强度。 */
+/* 参考「活跃地图」：格子为横向圆角矩形、日期数字居中，上月补位以灰色数字呈现、今日之后留空。
+   1 / 2 级用 --ds-t-1 的常规文字色，3 / 4 级改用 --heat-ink。色阶随主色走湖蓝（2026-12-27）：
+   浅色下从浅至深，3 / 4 级压白字，所以 3 级最亮到 #0d7aa3（白字 4.85:1）；暗色下反向、压深字
+   #07283a。两种主题都用同一顺序表达强度。 */
 .heatmap, .heatmapYear {
-  --heat-1: #dce9ff;
-  --heat-2: #adcaff;
-  --heat-3: #396bd7;
-  --heat-4: #2042a2;
+  --heat-1: #dcf1f9;
+  --heat-2: #9bdcf1;
+  --heat-3: #0d7aa3;
+  --heat-4: #085a7c;
   --heat-ink: #fff;
 }
 :global(body[data-ds-dark-theme]) :is(.heatmap, .heatmapYear) {
-  --heat-1: #304878;
-  --heat-2: #3c5d99;
-  --heat-3: #749eed;
-  --heat-4: #aecfff;
-  --heat-ink: #0c1a39;
+  --heat-1: #1f4a63;
+  --heat-2: #2a6c8c;
+  --heat-3: #4fb3d9;
+  --heat-4: #a5e3fa;
+  --heat-ink: #07283a;
 }
 .heatmapHead {
   display: flex;
