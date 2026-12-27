@@ -51,6 +51,7 @@ import { selectRelayQuotaCandidates } from './relay-exclusion.ts'
 import { firstResolvedRef, routeKeyRefCandidates } from './route-keys.ts'
 import { planTypeOf, subscriptionFeeCnyOf } from './client/plan-knowledge.ts'
 import { swallowed } from './silent.ts'
+import { workspaceDirectoriesOf } from './workspace-directory.ts'
 // v1.5.2 抽出：共享 loopback 守卫 + 9 条 HTTP 路由的注册块各自独立成文件，apply() 收缩为装配器。
 import { normalizeTrustedHosts } from './guard.ts'
 import { registerPeakScheduleRoute, PeakScheduleInputError } from './routes/peak-schedule.ts'
@@ -442,31 +443,34 @@ export function readRegisteredProviderIds(
 
 /**
  * 构造「cwd → 工作区标题」解析器（host 的 `workspaceRegistry` 为可选依赖）。
- * 匹配与 TokenLedger 同口径：会话 cwd 等于某工作区 path、或位于其子目录时，用
+ * 匹配与 TokenLedger 同口径：会话 cwd 等于某工作区起始目录、或位于其子目录时，用
  * 工作区标题命名该项目（子目录的会话也计入）；否则返回 undefined（回退到目录名）。
  * registry 缺席/读取失败都返回 undefined，绝不抛错（可选依赖，不影响主流程）。
  * @param ctx - host context carrying the optional workspace registry.
  * @returns 标题解析函数；registry 不可用时 undefined。
  */
 function buildWorkspaceTitleResolver(ctx: Context): ((cwd: string) => string | undefined) | undefined {
-  let registry: { list?: () => readonly { path: string; title: string }[] } | undefined
+  let registry: unknown
   try {
-    registry = ctx.get('workspaceRegistry') as { list?: () => readonly { path: string; title: string }[] } | undefined
+    registry = ctx.get('workspaceRegistry') as unknown
   } catch {
     return undefined
   }
-  if (registry === undefined || typeof registry.list !== 'function') return undefined
-  const reg = registry as { list: () => readonly { path: string; title: string }[] }
+  // 形状不认识（没有 list）与缺席同样处理：返回 undefined，账单按目录名归组。
+  if (registry === null || typeof registry !== 'object' || typeof (registry as { list?: unknown }).list !== 'function') {
+    return undefined
+  }
   return (cwd) => {
     if (cwd === '') return undefined
     try {
-      const records = reg.list() ?? []
-      // 精确 path 匹配优先（会话 cwd 即工作区登记目录）。
-      const exact = records.find(record => record.path === cwd)
+      // 两代宿主形状（记录自带目录 / 目录由默认环境给）都经它归一，不在这里直读宿主记录。
+      const records = workspaceDirectoriesOf(registry)
+      // 精确 path 匹配优先（会话 cwd 即工作区起始目录）。
+      const exact = records.find(({ path }) => path === cwd)
       if (exact !== undefined) return exact.title
       // 子目录前缀匹配：子目录里的会话也计入该项目。
-      for (const record of records) {
-        if (record.path !== '' && cwd.startsWith(`${record.path}/`)) return record.title
+      for (const { path, title } of records) {
+        if (cwd.startsWith(`${path}/`)) return title
       }
       return undefined
     } catch {
@@ -1026,31 +1030,25 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
     },
     getWorkspaces: () => {
       try {
-        const registry = ctx.get('workspaceRegistry') as {
-          list?: () => readonly { path: string; title: string }[]
-        } | undefined
-        return (registry?.list?.() ?? [])
-          .filter(workspace => typeof workspace.path === 'string' && workspace.path !== '')
-          .map(workspace => ({ path: workspace.path, title: workspace.title || workspace.path }))
+        // 宿主 0.4.0 起工作区记录不带 path（目录由默认环境给）——归一在 workspace-directory.ts，
+        // 这里不直读宿主记录，否则 0.4.0 上清单为空、任务启动即报「workspace is no longer available」。
+        return workspaceDirectoriesOf(ctx.get('workspaceRegistry') as unknown)
+          .map(({ path, title }) => ({ path, title }))
       } catch {
         return []
       }
     },
     // issue #118：工作区上下文（可选能力，同为 ctx.get 探测，不进 inject）。它给
-    // 两件事：新建会话时按工作区归组（宿主只认「account slot + canonical cwd
-    // 严格相等」，所以这里也必须严格相等），以及来源会话的归档判定。
+    // 两件事：新建会话时按工作区归组（路径必须与工作区起始目录严格相等），以及来源
+    // 会话的归档判定。
     getWorkspaceContext: () => {
       try {
-        const registry = ctx.get('workspaceRegistry') as {
-          archivedSessionIds?: readonly string[]
-          list?: () => readonly { id?: unknown; path?: string }[]
-        } | undefined
+        const registry = ctx.get('workspaceRegistry') as { archivedSessionIds?: readonly string[] } | undefined
         if (registry === undefined) return undefined
+        // 同一目录登记了多个工作区时按宿主登记顺序取第一个（与宿主 resolveByPath 同口径）。
         const byPath = new Map<string, string>()
-        for (const workspace of registry.list?.() ?? []) {
-          if (typeof workspace.path === 'string' && workspace.path !== '' && typeof workspace.id === 'string') {
-            byPath.set(workspace.path, workspace.id)
-          }
+        for (const { id, path } of workspaceDirectoriesOf(registry)) {
+          if (id !== undefined && !byPath.has(path)) byPath.set(path, id)
         }
         const archivedSessionIds = registry.archivedSessionIds ?? []
         return {

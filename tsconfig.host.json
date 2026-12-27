@@ -33,6 +33,7 @@
     "src/task-queue.ts",
     "src/task-queue-band.ts",
     "src/queue-route-channel.ts",
+    "src/workspace-directory.ts",
     "src/route-keys.ts",
     "src/balance.ts",
     "src/subscriptions.ts",

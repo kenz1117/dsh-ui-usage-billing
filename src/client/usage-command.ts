@@ -17,8 +17,13 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-// Type-only: pulls the ui-commands Context merge (ctx.commandUi) + the contract types.
+// Type-only: the command contract types (CommandContribution).
 import type { CommandContribution } from '@deepseek-ai/dsh-client-ui-commands/client'
+// Type-only: pulls the `ctx.commandUi` Context merge. 宿主 0.4.0-alpha.2 起 `commandUi` 服务
+// 连同这份合并声明挪进了 `@deepseek-ai/dsh-client-commands/client`（ui-commands 只剩 UI 壳，
+// 不再合并 Context）；运行时服务键与 `register(contribution)` 没变，下面的 inject 路径不用动。
+// 类型导入在构建期擦除，不进 PLATFORM_MODULES，对老宿主没有运行时影响。
+import type {} from '@deepseek-ai/dsh-client-commands/client'
 import { swallowed } from '../silent.ts'
 
 /** 命令名（斜杠后不带斜杠）：与宿主命令目录合并的键。 */

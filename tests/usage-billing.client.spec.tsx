@@ -160,8 +160,9 @@ describe('UsageBilling surface', () => {
     await screen.findByText('使用统计')
     fireEvent.click(await screen.findByTestId('billing-tab-settings'))
     fireEvent.click(await screen.findByTestId('billing-card-tokens'))
-    // 修改即写入 localStorage（span/showDelta 字段一并持久化，默认日口径+显示徽章）。
-    expect(JSON.parse(localStorage.getItem('dsh.ui-usage-billing.card')!)).toEqual({ mode: 'auto', metric: 'tokens', span: 'day', showDelta: true })
+    // 修改即写入 localStorage（span/showDelta 字段一并持久化，默认日口径+显示徽章；
+    // #164 起配色档 tone 随同一份偏好落盘，缺省中性）。
+    expect(JSON.parse(localStorage.getItem('dsh.ui-usage-billing.card')!)).toEqual({ tone: 'neutral', mode: 'auto', metric: 'tokens', span: 'day', showDelta: true })
     // 弹窗开着 trigger 也常驻：主行切为缩写 token（K/M/B），金额币符消失。
     expect(screen.getByTestId('billing-trigger-span-tokens').textContent).toBe('0')
     expect(screen.getByTestId('billing-trigger').textContent).not.toContain('¥')
@@ -190,7 +191,7 @@ describe('UsageBilling surface', () => {
     fireEvent.click(await screen.findByTestId('billing-tab-settings'))
     fireEvent.click(await screen.findByTestId('billing-card-delta-hide'))
     // 修改即持久化（showDelta: false），且卡面徽章立即消失。
-    expect(JSON.parse(localStorage.getItem('dsh.ui-usage-billing.card')!)).toEqual({ mode: 'auto', metric: 'money', span: 'day', showDelta: false })
+    expect(JSON.parse(localStorage.getItem('dsh.ui-usage-billing.card')!)).toEqual({ tone: 'neutral', mode: 'auto', metric: 'money', span: 'day', showDelta: false })
     expect(screen.queryByTestId('billing-trigger-delta')).toBeNull()
     // 重新打开开关徽章恢复。
     fireEvent.click(await screen.findByTestId('billing-card-delta-show'))

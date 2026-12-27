@@ -829,9 +829,70 @@ function checkHotReloadCssGuard() {
 }
 checkHotReloadCssGuard()
 
+/**
+ * 守卫 18（宿主 0.4.0 适配，2026-12-27）：工作区记录只经 workspaceDirectoriesOf 读取。
+ *
+ * 背景：宿主 0.4.0 起工作区记录**不再自带 `path`**（工作区可配多个本地目录，目录改由默认
+ * 环境 `environments.mainDirectory(defaultEnvironmentId)` 给）。此前三处消费方（队列的工作区
+ * 清单 / 按路径归组 / 账单的项目归属）各读一遍 `record.path`，在 0.4.0 上一起读空：
+ * `task-queue` 的 `workspaces` 为空，已排任务启动即报「workspace is no longer available」。
+ *
+ * 契约：
+ * 1. 归一只有一份实现（`src/workspace-directory.ts` 的 `workspaceDirectoriesOf`），且同时认
+ *    两代形状（记录自带 `path` / `defaultEnvironmentId` + `mainDirectory`）；
+ * 2. `src/index.ts` 里的工作区消费方都走它——三处在场，且不得再直接读宿主记录
+ *    （`registry.list()` / `record.path` / `workspace.path`：各读一遍就是本 bug 的复刻）；
+ * 3. 行为测试在场，且覆盖新形状（`defaultEnvironmentId`）。
+ */
+function checkWorkspaceDirectoryGuard() {
+  const helper = readFileSync('src/workspace-directory.ts', 'utf8')
+  const index = readFileSync('src/index.ts', 'utf8')
+  const P = '工作区记录只经 workspaceDirectoriesOf'
+
+  // 1：一份实现，认两代形状。
+  if (!/export function workspaceDirectoriesOf\(/.test(helper)) {
+    VIOLATIONS.push(`src/workspace-directory.ts  ${P}：找不到 workspaceDirectoriesOf`)
+  }
+  for (const token of ['workspace.path', 'defaultEnvironmentId', 'mainDirectory']) {
+    if (!helper.includes(token)) {
+      VIOLATIONS.push(`src/workspace-directory.ts  ${P}：必须同时认两代形状（缺 ${token}）`)
+    }
+  }
+
+  // 2：三处消费方都走它，不直读宿主记录。
+  const uses = index.split('workspaceDirectoriesOf(').length - 1
+  if (uses < 3) {
+    VIOLATIONS.push(`src/index.ts  ${P}：项目归属 / 队列工作区清单 / 按路径归组三处都必须走 workspaceDirectoriesOf（当前 ${uses} 处）`)
+  }
+  for (const [label, pattern] of [
+    ['registry.list()', /registry\??\.list\??\.\(/],
+    ['reg.list()', /\breg\.list\(/],
+    ['workspace.path', /\bworkspace\.path\b/],
+    ['record.path', /\brecord\.path\b/],
+  ]) {
+    if (pattern.test(index)) {
+      VIOLATIONS.push(`src/index.ts  ${P}：不得直接读宿主工作区记录的 ${label}——两代形状的归一只许有一份`)
+    }
+  }
+
+  // 3：行为测试在场，覆盖新形状。
+  let spec = ''
+  try {
+    spec = readFileSync('tests/workspace-directory.spec.ts', 'utf8')
+  } catch {
+    // 读不到 = 文件被删，下面按违规上报，不在这里吞掉。
+  }
+  if (spec === '' || !/import \{ workspaceDirectoriesOf \} from '\.\.\/src\/workspace-directory\.ts'/.test(spec) || !spec.includes('defaultEnvironmentId')) {
+    VIOLATIONS.push('tests/workspace-directory.spec.ts  工作区记录只经 workspaceDirectoriesOf：行为测试必须在场，且覆盖宿主 0.4.0 的形状（defaultEnvironmentId）')
+  }
+
+  console.log('[lint] 工作区记录只经 workspaceDirectoriesOf：一份归一实现（两代形状）/ 三处消费方都走它 / 不直读宿主记录 / 行为测试在场')
+}
+checkWorkspaceDirectoryGuard()
+
 if (VIOLATIONS.length > 0) {
   console.error(`[lint] ${VIOLATIONS.length} 项纪律违规：`)
   for (const v of VIOLATIONS) console.error(`  ${v}`)
   process.exit(1)
 }
-console.log('[lint] 纪律守卫全绿（类型 / 日志 / 空 catch 注释 / CSS parity / 令牌 parity / 字体纪律 / 面板压缩防线 / 费率表 sticky 表头 / 座位浮层 portal / 全局属性与动效作用域 / 通道名可读 / 座位字体 / 侧栏形态四档 / 低谷队列按来源判档 / 中转站额度排除项 / 即时代费条按自定义价重估 / 样式表随热替换更新）')
+console.log('[lint] 纪律守卫全绿（类型 / 日志 / 空 catch 注释 / CSS parity / 令牌 parity / 字体纪律 / 面板压缩防线 / 费率表 sticky 表头 / 座位浮层 portal / 全局属性与动效作用域 / 通道名可读 / 座位字体 / 侧栏形态四档 / 低谷队列按来源判档 / 中转站额度排除项 / 即时代费条按自定义价重估 / 样式表随热替换更新 / 工作区记录只经 workspaceDirectoriesOf）')
