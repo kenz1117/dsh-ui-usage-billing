@@ -225,11 +225,40 @@ body {
   transition: border-color var(--ds-t-fast), transform var(--ds-t-fast), box-shadow var(--ds-t-fast);
 }
 
+/* 配色档只覆盖卡片三件套（trigger / railButton / triggerShared），悬停速览沿用插件主色。
+   选择器的两条约束（2026-12-27 真机实测）：①图标钮 <button> 自己就是 .dsh-billing-root，
+   深色主题块把 --ds-blue 直接声明在它身上，特异性 (0,2,1)——档位规则只有 (0,2,0) 会输；
+   宽卡与共享态的根是外层 .triggerWrap，元素自身的声明天然压过继承，不受影响。
+   ②所以不能写 `body[data-ds-dark-theme] .dsh-billing-root .railButton`（后代写法套不到
+   「自己就是根」的图标钮上），要用 `body[data-ds-dark-theme] .railButton`：特异性 (0,3,1)，
+   两种结构都命中。中性档此前在深色主题的图标钮上不生效（hover 仍是蓝紫色），同此修法。 */
 .trigger[data-tone="neutral"],
 .railButton[data-tone="neutral"],
 .triggerShared[data-tone="neutral"] {
   --ds-blue: var(--ds-t-2);
   background: color-mix(in srgb, var(--dsb-2) 62%, transparent);
+}
+
+:global(body[data-ds-dark-theme]) .trigger[data-tone="neutral"],
+:global(body[data-ds-dark-theme]) .railButton[data-tone="neutral"],
+:global(body[data-ds-dark-theme]) .triggerShared[data-tone="neutral"] {
+  --ds-blue: var(--ds-t-2);
+}
+
+/* 蓝色档 = 湖蓝（2026-12-27 用户反馈「蓝色有点太深」）：只换侧栏卡自己的强调色，仪表盘
+   与悬停速览的插件主色不动。浅色主题 #0d97d8（白底 3.2:1——保住图形对比 3:1 的最亮一档，
+   再亮的 #0ea5e9 只有 2.8:1），深色主题 #38bdf8（#1b2435 底 7.3:1，色相与浅色一致）。
+   卡片里的蓝色只落在仪表图标、热柱、底色晕染与 hover 上，没有小字正文，所以能比正文色亮。 */
+.trigger[data-tone="blue"],
+.railButton[data-tone="blue"],
+.triggerShared[data-tone="blue"] {
+  --ds-blue: #0d97d8;
+}
+
+:global(body[data-ds-dark-theme]) .trigger[data-tone="blue"],
+:global(body[data-ds-dark-theme]) .railButton[data-tone="blue"],
+:global(body[data-ds-dark-theme]) .triggerShared[data-tone="blue"] {
+  --ds-blue: #38bdf8;
 }
 
 .trigger:hover,
