@@ -19,6 +19,7 @@ afterEach(() => { cleanup() })
 beforeEach(() => { vi.unstubAllGlobals() })
 
 const t = (key: UsageBillingKey): string => (zh as Record<string, string>)[key] ?? key
+const planLabels = { equivParen: '（套餐折算 {plan}）' }
 
 /** 构造 60 天数据：覆盖三个月，让三档切换都有内容可渲染。 */
 function makeDays(): HeatmapDay[] {
@@ -39,7 +40,7 @@ describe('heatmap 三档切换', () => {
     // month 视图：通用网格（heatmapGrid），无专属 panel testid
     // half / year 视图：有专属 panel testid
     for (const range of ['month', 'half', 'year'] as const) {
-      const { container } = render(<UsageHeatmap days={days} currency="cny" t={t} range={range} unit="cost" />)
+      const { container } = render(<UsageHeatmap days={days} currency="cny" t={t} range={range} unit="cost" planLabels={planLabels} />)
 
       if (range === 'month') {
         // 月视图：通用网格（heatmapGrid），cell 按月
@@ -58,8 +59,8 @@ describe('heatmap 三档切换', () => {
 
   it('month 与 year 视图各自独立的网格 cell 数量不同（按月 vs 按周）', () => {
     const days = makeDays()
-    const month = render(<UsageHeatmap days={days} currency="cny" t={t} range="month" unit="cost" />)
-    const year = render(<UsageHeatmap days={days} currency="cny" t={t} range="year" unit="cost" />)
+    const month = render(<UsageHeatmap days={days} currency="cny" t={t} range="month" unit="cost" planLabels={planLabels} />)
+    const year = render(<UsageHeatmap days={days} currency="cny" t={t} range="year" unit="cost" planLabels={planLabels} />)
     // 月视图：cell 按日（heatmap-cell）；年视图：cell 按周（heatmap-year-cell）
     const monthCells = month.container.querySelectorAll('[data-testid="heatmap-cell"]').length
     const yearCells = year.container.querySelectorAll('[data-testid="heatmap-year-cell"]').length

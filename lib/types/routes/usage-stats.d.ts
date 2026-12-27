@@ -50,5 +50,13 @@ export interface UsageStatsDeps {
 }
 /** 校验一份聚合文档；返回漂移原因（null = 形状正常）。纯只读，不改 doc。 */
 export declare function usageStatsShapeError(doc: unknown): string | null;
+/** 解析请求查询参数：仅 `plan=1` 时下发订阅折算明细（`planTierTokens` / `planSite`）。 */
+export declare function wantsPlanBreakdown(url: string | undefined): boolean;
+/**
+ * 在响应出口剥除仅订阅折算功能消费的大体积明细字段（`byDayModelsSite[*][*][*].planTierTokens`
+ * 与 `byTurn[*].planSite`），保留 `plan` / `planCalls` 等核心标识不变；纯函数不改动输入文档，
+ * 未含目标字段时尽可能复用原引用。
+ */
+export declare function stripPlanBreakdownFields(doc: Record<string, unknown>): Record<string, unknown>;
 export declare function registerUsageStatsRoute(ctx: Context, deps: UsageStatsDeps): void;
 //# sourceMappingURL=usage-stats.d.ts.map

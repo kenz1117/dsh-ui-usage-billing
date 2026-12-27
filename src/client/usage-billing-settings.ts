@@ -11,6 +11,7 @@
 
 // type-only import：`UserPriceEntry` 是结构契约，运行时无依赖、不引入 node 侧耦合。
 import type { CostCurrency, UserPriceEntry } from './pricing.ts'
+import type { PlanBenchmarkId } from '../pricing-shared.ts'
 import { swallowed } from '../silent.ts'
 
 /** 设置命名空间 id（小写 kebab-case）。 */
@@ -758,5 +759,56 @@ export function saveQuickQueuePrefs(patch: Partial<QuickQueuePrefs>): void {
   writeStored(QUICK_QUEUE_STORAGE_KEY, JSON.stringify({ ...loadQuickQueuePrefs(), ...patch }))
   if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
     window.dispatchEvent(new CustomEvent(QUICK_QUEUE_PREF_EVENT))
+  }
+}
+
+export const PLAN_BENCHMARK_IDS: readonly PlanBenchmarkId[] = ['official', 'opencode-go', 'opencode', 'alibaba-cn']
+
+export interface PlanEstimatePrefs {
+  enabled: boolean
+  benchmark: PlanBenchmarkId
+  sites: readonly string[]
+}
+
+export const DEFAULT_PLAN_ESTIMATE_PREFS: PlanEstimatePrefs = { enabled: false, benchmark: 'official', sites: [] }
+export const PLAN_ESTIMATE_STORAGE_KEY = 'dsh.ui-usage-billing.plan-estimate'
+export const PLAN_ESTIMATE_PREF_EVENT = 'dsh.ui-usage-billing.plan-estimate-changed'
+
+const isPlanBenchmarkId = (v: unknown): v is PlanBenchmarkId =>
+  v === 'official' || v === 'opencode-go' || v === 'opencode' || v === 'alibaba-cn'
+
+const cleanSites = (sites: unknown): string[] =>
+  Array.isArray(sites) ? [...new Set(sites.filter((s): s is string => typeof s === 'string' && s.trim() !== ''))] : []
+
+export function loadPlanEstimatePrefs(): PlanEstimatePrefs {
+  const parsed = readJson(PLAN_ESTIMATE_STORAGE_KEY)
+  if (parsed === null || typeof parsed !== 'object') return { ...DEFAULT_PLAN_ESTIMATE_PREFS, sites: [] }
+  const p = parsed as Partial<PlanEstimatePrefs>
+  return {
+    enabled: p.enabled === true,
+    benchmark: isPlanBenchmarkId(p.benchmark) ? p.benchmark : 'official',
+    sites: cleanSites(p.sites),
+  }
+}
+
+export function savePlanEstimatePrefs(prefs: PlanEstimatePrefs): void {
+  writeStored(PLAN_ESTIMATE_STORAGE_KEY, JSON.stringify({
+    enabled: prefs.enabled,
+    benchmark: isPlanBenchmarkId(prefs.benchmark) ? prefs.benchmark : 'official',
+    sites: cleanSites(prefs.sites),
+  }))
+  if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(PLAN_ESTIMATE_PREF_EVENT))
+  }
+}
+
+export function subscribePlanEstimatePrefs(listener: () => void): () => void {
+  if (typeof window === 'undefined') return () => {}
+  const onStorage = (e: StorageEvent): void => { if (e.key === PLAN_ESTIMATE_STORAGE_KEY) listener() }
+  window.addEventListener(PLAN_ESTIMATE_PREF_EVENT, listener)
+  window.addEventListener('storage', onStorage)
+  return () => {
+    window.removeEventListener(PLAN_ESTIMATE_PREF_EVENT, listener)
+    window.removeEventListener('storage', onStorage)
   }
 }

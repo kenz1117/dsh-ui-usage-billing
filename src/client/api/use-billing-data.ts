@@ -45,8 +45,8 @@ export function useReading<T>(load: (signal: AbortSignal) => Promise<Result<T>>,
   return [reading, refresh] as const
 }
 
-async function statsReading(signal: AbortSignal): Promise<Result<UsageStats>> {
-  const result = await loadUsageStats(signal)
+async function statsReading(signal: AbortSignal, includePlan = false): Promise<Result<UsageStats>> {
+  const result = await loadUsageStats(signal, includePlan ? { includePlan: true } : undefined)
   if (!result.ok) return { error: result.reason }
   const { stats } = result
   const error = stats.sessionListError
@@ -68,8 +68,16 @@ async function relayReading(signal: AbortSignal) {
   return { data: doc.quotas, stale: doc.stale }
 }
 
-export function useBillingData() {
-  const [usage, load] = useReading(statsReading, updatedAt)
+export function useBillingData(options?: { includePlan?: boolean }) {
+  const includePlan = options?.includePlan === true
+  const statsLoader = useCallback((signal: AbortSignal) => statsReading(signal, includePlan), [includePlan])
+  const [usage, load] = useReading(statsLoader, updatedAt)
+  const prevIncludePlan = useRef(includePlan)
+  useEffect(() => {
+    if (prevIncludePlan.current === includePlan) return
+    prevIncludePlan.current = includePlan
+    load(true)
+  }, [includePlan, load])
   const [balance, loadBalance] = useReading(balancesReading)
   const [subscriptions, loadSubscriptions] = useReading(subscriptionsReading)
   const [relay, loadRelay] = useReading(relayReading)

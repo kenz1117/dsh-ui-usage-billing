@@ -24,7 +24,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { ModelUsage, UsageAggregator } from '../aggregate.ts'
 import { addTokens, emptyTokens, tokenFields } from '../peak-ledger.ts'
 import { hasTokenUsage, storedNonTokenCost } from '../search-cost.ts'
-import { safeSiteKey } from '../pricing-shared.ts'
+import { safeSiteKey, siteKeyParts, type PlanTierTokens } from '../pricing-shared.ts'
 import { SessionListUnavailableError } from '../aggregate.ts'
 import type { UsageBillingConfig } from '../config.ts'
 import { ANONYMOUS_ROUTE_AUTH, guardLoopback } from '../guard.ts'
@@ -73,8 +73,9 @@ export function sanitizeSnapshotSources(doc: Record<string, unknown>): Record<st
         if (plans === result.calls && plans > 0) result.plan = true
         if (plans > 0) result.planCalls = plans
       } else {
-        // Rebuild pendingPrice into owned buckets; never mutate the disk document.
+        // Rebuild pendingPrice and planTierTokens into owned buckets; never mutate the disk document.
         delete result.pendingPrice
+        delete result.planTierTokens
       }
       if (raw.pendingPrice !== undefined) {
         const pending = result.pendingPrice ??= {}
@@ -87,6 +88,43 @@ export function sanitizeSnapshotSources(doc: Record<string, unknown>): Record<st
             continue
           }
           addTokens(pending[kind] ??= emptyTokens(), tokens as unknown as ReturnType<typeof emptyTokens>)
+        }
+      }
+      if (raw.planTierTokens !== undefined) {
+        if (!record(raw.planTierTokens)) {
+          incomplete = true
+        } else {
+          const parts = raw.planTierTokens
+          const tierTarget: PlanTierTokens = result.planTierTokens ?? {}
+          for (const tier of ['peak', 'offPeak'] as const) {
+            const buckets = parts[tier]
+            if (buckets === undefined) continue
+            if (!record(buckets) || !tokenFields.every(field => amount(buckets[field]) || (field === 'cacheWrite' && buckets[field] === undefined))) {
+              incomplete = true
+              continue
+            }
+            const dst = tierTarget[tier]
+            const write = Number(buckets.cacheWrite ?? 0)
+            if (dst === undefined) {
+              tierTarget[tier] = {
+                input: Number(buckets.input),
+                output: Number(buckets.output),
+                cacheHit: Number(buckets.cacheHit),
+                cacheMiss: Number(buckets.cacheMiss),
+                ...(write > 0 ? { cacheWrite: write } : {}),
+              }
+            } else {
+              dst.input += Number(buckets.input)
+              dst.output += Number(buckets.output)
+              dst.cacheHit += Number(buckets.cacheHit)
+              dst.cacheMiss += Number(buckets.cacheMiss)
+              const nextWrite = (dst.cacheWrite ?? 0) + write
+              if (nextWrite > 0) dst.cacheWrite = nextWrite
+            }
+          }
+          if (parts.source === 'session-ratio') tierTarget.source = 'session-ratio'
+          else if (parts.source !== undefined && parts.source !== 'exact') incomplete = true
+          if (tierTarget.peak !== undefined || tierTarget.offPeak !== undefined) result.planTierTokens = tierTarget
         }
       }
       out[safe] = result
@@ -108,13 +146,21 @@ export function sanitizeSnapshotSources(doc: Record<string, unknown>): Record<st
       return [day, Object.fromEntries(keys.map(model => [model, sites(models[model])]))]
     }))
   }
-  if (incomplete) out.snapshotSourceIncomplete = true
   if (record(doc.channelStatus)) out.channelStatus = Object.fromEntries(Object.entries(doc.channelStatus).flatMap(([key, status]) =>
     status === 'missing' || status === 'unverified' || status === 'broken' ? [[safeSiteKey(key), status]] : []))
-  if (Array.isArray(doc.byTurn)) out.byTurn = doc.byTurn.map(row => !record(row) ? row : { ...row,
-    ...(typeof row.scheduleSource === 'string' && { scheduleSource: safeSiteKey(row.scheduleSource) }),
-    ...(typeof row.unpricedSource === 'string' && row.unpricedSource !== 'native' && { unpricedSource: safeSiteKey(row.unpricedSource) }),
+  if (Array.isArray(doc.byTurn)) out.byTurn = doc.byTurn.map(row => {
+    if (!record(row)) return row
+    const { planSite, ...rest } = row
+    const safePlan = typeof planSite === 'string' ? safeSiteKey(planSite) : undefined
+    if (planSite !== undefined && typeof planSite !== 'string') incomplete = true
+    return {
+      ...rest,
+      ...(typeof row.scheduleSource === 'string' && { scheduleSource: safeSiteKey(row.scheduleSource) }),
+      ...(typeof row.unpricedSource === 'string' && row.unpricedSource !== 'native' && { unpricedSource: safeSiteKey(row.unpricedSource) }),
+      ...(safePlan !== undefined && siteKeyParts(safePlan).kind !== 'unknown' ? { planSite: safePlan } : {}),
+    }
   })
+  if (incomplete) out.snapshotSourceIncomplete = true
   return out
 }
 
@@ -219,11 +265,90 @@ export function usageStatsShapeError(doc: unknown): string | null {
   return null
 }
 
+/** 解析请求查询参数：仅 `plan=1` 时下发订阅折算明细（`planTierTokens` / `planSite`）。 */
+export function wantsPlanBreakdown(url: string | undefined): boolean {
+  if (url === undefined) return false
+  try {
+    return new URL(url, 'http://127.0.0.1').searchParams.get('plan') === '1'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 在响应出口剥除仅订阅折算功能消费的大体积明细字段（`byDayModelsSite[*][*][*].planTierTokens`
+ * 与 `byTurn[*].planSite`），保留 `plan` / `planCalls` 等核心标识不变；纯函数不改动输入文档，
+ * 未含目标字段时尽可能复用原引用。
+ */
+export function stripPlanBreakdownFields(doc: Record<string, unknown>): Record<string, unknown> {
+  let nextByDayModelsSite: Record<string, unknown> | undefined
+  const rawSite = doc.byDayModelsSite
+  if (rawSite !== null && typeof rawSite === 'object' && !Array.isArray(rawSite)) {
+    const siteDays = rawSite as Record<string, unknown>
+    let daysChanged = false
+    const clonedDays: Record<string, unknown> = {}
+    for (const [day, modelsVal] of Object.entries(siteDays)) {
+      if (modelsVal === null || typeof modelsVal !== 'object' || Array.isArray(modelsVal)) {
+        clonedDays[day] = modelsVal
+        continue
+      }
+      const models = modelsVal as Record<string, unknown>
+      let modelsChanged = false
+      const clonedModels: Record<string, unknown> = {}
+      for (const [modelKey, sitesVal] of Object.entries(models)) {
+        if (sitesVal === null || typeof sitesVal !== 'object' || Array.isArray(sitesVal)) {
+          clonedModels[modelKey] = sitesVal
+          continue
+        }
+        const sites = sitesVal as Record<string, unknown>
+        let sitesChanged = false
+        const clonedSites: Record<string, unknown> = {}
+        for (const [siteKey, cellVal] of Object.entries(sites)) {
+          if (cellVal !== null && typeof cellVal === 'object' && !Array.isArray(cellVal) && 'planTierTokens' in cellVal) {
+            const { planTierTokens: _omitted, ...rest } = cellVal as Record<string, unknown>
+            clonedSites[siteKey] = rest
+            sitesChanged = true
+          } else {
+            clonedSites[siteKey] = cellVal
+          }
+        }
+        clonedModels[modelKey] = sitesChanged ? clonedSites : sitesVal
+        if (sitesChanged) modelsChanged = true
+      }
+      clonedDays[day] = modelsChanged ? clonedModels : modelsVal
+      if (modelsChanged) daysChanged = true
+    }
+    if (daysChanged) nextByDayModelsSite = clonedDays
+  }
+
+  let nextByTurn: unknown[] | undefined
+  const rawTurns = doc.byTurn
+  if (Array.isArray(rawTurns)) {
+    let turnsChanged = false
+    const clonedTurns = rawTurns.map(row => {
+      if (row !== null && typeof row === 'object' && !Array.isArray(row) && 'planSite' in row) {
+        const { planSite: _omitted, ...rest } = row as Record<string, unknown>
+        turnsChanged = true
+        return rest
+      }
+      return row
+    })
+    if (turnsChanged) nextByTurn = clonedTurns
+  }
+
+  if (nextByDayModelsSite === undefined && nextByTurn === undefined) return doc
+  return {
+    ...doc,
+    ...(nextByDayModelsSite !== undefined ? { byDayModelsSite: nextByDayModelsSite } : {}),
+    ...(nextByTurn !== undefined ? { byTurn: nextByTurn } : {}),
+  }
+}
+
 export function registerUsageStatsRoute(ctx: Context, deps: UsageStatsDeps): void {
-  // 响应体缓存：30s 轮询期间复用同一聚合文档的装饰 + 序列化结果（数百 KiB）。
-  let statsBodyCache:
-    | { doc: Record<string, unknown>; budget: number | undefined; threshold: number | undefined; body: string }
-    | undefined
+  // 响应体缓存：按是否带 plan=1 分两槽缓存，避免开/关请求互相击穿。
+  type BodyCacheEntry = { doc: Record<string, unknown>; budget: number | undefined; threshold: number | undefined; body: string }
+  let statsBodyCacheFull: BodyCacheEntry | undefined
+  let statsBodyCacheStripped: BodyCacheEntry | undefined
   ctx.effect(
     () => ctx.webServer.register({
       kind: 'exact',
@@ -231,6 +356,7 @@ export function registerUsageStatsRoute(ctx: Context, deps: UsageStatsDeps): voi
       ...ANONYMOUS_ROUTE_AUTH,
       handler: async (req: IncomingMessage, res: ServerResponse) => {
         if (!guardLoopback(req, res, deps.trustedHosts)) return
+        const includePlan = wantsPlanBreakdown(req.url)
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
         // 宿主配置（月度预算 / 余额告警阈值）与插件版本不是聚合产物：在响应边界
         // 注入，实时与快照两条路径一致。
@@ -240,12 +366,15 @@ export function registerUsageStatsRoute(ctx: Context, deps: UsageStatsDeps): voi
           ...(deps.config.monthlyBudget === undefined ? {} : { budget: deps.config.monthlyBudget }),
           ...(deps.config.lowBalanceThreshold === undefined ? {} : { lowBalanceThreshold: deps.config.lowBalanceThreshold }),
         })
+        const project = (doc: Record<string, unknown>): Record<string, unknown> =>
+          includePlan ? doc : stripPlanBreakdownFields(doc)
         const statsBodyOf = (doc: Record<string, unknown>): string => {
           const budget = deps.config.monthlyBudget
           const threshold = deps.config.lowBalanceThreshold
-          if (statsBodyCache !== undefined && statsBodyCache.doc === doc
-            && statsBodyCache.budget === budget && statsBodyCache.threshold === threshold) {
-            return statsBodyCache.body
+          const cache = includePlan ? statsBodyCacheFull : statsBodyCacheStripped
+          if (cache !== undefined && cache.doc === doc
+            && cache.budget === budget && cache.threshold === threshold) {
+            return cache.body
           }
           // 形状金丝雀：每次文档换代（缓存未命中 = 新聚合轮）校验一次，漂移告警
           // 留在宿主日志；不拦截下发——客户端 typeof 守卫兜底，绝不因 schema 把面板 500。
@@ -253,8 +382,10 @@ export function registerUsageStatsRoute(ctx: Context, deps: UsageStatsDeps): voi
           if (shapeError !== null) {
             console.warn('[usage-billing] usage-stats document shape drift (serving anyway):', shapeError)
           }
-          const body = JSON.stringify(decorate(doc))
-          statsBodyCache = { doc, budget, threshold, body }
+          const body = JSON.stringify(decorate(project(doc)))
+          const entry: BodyCacheEntry = { doc, budget, threshold, body }
+          if (includePlan) statsBodyCacheFull = entry
+          else statsBodyCacheStripped = entry
           return body
         }
         // stale-while-revalidate：见文件头注释；超时立刻回最近一次快照。
@@ -290,7 +421,7 @@ export function registerUsageStatsRoute(ctx: Context, deps: UsageStatsDeps): voi
         const degraded = sessionListError === undefined ? {} : { sessionListError }
         const recent = deps.lastDoc?.()
         if (recent !== undefined) {
-          res.end(JSON.stringify({ ...decorate(recent), staleSnapshot: true, ...degraded }))
+          res.end(JSON.stringify({ ...decorate(project(recent)), staleSnapshot: true, ...degraded }))
           return
         }
         for (const candidate of deps.candidates) {
@@ -298,7 +429,7 @@ export function registerUsageStatsRoute(ctx: Context, deps: UsageStatsDeps): voi
           // Accept only parseable JSON so a stale or partial file never
           // reaches the dashboard as if it were real.
           if (doc === null) continue
-          res.end(JSON.stringify({ ...decorate(sanitizeSnapshotSources(doc)), staleSnapshot: true, ...degraded }))
+          res.end(JSON.stringify({ ...decorate(project(sanitizeSnapshotSources(doc))), staleSnapshot: true, ...degraded }))
           return
         }
         res.end(JSON.stringify({ error: 'usage stats unavailable', ...degraded }))

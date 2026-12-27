@@ -8,7 +8,7 @@
  * catalog for the rest — a total outage answers `{ source: 'builtin' }`.
  */
 
-import type { ExtraModelPrice, LivePrice, LivePricing } from './pricing-shared.ts'
+import type { ExtraModelPrice, LivePrice, LivePricing, ProviderBenchmarkId } from './pricing-shared.ts'
 import { BUILTIN_MODEL_CATALOG, BUILTIN_MODEL_KEY_ALIASES } from './builtin-catalog.ts'
 import { createCooldownGate, withRetry } from './resilience.ts'
 
@@ -444,6 +444,85 @@ export function buildExtraModels(data: unknown): ExtraModelPrice[] {
   return extras
 }
 
+/** 支持从 models.dev 拉取实时基准单价的外部平台 id（不含原厂内置目录）。 */
+export const BENCHMARK_PROVIDER_IDS: readonly ProviderBenchmarkId[] = ['opencode-go', 'opencode', 'alibaba-cn']
+
+/**
+ * 归一化 models.dev 基准模型键，优先命中内置目录别名（如 `deepseek-v4.1-flash` → `flash`），
+ * 其次剥离命名空间后再查别名（如 `ZHIPU/GLM-5.3-Flash` → `glm-5.3-flash`）。
+ */
+function normalizeBenchmarkModelKey(modelId: string): string {
+  const lower = modelId.toLowerCase()
+  const exact = BUILTIN_MODEL_KEY_ALIASES[modelId] ?? BUILTIN_MODEL_KEY_ALIASES[lower]
+  if (exact !== undefined) return exact.toLowerCase()
+  const slash = modelId.indexOf('/')
+  if (slash > 0) {
+    const tail = modelId.slice(slash + 1)
+    const tailLower = tail.toLowerCase()
+    return (BUILTIN_MODEL_KEY_ALIASES[tail] ?? BUILTIN_MODEL_KEY_ALIASES[tailLower] ?? tailLower).toLowerCase()
+  }
+  return lower
+}
+
+/**
+ * 从 models.dev 响应中提取 OpenCode Go / OpenCode Console / 阿里云百炼的按量价格表
+ * （USD / 1M tokens），供订阅套餐折算设置做实时横向对照。
+ */
+export function buildBenchmarkPrices(
+  data: unknown,
+): Partial<Record<ProviderBenchmarkId, Record<string, LivePrice>>> | undefined {
+  if (data === null || typeof data !== 'object') return undefined
+  const root = data as Record<string, unknown>
+  const result: Partial<Record<ProviderBenchmarkId, Record<string, LivePrice>>> = {}
+
+  for (const providerId of BENCHMARK_PROVIDER_IDS) {
+    const providerDoc = root[providerId]
+    if (providerDoc === null || typeof providerDoc !== 'object') continue
+    const models = (providerDoc as { models?: unknown }).models
+    if (models === null || typeof models !== 'object') continue
+
+    const map: Record<string, LivePrice> = {}
+    const meta = new Map<string, { direct: boolean; declaredCache: boolean }>()
+
+    for (const [modelId, modelDoc] of Object.entries(models as Record<string, unknown>)) {
+      const lowerId = modelId.toLowerCase()
+      if (lowerId.endsWith('-free') || lowerId.includes(':free')) continue
+      if (modelDoc === null || typeof modelDoc !== 'object') continue
+      const cost = (modelDoc as { cost?: unknown }).cost
+      if (cost === null || typeof cost !== 'object') continue
+      const input = asPrice((cost as { input?: unknown }).input)
+      const output = asPrice((cost as { output?: unknown }).output)
+      if (input === undefined || output === undefined) continue
+      const declaredCacheRead = asPrice((cost as { cache_read?: unknown }).cache_read)
+      const cacheHit = declaredCacheRead ?? input * 0.1
+      const declaredCacheWrite = asPrice((cost as { cache_write?: unknown }).cache_write)
+
+      const key = normalizeBenchmarkModelKey(modelId)
+      const direct = !modelId.includes('/')
+      const declaredCache = declaredCacheRead !== undefined
+      const prev = meta.get(key)
+      // 直连键（无命名空间前缀，如 deepseek-v4.1-flash）恒优先于转售前缀（如 vanchin/...）；
+      // 同级时优先保留显式声明 cache_read 的条目。
+      if (prev !== undefined) {
+        if (prev.direct && !direct) continue
+        if (prev.direct === direct && prev.declaredCache && !declaredCache) continue
+      }
+      meta.set(key, { direct, declaredCache })
+      map[key] = {
+        input,
+        cacheHit,
+        ...(declaredCacheRead === undefined ? { cacheHitEstimated: true } : {}),
+        output,
+        ...(declaredCacheWrite !== undefined ? { cacheWrite: declaredCacheWrite } : {}),
+      }
+    }
+
+    if (Object.keys(map).length > 0) result[providerId] = map
+  }
+
+  return Object.keys(result).length > 0 ? result : undefined
+}
+
 /**
  * Fetch the live pricing once at boot. Both upstreams run in parallel; a
  * failure in either degrades independently to the built-in value.
@@ -453,12 +532,20 @@ export async function fetchLivePricing(): Promise<LivePricing> {
   const [rate, rateEur, models, modelsDev] = await Promise.all([fetchRate(), fetchRateFrom(EUR_RATE_SOURCES), fetchRouterModels(), fetchJson(MODELS_DEV_URL)])
   const prices = models === undefined ? undefined : buildPrices(models)
   const extraModels = modelsDev === null ? undefined : buildExtraModels(modelsDev)
-  if (rate === undefined && rateEur === undefined && prices === undefined && (extraModels === undefined || extraModels.length === 0)) return { source: 'builtin' }
+  const benchmarkPrices = modelsDev === null ? undefined : buildBenchmarkPrices(modelsDev)
+  if (
+    rate === undefined
+    && rateEur === undefined
+    && prices === undefined
+    && (extraModels === undefined || extraModels.length === 0)
+    && benchmarkPrices === undefined
+  ) return { source: 'builtin' }
   return {
     source: 'live',
     ...(rate !== undefined ? { rate } : {}),
     ...(rateEur !== undefined ? { rateEur } : {}),
     ...(prices !== undefined ? { prices } : {}),
     ...(extraModels !== undefined && extraModels.length > 0 ? { extraModels } : {}),
+    ...(benchmarkPrices !== undefined ? { benchmarkPrices } : {}),
   }
 }

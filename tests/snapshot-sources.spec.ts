@@ -66,4 +66,50 @@ describe('legacy snapshot source normalization', () => {
       ...grids({ [site]: { ...usage, pendingPrice: { native: tokens(1) } } }), snapshotSourceIncomplete: true,
     })
   })
+
+  it.each([false, true])('merges planTierTokens across colliding legacy keys and redacts planSite (reverse=%s)', reverse => {
+    const a = {
+      ...usage, calls: 1, cost: 0, plan: true,
+      planTierTokens: { peak: tokens(2), source: 'session-ratio' },
+    }
+    const b = {
+      ...usage, calls: 2, cost: 0, plan: true,
+      planTierTokens: { peak: tokens(1), offPeak: tokens(3) },
+    }
+    const cells = reverse ? { [oldB]: b, [oldA]: a } : { [oldA]: a, [oldB]: b }
+    const input = {
+      ...grids(cells),
+      byTurn: [
+        { sessionId: 's1', turn: 1, model: 'flash', input: 10, output: 5, cacheHit: 0, cacheMiss: 10, cost: 0, startedAt: 1000, planSite: oldA },
+        { sessionId: 's2', turn: 1, model: 'flash', input: 10, output: 5, cacheHit: 0, cacheMiss: 10, cost: 0, startedAt: 2000, planSite: 'direct:sk-SECRET' },
+      ],
+    }
+    const before = structuredClone(input)
+    const output = sanitizeSnapshotSources(input)
+    expect(JSON.stringify(output)).not.toContain('SECRET')
+    expect((output.byDayModelsSite as Record<string, Record<string, Record<string, Record<string, unknown>>>>).day!.flash![site]!.planTierTokens).toEqual({
+      peak: { input: 21, output: 15, cacheHit: 9, cacheMiss: 12, cacheWrite: 3 },
+      offPeak: { input: 21, output: 15, cacheHit: 9, cacheMiss: 12, cacheWrite: 3 },
+      source: 'session-ratio',
+    })
+    expect((output.byTurn as Record<string, unknown>[])[0]!.planSite).toBe(site)
+    expect((output.byTurn as Record<string, unknown>[])[1]!.planSite).toBeUndefined()
+    expect(input).toEqual(before)
+  })
+
+  it('retains valid planTierTokens subset when sibling tier or planSite is malformed', () => {
+    const cell = {
+      ...usage, cost: 0, plan: true,
+      planTierTokens: { peak: tokens(1), offPeak: 'invalid', source: 'bogus' },
+    }
+    const out = sanitizeSnapshotSources({
+      ...grids({ [oldA]: cell }),
+      byTurn: [{ sessionId: 's1', turn: 1, model: 'flash', input: 1, output: 1, cacheHit: 0, cacheMiss: 1, cost: 0, startedAt: 1, planSite: 123 }],
+    })
+    expect(out.snapshotSourceIncomplete).toBe(true)
+    expect((out.byDayModelsSite as Record<string, Record<string, Record<string, Record<string, unknown>>>>).day!.flash![site]!.planTierTokens).toEqual({
+      peak: tokens(1),
+    })
+    expect((out.byTurn as Record<string, unknown>[])[0]!.planSite).toBeUndefined()
+  })
 })

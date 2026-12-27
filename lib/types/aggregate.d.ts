@@ -15,9 +15,10 @@ import { type PeakSchedule, type ScheduleHistory } from './peak-schedule.ts';
 import type { SessionEvent, SessionHeader, SessionId, SessionLogOffset as SessionLogOffsetT } from '@deepseek-ai/dsh-session/types';
 import type { TokenUsage } from '@deepseek-ai/dsh-llm';
 import { resolveCatalogKey } from './client/pricing.ts';
+import { type PeakIndex } from './peak-ledger.ts';
 import type { TokenUsageBuckets } from './client/pricing.ts';
 import { BUILTIN_MODEL_KEY_ALIASES } from './builtin-catalog.ts';
-import { safeSiteOrigin, type HistoricalChannelStatus, type SiteRef } from './pricing-shared.ts';
+import { safeSiteOrigin, type HistoricalChannelStatus, type PlanTierTokens, type SiteRef } from './pricing-shared.ts';
 export { siteBucketKey, type SiteRef, type SiteKind } from './pricing-shared.ts';
 /** 会话日志偏移：宿主 0.1.2-alpha.4 前的 dsh-session/types 不导出 SessionLogOffset
  * 值，具名导入让这些宿主装载即崩（v1.4.19~v1.4.22 实测，alpha.3 真机复现）；
@@ -221,6 +222,8 @@ export interface ModelUsage extends SearchCostFields {
     officialCalls: number;
     /** 走官方渠道的费用（CNY）；三方费用 = cost - officialCost。 */
     officialCost: number;
+    /** 仅模型×日×站点三维格携带：订阅调用按实际时刻分出的峰/谷 token 桶，供基准折算对照。 */
+    planTierTokens?: PlanTierTokens;
     /**
      * 联网搜索辅助请求的估算调用数（`web/deepseek-search-llm-request`，日志只有
      * 请求无用量事件）；已按每次 `searchCallEstimateCny` 估算计入 `cost`，不计
@@ -496,6 +499,8 @@ export interface TurnUsageRow {
     startedAt: number;
     /** 轮结束时刻（毫秒）；未结束轮缺失。 */
     endedAt?: number;
+    /** 订阅通道桶 key（如 `site:https://opencode.ai` / `direct:opencode-go`；cost === 0 时代表订阅轮）。 */
+    planSite?: string;
 }
 /** 会话内折叠的每轮行（不含 sessionId，合并时补齐）。 */
 type SessionTurnRow = Omit<TurnUsageRow, 'sessionId'>;
@@ -812,6 +817,40 @@ export interface UsageLedgerStore {
     load(): Promise<unknown | undefined>;
     save(document: UsageLedgerDocument): Promise<void>;
 }
+/** @internal Restore a JSON-safe ledger fold into the in-memory Map/Set representation. */
+export declare function deserializeFold(row: UsageLedgerSession): SessionFold;
+/**
+ * 兜底账本行的模型键归一与按日补价（issue #127）。
+ *
+ * 日志已删的会话只剩账本行：行内各模型桶的键是**落盘当时的原始 model id**
+ * （如 `cn:deepseek-v4.1-flash`），此前既不归一化（与已归一的 `flash` 分成两行
+ * 同名模型），也不重新计价（落盘时未收录的模型恒记 0 费 → 概览仍弹「未收录
+ * 计价」、账单少算这笔钱）。报告者实测：同一中转通道下两行同名
+ * DeepSeek V4.1 Flash，token 数完全一致——同一批数据被拆成两个 byModel 键。
+ *
+ * 本函数做两件事：
+ *
+ * 1. **键归一**：按 {@link resolveCatalogKey} 把各模型桶的键归到目录键，同键合并
+ *    （含模型×日、模型×日×通道、订阅计数与性能摘要各桶）。归一后账单只剩一行，
+ *    客户端 {@link modelOf} 的显示名也不会再撞车。
+ * 2. **按日补价**：落盘时未收录、而当前目录已收录的模型，用账本里现成的 token
+ *    桶按目录价补算费用——日志已删就没有请求级时间戳，只能按自然日取峰/谷两个
+ *    探针时刻后按 {@link DEFAULT_PEAK_SHARE} 混合（与客户端「目录价预估」同一
+ *    口径）；价格时代分段（峰谷时代 / flash 调价分界）与促销窗口仍按该时刻判定，
+ *    不套现行价重算历史。
+ * 3. **订阅格回填**：仅当历史账本行缺少 `planTierTokens` 且会话自身 `byTier` 有实测
+ *    占比（非 latency 模型）时，按整会话 `byTier` 占比补回 `planTierTokens` 并标记
+ *    `source: 'session-ratio'`；对免费订阅轮在同日同模型仅单一订阅通道时补齐 `planSite`。
+ *
+ * 只补「落盘时未收录」的那部分：落盘时已计价的用量其费用原样保留（历史事件按
+ * 事件发生时刻的官方规则计价，不能被按日估算覆盖）；订阅通道的调用恒免费，
+ * 不在未收录集合里，因此不会被补价。
+ *
+ * @param fold - 从账本行反序列化出的折叠（不得原地修改）。
+ * @param officialProviderIds - 官方直连 provider 名单（决定官方/三方拆分）。
+ * @returns 归一并补价后的折叠；无需改动时原样返回。
+ */
+export declare function reconcileLedgerFold(fold: SessionFold, officialProviderIds: ReadonlySet<string> | undefined, schedule?: PeakIndex, fingerprint?: string): SessionFold;
 /**
  * 消息文本长度：user/tool 角色分摊输入成本的启发式依据。字符串内容取其
  * 长度；内容块数组累计文本块长度；其余形状按 0 计（durable 边界收窄）。

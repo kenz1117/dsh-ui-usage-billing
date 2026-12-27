@@ -428,12 +428,64 @@ body {
   min-width: 0;
 }
 
-/* 币符+数值横排行（issue #51 修正）：¥ 与数字保持同行 baseline 对齐。 */
+/* 币符+数值横排行（issue #51 修正）：¥ 与数字保持同行 baseline 对齐；开启折算时允许括号副金额换行不截断。 */
 .triggerValueRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px;
+  column-gap: 4px;
+  row-gap: 1px;
   min-width: 0;
+}
+
+.triggerLabelRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.triggerPlanParen {
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 500;
+  color: var(--ds-blue);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+
+.triggerPlanSub {
+  font-size: 10px;
+  line-height: 13px;
+  color: var(--ds-t-3);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.planBadge {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 9px;
+  line-height: 14px;
+  font-weight: 600;
+  color: var(--ds-blue);
+  background: color-mix(in srgb, var(--ds-blue) 12%, transparent);
+  white-space: nowrap;
+  flex: none;
+}
+
+.hero .planBadge {
+  color: var(--ds-t-1);
+  background: rgb(214 240 248 / 18%);
 }
 
 /* 维度标签（当月）：小灰字。 */
@@ -597,7 +649,9 @@ body {
     transform: none;
   }
   .triggerSpark,
-  .triggerLabel {
+  .triggerLabel,
+  .planBadge,
+  .triggerPlanSub {
     display: none;
   }
 }
@@ -801,6 +855,21 @@ body {
   white-space: nowrap;
 }
 .metricValueSuccess { color: var(--ds-green); }
+.popPlanBox {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: var(--ds-r-1);
+  border: 1px solid color-mix(in srgb, var(--ds-blue) 22%, var(--ds-border));
+  background: color-mix(in srgb, var(--ds-blue) 7%, transparent);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+.popPlanBox > b { font-size: 10px; line-height: 14px; color: var(--ds-blue); }
+.popPlanBox > span { font-size: 11px; line-height: 15px; color: var(--ds-t-1); }
+.popPlanBox > small { font-size: 10px; line-height: 14px; color: var(--ds-t-3); }
 .popModel {
   display: flex;
   flex-direction: column;
@@ -1477,6 +1546,19 @@ body {
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
+.heroPlanSub {
+  display: block;
+  flex-basis: 100%;
+  margin-top: 2px;
+  color: var(--ds-t-2);
+  font-size: 11px;
+  line-height: 15px;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: inherit;
+}
 .delta {
   display: inline-block;
   margin-left: 5px;
@@ -1909,6 +1991,25 @@ body {
   gap: 16px;
 }
 
+.sharePlanBlock {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--ds-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sharePlanHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--ds-t-2);
+}
+
 .shareItem {
   display: inline-flex;
   align-items: baseline;
@@ -2246,6 +2347,29 @@ body {
 
 .chartBarPlaceholder {
   fill: color-mix(in srgb, var(--ds-t-2) 30%, transparent);
+}
+
+.chartBarPlan {
+  fill: color-mix(in srgb, var(--ds-blue) 45%, var(--ds-cyan));
+  stroke: var(--ds-blue);
+  stroke-width: 1;
+  stroke-dasharray: 2 1.5;
+}
+
+.chartLegendPlan {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ds-blue) 45%, var(--ds-cyan));
+  border: 1px dashed var(--ds-blue);
+}
+
+.planAccent {
+  color: var(--ds-blue);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
 }
 
 .chartPoint { fill: var(--ds-calls); stroke: var(--dsb-2); stroke-width: 1; }
@@ -3944,6 +4068,11 @@ span.bandDot { cursor: default; }
   position: relative;
 }
 
+.roundsBarPlan {
+  background: color-mix(in srgb, var(--ds-blue) 45%, var(--ds-cyan));
+  border-top: 1px dashed var(--ds-blue);
+}
+
 .roundsBarFlagged {
   width: 100%;
   min-height: 2px;
@@ -3965,6 +4094,7 @@ span.bandDot { cursor: default; }
 .roundsAxis {
   display: flex;
   justify-content: space-between;
+  gap: 8px;
   margin-top: 6px;
   font-size: 10px;
   color: var(--ds-t-3);
@@ -4857,6 +4987,72 @@ span.bandDot { cursor: default; }
   font-size: 11px;
   line-height: 16px;
   color: var(--ds-t-3);
+}
+
+.planSettingCell {
+  padding-top: 10px;
+  border-top: 1px solid var(--ds-border);
+}
+
+/* 订阅通道多选胶囊：长通道名/站点域名允许换行不截断（issue #126）。 */
+.planChannelBtn {
+  flex: 0 1 auto;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.planCompareGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .planCompareGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.planCompareCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-r-1);
+  background: var(--dsb-2);
+  color: var(--ds-t-2);
+  text-align: left;
+  cursor: pointer;
+}
+
+.planCompareCard:hover,
+.planCompareCardOn {
+  border-color: var(--ds-blue);
+}
+
+.planCompareCardOn {
+  background: color-mix(in srgb, var(--ds-blue) 10%, transparent);
+  color: var(--ds-t-1);
+}
+
+.planCompareCard > b { font-size: 11px; line-height: 15px; color: inherit; }
+.planCompareCard > strong {
+  font-size: 14px;
+  line-height: 18px;
+  color: var(--ds-t-1);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+.planCompareCard > small {
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--ds-t-3);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
 }
 
 .setCardHead {
