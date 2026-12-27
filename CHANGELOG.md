@@ -2,18 +2,32 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。条目按版本倒序，只记录用户可感知的变更；完整提交历史见 [GitHub commits](https://github.com/kenz1117/dsh-ui-usage-billing/commits/main)。
 
-当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.3.0-rc.5。当前 `latest` 指向 `1.8.17` 正式版（= `1.8.16` + 已验收的 `1.8.3-alpha.32` / `1.8.3-alpha.33`：issue #163 低谷队列锁陈旧锁自愈 + 宿主 `0.3.0-rc.5` 兼容声明；兼容矩阵 48 项，至宿主 `0.3.0-rc.5`）；`alpha` 仍指向 `1.8.3-alpha.33`（其内容已由 `1.8.17` 覆盖）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.4.0-rc.1。当前 `latest` 指向 `1.8.17` 正式版（= `1.8.16` + 已验收的 `1.8.3-alpha.32` / `1.8.3-alpha.33`：issue #163 低谷队列锁陈旧锁自愈 + 宿主 `0.3.0-rc.5` 兼容声明；兼容矩阵 48 项，至宿主 `0.3.0-rc.5`）；`alpha` 指向 `1.8.17-alpha.1`（预览版版本号 = 当前正式版号 + `-alpha.N`）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
-## 当前版本（1.8.x，适配 DSH 0.1.2-alpha.1 ~ 0.3.0-rc.5）
+## 当前版本（1.8.x，适配 DSH 0.1.2-alpha.1 ~ 0.4.0-rc.1）
 
 > 安装建议钉具体版本号，避免包管理器的发布冷静期解析到其他版本。
 
-### 未发布 / Unreleased
+### v1.8.17-alpha.1（2026-12-27）
 
-- 自定义单价候选区分模型配置状态、历史调用与目录来源。仪表盘和即时代费条的会话合计按自定义单价重估时，保留可核实的搜索请求费用。历史渠道继续展示可核实的用量，设置中可按来源、模型和日期单独估算中转分组的充值成本。
-- 低谷队列跳过无法确认来源的通道，历史账单仍保留其可核实的费用。快照通道明细损坏时，显示独立的提示和重试入口。
-- Pricing candidates distinguish configuration status, call history and catalog entries. Token-price overrides preserve search fees in dashboard and live session totals. Historical channels retain attributable usage, and dated relay tariffs estimate recharge costs separately by source and model.
-- 构建体积（相对 `1.8.17`）：`lib/client.js` 从 450,529 增至 479,754 字节（+29,225，距本仓 500 KiB 强线余 32,246 字节），`lib/index.js` 从 473,474 增至 488,381 字节（+14,907）。
+**预览版**：正式版 `1.8.17` 之后的第一个预览版（版本号按 2026-12-26 定的新规则 = 当前正式版号 + `-alpha.N`），汇总 `1.8.17` 之后合入 `main` 的全部变更。本版只走 npm `alpha` 与 GitHub Pre-release；正式通道仍停 `1.8.17`。
+
+- **兼容：适配并声明宿主 `0.4.0-alpha.1` / `0.4.0-alpha.2` / `0.4.0-alpha.3` / `0.4.0-rc.1`（矩阵 49 → 52 项），需要代码适配**。0.4.0 不是纯元数据发布：逐包比对 59 个 `dsh-*` pin × 四个版本的 tarball（`dsh-invariants` 未发 0.4.0 版），相邻版本 1989 个 `.d.ts` 的比对里 98 个有变——多数是宿主换用 TypeScript 7.1 后的引号风格与新增接口。对本插件依赖面的影响两处：
+  - **修正：低谷队列在宿主 0.4.0 上选不到目标工作区**。真机 A/B（宿主 `0.3.0-rc.5` 基线 × `0.4.0` 四个版本，同一份 97 会话的验收副本）发现 13 条端点里只有 `task-queue.workspaces` 不同——rc.5 是 8 项、0.4.0 上全是空。根因：宿主 0.4.0 起工作区记录**不再自带 `path`**（工作区可配多个本地目录，目录改由默认环境 `environments.mainDirectory(defaultEnvironmentId)` 给），插件三处消费方（队列工作区清单 / 按路径归组 / 账单项目归属）各读一遍 `record.path`，一起读空——队列选不到目标工作区，已排任务启动即报「workspace is no longer available」。落法：新增 `src/workspace-directory.ts` 的 `workspaceDirectoriesOf`，把两代形状归一成 `{ id, path, title }`，三处消费方都走它（lint 守卫 18）；目录取不到的工作区跳过、不猜目录。`0.4.0-alpha.1` 的声明（`60ec30d`）没覆盖到这条路径，本次一并修正。
+  - `/usage` 命令的 `ctx.commandUi` 类型合并自 `0.4.0-alpha.2` 起挪进新包 `@deepseek-ai/dsh-client-commands/client`（`ui-commands` 只剩 UI 壳）：补一条 type-only 导入与一个 devDependency，不进 `PLATFORM_MODULES`；运行时服务键与 `register()` 没变，`lib/client.js` 逐字节不变。
+  - 其余核对过、不需要适配：`compaction/summary` 仍带 `provider` / `model` / `usage`（压缩机制重排只多了两个可选字段，压缩调用照常计入）；`conversation.composer.dock` 座位与代费条渲染一致；`ctx.on()` 事件选项收紧、Cordis 服务键分隔符、Fiber `signal` / `task()`、会话全文搜索、Fork 接口重构都不在本插件依赖面。平台种子 11 模块一致（参照 tag `dsh-v0.4.0-rc.1`）。
+  - devDependencies：59 个 `dsh-*` pin 对齐 `0.4.0-rc.1`（`dsh-invariants` 仍 `0.2.0-rc.2`），新增 `@deepseek-ai/dsh-client-commands`（仅类型）；cordis 系对齐宿主实际解析版本——`@deepseek-ai/cordis` `4.3.0`、`cordis-plugin-*` `1.3.0`、`schemastery` `3.21.0`。
+- **修正：宿主没有余额能力时不再显示「查询失败」（issue #162）**。报告者实测（宿主 `0.3.0-rc.4`）悬浮速览里显示「主力消耗模型余额 查询失败」——通道的额度端点一律 404。现在额度端点均为 404 时隐藏对应速览行；真实错误照常显示。
+- **新增：侧栏计费卡支持「中性 / 蓝色」两档配色（issue #164）**。设置里可切配色，**已存的偏好原样保留**，缺省中性。同一轮修掉中性档在深色主题的图标钮上不生效（图标钮自己就是 `.dsh-billing-root`，深色主题块的选择器特异性压过了档位规则），并把「蓝色」档改成湖蓝。
+- **变更：插件主色改为湖蓝**（用户反馈「蓝色有点太深」）：强调色令牌（选中的 Tab、时间胶囊、链接色）、头图卡片渐变、左上角图标底块、热力图色阶、图表主色整套一起换；蓝灰中性色与薄荷绿第二强调色不动。深浅由对比度定死——强调色当文字用，在白底与浅灰底上 ≥ 4.5:1；`tests/lake-blue-palette.spec.ts` 钉住全部取值与对比度。
+- **合并外部 PR #149（@Calorios）：区分模型来源配置状态并保留历史费用口径**。
+  - 自定义单价的候选同时来自配置清单、模型目录和历史调用，每个候选显示配置状态（已配置 / 未配置 / 配置状态待确认）；调整模型 token 单价时保留独立的搜索请求费用；同站点同模型的中转分组可按生效日记录基础单价、倍率与充值成本，单独查看估算。
+  - 未核实的来源不进低谷队列，历史账单仍保留可核实的费用；通道明细损坏时保留已知总额、未知费用不显示成 ¥0，并给出独立的提示与重试入口。
+  - 作者提请的三组特殊配置目视验收（特殊字符路由 / 无效端点 / 空模型清单下的费率表、中转分组成本卡与配置三态）**本轮未覆盖**，欢迎预览版用户反馈。
+- 预览版版本号规则（2026-12-26 定）：预览版 = 当前正式版号 + `-alpha.N`，每发一个正式版序号从 1 重新开始；旧的 `1.8.3-alpha.N` 线到 `.33` 为止。按 SemVer 预发布版排在同号正式版之前，属预期。
+- 修两条存量断言：#164 起卡片偏好落盘带 `tone: 'neutral'`，期望值没跟上。
+- **体积**：客户端 bundle **481,412 字节（470.1 KiB，自设强线 500 KiB，余量 29.9 KiB）**，较 `1.8.17` +30,883（#149 +29,225、#164 +1,004、#162 +120、侧栏卡湖蓝 +534；整套湖蓝主色 ±0）；`lib/index.js` 491,163 字节（较 `1.8.17` +17,689，其中 #149 +14,907、宿主 0.4.0 适配 +2,596）。**余量已不到 30 KiB，再进大功能前先量。**
+- **验收**：1395 用例（123 文件）全绿（含本次新增的 8 条工作区记录归一用例）/ lint 十八条纪律守卫 + 平台种子校验全绿（参照 tag `dsh-v0.4.0-rc.1`，11 模块一致）/ 兼容矩阵 52 项（`check-compat` 全绿）与目录校验全绿；`tsc -b` 零错误。真机（隔离宿主，profile 指向本仓构建）：`0.3.0-rc.5`（端口 3125）× `0.4.0-alpha.1`（3121）/ `0.4.0-alpha.2`（3122）/ `0.4.0-alpha.3`（3123）/ `0.4.0-rc.1`（3124）同一份 97 会话的验收副本五方 A/B——`pluginVersion` = `1.8.17-alpha.1`，13 条端点 + 逐会话切片去掉启动时刻戳后**逐字段 0 差异**（`usage-stats`：¥25.0796 / 3265 次调用 / 27 天 / 7 个模型 / 49 个会话 / 4 个读不了的会话）；无头浏览器 UI 探针（侧栏卡、仪表盘 8 分区的文本量与元素数、湖蓝令牌、队列工作区下拉、`⌘⇧D`、`/usage` 命令、会话页 `composer.dock` 座位里的代费条）五个宿主 **0 差异**；队列入队 → 启动 → 清理往返在 rc.5 与 rc.1 上一致（非法目录同样 409）。
 
 ### v1.8.17（2026-12-23）
 
