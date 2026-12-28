@@ -2855,9 +2855,11 @@ describe('subscriptionMatcher by reference (MiniMax key-based exemption)', () =>
 describe('subscription planTierTokens tracking', () => {
   it('records peak and offPeak token buckets for subscription calls while keeping FOLD_VERSION=26 and real cost zero', async () => {
     expect(FOLD_VERSION).toBe(26)
-    // 2026-12-15 为周二：北京时间 10:00 (UTC 02:00) 为高峰，20:00 (UTC 12:00) 为低谷。
-    const peakMs = Date.UTC(2026, 11, 15, 2, 0, 0)
-    const offPeakMs = Date.UTC(2026, 11, 15, 12, 0, 0)
+    // 2026-12-15 为周二，高峰边界是北京时间 12:00（UTC 04:00）。两次调用取边界前后各 30 秒
+    // （11:59:30 高峰、12:00:30 低谷）：在任何时区的机器上都落在同一个本地日，日键才一致——
+    // 相隔 10 小时的话，在 UTC-5 的机器上会分属 12-14 与 12-15 两个日键。
+    const peakMs = Date.UTC(2026, 11, 15, 3, 59, 30)
+    const offPeakMs = Date.UTC(2026, 11, 15, 4, 0, 30)
     const stats = await aggregateUsage(fakePersistence({
       'sub-s1': [
         header(1, 'deepseek-v4.1-flash', 'opencode-go'),
@@ -2916,11 +2918,13 @@ describe('subscription planTierTokens tracking', () => {
     fold.byModel = {
       flash: { ...emptyUsage(), calls: 2, input: 11_000, output: 600, cacheHit: 8_000, cacheMiss: 3_000, cost: 0 },
     }
+    // 日键属于宿主（= 本进程）时区：由同一时刻算出，不写死日期——10:00 北京时间在 UTC-5 的机器上是 12-14。
+    const day = dayStamp(Date.UTC(2026, 11, 15, 2, 0, 0))
     fold.byDay = {
-      '2026-12-15': { ...emptyUsage(), calls: 2, input: 11_000, output: 600, cacheHit: 8_000, cacheMiss: 3_000, cost: 0 },
+      [day]: { ...emptyUsage(), calls: 2, input: 11_000, output: 600, cacheHit: 8_000, cacheMiss: 3_000, cost: 0 },
     }
     fold.byDayModelsSite = {
-      '2026-12-15': {
+      [day]: {
         flash: {
           'direct:opencode-go': { ...emptyUsage(), calls: 2, input: 11_000, output: 600, cacheHit: 8_000, cacheMiss: 3_000, cost: 0 },
         },
@@ -2933,11 +2937,11 @@ describe('subscription planTierTokens tracking', () => {
       { turn: 1, model: 'flash', input: 11_000, output: 600, cacheHit: 8_000, cacheMiss: 3_000, cost: 0, startedAt: Date.UTC(2026, 11, 15, 2, 0, 0) },
     ]
     fold.planCalls = { flash: 2 }
-    fold.planSiteCalls = { '["2026-12-15","flash","direct:opencode-go"]': 2 }
+    fold.planSiteCalls = { [JSON.stringify([day, 'flash', 'direct:opencode-go'])]: 2 }
 
     const { store } = fakeLedgerStore([{ id: 'gone-sub', foldVersion: FOLD_VERSION, fold }])
     const stats = await aggregateUsage(fakePersistence({}), { ledger: store })
-    const siteCell = stats.byDayModelsSite?.['2026-12-15']?.flash?.['direct:opencode-go']
+    const siteCell = stats.byDayModelsSite?.[day]?.flash?.['direct:opencode-go']
     expect(siteCell?.plan).toBe(true)
     expect(siteCell?.planTierTokens?.source).toBe('session-ratio')
     expect(siteCell?.planTierTokens?.peak).toEqual({

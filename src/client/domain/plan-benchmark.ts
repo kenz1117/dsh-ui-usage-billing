@@ -29,7 +29,7 @@ import {
   resolveCatalogKey,
 } from '../pricing.ts'
 import type { PlanEstimatePrefs } from '../usage-billing-settings.ts'
-import { billingDay, shiftDay } from './period.ts'
+import { billingDay, billingDayStartMs, shiftDay } from './period.ts'
 import type { AvgCostRange, UsageStats } from './types.ts'
 import { sinceMondayOf } from './week.ts'
 
@@ -144,9 +144,27 @@ export function emptyPlanEstimateSummary(benchmark: PlanBenchmarkId = 'official'
   }
 }
 
-function safeDayProbeMs(day: string, beijingHour: number): number {
-  const ms = dayProbeMs(day, beijingHour)
-  return Number.isFinite(ms) ? ms : Date.now()
+/**
+ * 折算探针：日键 `day` 内北京时间 `beijingHour`:00 的时刻。日键属于**宿主时区**，起点必须按宿主
+ * 时区取——按浏览器本地时区取会让同一份文档在不同时区的浏览器里算出不同的折算额。
+ */
+export type DayProbe = (day: string, beijingHour: number) => number
+
+/**
+ * 按宿主时区取探针。文档没带时区（老宿主）时 `billingDayStartMs` 退回浏览器本地时区，与
+ * `billingDay` 的回落顺序一致。日键无效时退回当前时刻（与原 `safeDayProbeMs` 相同）。
+ */
+export function dayProbeOf(zone: UsageStats['timezone']): DayProbe {
+  const starts = new Map<string, number>()
+  return (day, beijingHour) => {
+    let start = starts.get(day)
+    if (start === undefined) {
+      start = billingDayStartMs(zone, day)
+      starts.set(day, start)
+    }
+    const ms = dayProbeMs(start, beijingHour)
+    return Number.isFinite(ms) ? ms : Date.now()
+  }
 }
 
 function lookupPriceInTable(table: Readonly<Record<string, LivePrice>> | undefined, modelKey: string): LivePrice | undefined {
@@ -188,7 +206,7 @@ function fullBucketsOf(cell: PlanCellInput): PlanTokenBuckets {
   }
 }
 
-function resolveTierBuckets(cell: PlanCellInput, day: string, latencyOnly: boolean): {
+function resolveTierBuckets(cell: PlanCellInput, day: string, latencyOnly: boolean, probe: DayProbe): {
   peak?: PlanTokenBuckets
   offPeak?: PlanTokenBuckets
   latencyBuckets?: PlanTokenBuckets
@@ -205,7 +223,7 @@ function resolveTierBuckets(cell: PlanCellInput, day: string, latencyOnly: boole
   if (!hasTokens(full)) return { precision: 'exact' }
   if (latencyOnly) return { latencyBuckets: full, precision: 'exact' }
   // 旧快照无 planTierTokens：节假日/周末整日低谷全计入 offPeak，工作日按 DEFAULT_PEAK_SHARE 近似拆分。
-  const probePeakMs = safeDayProbeMs(day, 10)
+  const probePeakMs = probe(day, 10)
   if (effectiveTierAt(probePeakMs) === 'offPeak') return { offPeak: full, precision: 'exact' }
   const scale = (ratio: number): PlanTokenBuckets => {
     const write = (full.cacheWrite ?? 0) * ratio
@@ -248,14 +266,16 @@ export function pricePlanCell(
   cell: PlanCellInput,
   day: string,
   benchmark: PlanBenchmarkId,
+  // 必填：没有「默认探针」——缺省只能按浏览器本地时区取起点，正是跨时区出错的那个口子。
+  probe: DayProbe,
 ): PlanCostBreakdown {
   if (benchmark !== 'official') {
     if (benchmark === 'alibaba-cn') {
       const cnEntry = alibabaCnCatalogEntry(modelKey)
       if (cnEntry !== undefined) {
-        const probe = safeDayProbeMs(day, 12)
+        const probeMs = probe(day, 12)
         return zeroBreakdown({
-          total: sumTierBuckets(cell, b => computeCostAt(cnEntry, b, probe)),
+          total: sumTierBuckets(cell, b => computeCostAt(cnEntry, b, probeMs)),
           cacheHitEstimated: false,
         })
       }
@@ -263,7 +283,7 @@ export function pricePlanCell(
     if (!isBenchmarkAvailable(benchmark)) return zeroBreakdown({ unavailable: true })
     const providerPrice = providerBenchmarkPrice(benchmark, modelKey)
     if (providerPrice === undefined) {
-      const fallback = pricePlanCell(modelKey, cell, day, 'official')
+      const fallback = pricePlanCell(modelKey, cell, day, 'official', probe)
       return { ...fallback, fellBackToOfficial: fallback.total > 0 }
     }
     return zeroBreakdown({
@@ -275,12 +295,12 @@ export function pricePlanCell(
   const resolved = resolveCatalogKey(modelKey)
   if (!isPriced(resolved)) return zeroBreakdown()
   const entry = modelOf(resolved, { includeUserPrice: false })
-  const { peak, offPeak, latencyBuckets, precision } = resolveTierBuckets(cell, day, entry.tierSemantics === 'latency')
+  const { peak, offPeak, latencyBuckets, precision } = resolveTierBuckets(cell, day, entry.tierSemantics === 'latency', probe)
   if (latencyBuckets !== undefined) {
-    return zeroBreakdown({ total: computeCostAt(entry, latencyBuckets, safeDayProbeMs(day, 12)), precision })
+    return zeroBreakdown({ total: computeCostAt(entry, latencyBuckets, probe(day, 12)), precision })
   }
-  const probePeak = safeDayProbeMs(day, 10)
-  const probeOff = safeDayProbeMs(day, 20)
+  const probePeak = probe(day, 10)
+  const probeOff = probe(day, 20)
   const peakCost = peak === undefined ? 0 : computeCostAt(entry, peak, probePeak, undefined, 'peak')
   const offPeakCost = offPeak === undefined ? 0 : computeCostAt(entry, offPeak, probeOff, undefined, 'offPeak')
   const peakAtOffRate = peak === undefined ? 0 : computeCostAt(entry, peak, probeOff, undefined, 'offPeak')
@@ -323,6 +343,7 @@ export function summarizePlanEstimates(
 ): PlanEstimateSummary {
   const availableSiteSet = new Set<string>()
   const siteFilter = prefs.sites.length > 0 ? new Set(prefs.sites) : undefined
+  const probe = dayProbeOf(stats.timezone)
   const benchmarkAvailable = isBenchmarkAvailable(prefs.benchmark)
   const byDay: Record<string, PlanSiteModelCost> = {}
   const byDayModel: Record<string, Record<string, number>> = {}
@@ -357,7 +378,7 @@ export function summarizePlanEstimates(
         }
 
         const billedCalls = cell.planCalls !== undefined && cell.planCalls > 0 ? cell.planCalls : cell.calls
-        const priced = pricePlanCell(modelKey, cell, day, prefs.benchmark)
+        const priced = pricePlanCell(modelKey, cell, day, prefs.benchmark, probe)
         if (priced.unavailable) {
           anyUnavailable = true
           continue
@@ -521,6 +542,6 @@ export function pricePlanTurn(
     plan: true,
     ...(latencyOnly ? {} : { planTierTokens: tier === 'peak' ? { peak: buckets } : { offPeak: buckets } }),
   }
-  const priced = pricePlanCell(turn.model, syntheticCell, day, prefs.benchmark)
+  const priced = pricePlanCell(turn.model, syntheticCell, day, prefs.benchmark, dayProbeOf(stats.timezone))
   return { planCost: priced.total, isPlan: priced.total > 0 }
 }

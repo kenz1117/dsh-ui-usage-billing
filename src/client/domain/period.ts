@@ -3,11 +3,15 @@ import { dayTokensOf } from './streak.ts'
 import type { AvgCostRange, KpiDayRow, UsageStats } from './types.ts'
 import { sumByDayCustomRange } from './week.ts'
 
-function offsetTime(offset: string, time: number): string | undefined {
+function offsetMinutesOf(offset: string): number | undefined {
   const match = /^UTC([+-])(\d{2}):(\d{2})$/.exec(offset)
   if (!match) return undefined
-  const minutes = (Number(match[2]) * 60 + Number(match[3])) * (match[1] === '-' ? -1 : 1)
-  return new Date(time + minutes * 60_000).toISOString()
+  return (Number(match[2]) * 60 + Number(match[3])) * (match[1] === '-' ? -1 : 1)
+}
+
+function offsetTime(offset: string, time: number): string | undefined {
+  const minutes = offsetMinutesOf(offset)
+  return minutes === undefined ? undefined : new Date(time + minutes * 60_000).toISOString()
 }
 
 /** Day keys belong to the aggregation host. Do calendar arithmetic on dates, not elapsed hours. */
@@ -33,6 +37,36 @@ export function billingClock(zone: UsageStats['timezone'], time: number): string
     }
   }
   return new Date(time).toTimeString().slice(0, 8)
+}
+
+/**
+ * 宿主时区里日期键 `day` 的 00:00（毫秒；无效日期返回 NaN）。日键属于聚合宿主，起点必须按
+ * 宿主时区取——`new Date(day + 'T00:00:00')` 按**浏览器本地时区**解析，远程访问（两边时区不同）
+ * 时会差出若干小时、甚至落到别的日子（订阅折算的峰谷探针在 `1.8.17-alpha.2` 上即此问题）。
+ * 回落顺序与 {@link billingDay} 一致：时区名 → 偏移量 → 浏览器本地时区。
+ */
+export function billingDayStartMs(zone: UsageStats['timezone'], day: string): number {
+  const wallMidnight = Date.parse(`${day}T00:00:00Z`)
+  if (!Number.isFinite(wallMidnight)) return Number.NaN
+  if (zone?.name) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: zone.name, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+      })
+      const asUtc = (time: number): number => {
+        const p = Object.fromEntries(parts.formatToParts(time).map((part) => [part.type, part.value]))
+        return Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour), Number(p.minute), Number(p.second))
+      }
+      // 偏移量随时刻变（夏令时）：先用估算时刻的偏移量求一次，再用求出的时刻重取一次。
+      let start = wallMidnight - (asUtc(wallMidnight) - wallMidnight)
+      start = wallMidnight - (asUtc(start) - start)
+      return start
+    } catch {
+      // Older hosts may supply a zone unknown to the browser's ICU.
+    }
+  }
+  const minutes = zone === undefined ? undefined : offsetMinutesOf(zone.offset)
+  return minutes === undefined ? new Date(`${day}T00:00:00`).getTime() : wallMidnight - minutes * 60_000
 }
 
 export function shiftDay(date: string, offset: number): string {

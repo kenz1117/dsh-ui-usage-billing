@@ -518,8 +518,16 @@ export declare function convertUnitPrice(price: number, native: 'CNY' | 'USD', t
 /** 本地时区日期戳 `YYYY-MM-DD`（与服务端 aggregate.ts 的 dayStamp 同口径）；
  *  触发卡/热力图/Token 面板共用一个实现（此前三处各抄一份）。 */
 export declare function localDayStamp(time?: number): string;
-/** 取宿主本地日期戳内北京时间 `beijingHour`:00 的毫秒时间戳（无效日期返回 NaN）。 */
-export declare function dayProbeMs(day: string, beijingHour: number): number;
+/** 本机时区里日期键 `day` 的 00:00（毫秒；无效日期返回 NaN）。只用于日键本就属于本机时区的场合——服务端进程就是宿主。 */
+export declare function localDayStartMs(day: string): number;
+/**
+ * 取某个日键内北京时间 `beijingHour`:00 的毫秒时间戳（起点无效返回 NaN）。
+ * `dayStartMs` 是这个日键在**它所属的时区**里的 00:00：宿主的日键在浏览器里用
+ * `period.ts` 的 `billingDayStartMs(zone, day)`，本机时区的日键用 {@link localDayStartMs}。
+ * 起点不要在这里按浏览器本地时区现取——不带偏移的日期时间串按浏览器本地时区解析，
+ * 远程访问时探针会落到别的日子。
+ */
+export declare function dayProbeMs(dayStartMs: number, beijingHour: number): number;
 /** Format a large token count with B/M/K suffix. */
 export declare function formatTokens(value: number): string;
 /** Format a percentage. */

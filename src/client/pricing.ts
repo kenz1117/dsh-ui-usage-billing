@@ -1293,13 +1293,23 @@ export function localDayStamp(time = Date.now()): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
-/** 取宿主本地日期戳内北京时间 `beijingHour`:00 的毫秒时间戳（无效日期返回 NaN）。 */
-export function dayProbeMs(day: string, beijingHour: number): number {
-  const start = new Date(`${day}T00:00:00`).getTime()
-  if (!Number.isFinite(start)) return Number.NaN
+/** 本机时区里日期键 `day` 的 00:00（毫秒；无效日期返回 NaN）。只用于日键本就属于本机时区的场合——服务端进程就是宿主。 */
+export function localDayStartMs(day: string): number {
+  return new Date(`${day}T00:00:00`).getTime()
+}
+
+/**
+ * 取某个日键内北京时间 `beijingHour`:00 的毫秒时间戳（起点无效返回 NaN）。
+ * `dayStartMs` 是这个日键在**它所属的时区**里的 00:00：宿主的日键在浏览器里用
+ * `period.ts` 的 `billingDayStartMs(zone, day)`，本机时区的日键用 {@link localDayStartMs}。
+ * 起点不要在这里按浏览器本地时区现取——不带偏移的日期时间串按浏览器本地时区解析，
+ * 远程访问时探针会落到别的日子。
+ */
+export function dayProbeMs(dayStartMs: number, beijingHour: number): number {
+  if (!Number.isFinite(dayStartMs)) return Number.NaN
   const period = 86_400_000
   const phase = (beijingHour - 8) * 3_600_000
-  return phase + Math.ceil((start - phase) / period) * period
+  return phase + Math.ceil((dayStartMs - phase) / period) * period
 }
 
 /** Format a large token count with B/M/K suffix. */

@@ -921,9 +921,96 @@ function checkWorkspaceDirectoryGuard() {
 }
 checkWorkspaceDirectoryGuard()
 
+/**
+ * 守卫 19（PR #159 合并后由 CI 暴露，2026-12-28）：订阅折算的探针按宿主时区取当天起点。
+ *
+ * 背景：`dayProbeMs` 原先自己用 `new Date(day + 'T00:00:00')` 取「当天起点」——不带偏移的
+ * 日期时间串按**浏览器本地时区**解析，而日键属于宿主时区。浏览器与宿主不在同一时区
+ * （远程访问）时探针落到别的日子，旧快照里没有逐调用档位明细的格子，峰谷拆分与折算额
+ * 随浏览器时区变（`1.8.17-alpha.2`）。同一批用例按本机时区造时刻，CI（UTC）红 1 条。
+ *
+ * 契约：
+ * 1. `dayProbeMs` 只认调用方给的起点，自己不解析日期串；
+ * 2. 起点只有两个来源：宿主时区的日键走 `period.ts` 的 `billingDayStartMs(zone, day)`，
+ *    本机时区的日键（服务端账本补价）走 `localDayStartMs(day)`；
+ * 3. `pricePlanCell` 的探针参数必填（没有「默认按浏览器时区」），每个调用都带探针；
+ * 4. 行为测试在场（跨时区宿主的探针落点与旧格子的精度），用例不按本机时区造峰谷时刻。
+ */
+function checkDayProbeZoneGuard() {
+  const pricing = readFileSync('src/client/pricing.ts', 'utf8')
+  const plan = readFileSync('src/client/domain/plan-benchmark.ts', 'utf8')
+  const ledger = readFileSync('src/peak-ledger.ts', 'utf8')
+  const P = '折算探针按宿主时区'
+
+  // 1：dayProbeMs 自己不解析日期串。
+  const probeAt = pricing.indexOf('export function dayProbeMs(')
+  const probeFn = probeAt < 0 ? '' : pricing.slice(probeAt)
+  const probeBody = probeFn.slice(0, probeFn.indexOf('\n}\n'))
+  if (!probeFn.startsWith('export function dayProbeMs(dayStartMs: number, beijingHour: number)')) {
+    VIOLATIONS.push(`src/client/pricing.ts  ${P}：dayProbeMs 的第一个参数必须是日键所属时区的当天起点 dayStartMs`)
+  }
+  if (probeBody.includes('new Date(') || probeBody.includes('Date.parse(')) {
+    VIOLATIONS.push(`src/client/pricing.ts  ${P}：dayProbeMs 不得自己解析日期串取起点（不带偏移的日期时间串按浏览器本地时区解析）`)
+  }
+  if (!pricing.includes('export function localDayStartMs(day: string): number')) {
+    VIOLATIONS.push(`src/client/pricing.ts  ${P}：本机时区日键的起点必须经 localDayStartMs`)
+  }
+
+  // 2：起点来源——账本补价走本机时区；浏览器侧只有 dayProbeOf 一处碰 dayProbeMs，且按宿主时区。
+  if (!ledger.includes('dayProbeMs(localDayStartMs(day), hour)')) {
+    VIOLATIONS.push(`src/peak-ledger.ts  ${P}：账本补价的探针起点必须取本机时区的当天 00:00（localDayStartMs）`)
+  }
+  const browserSide = plan.split('dayProbeMs(').length - 1
+  if (browserSide !== 1 || !plan.includes('dayProbeMs(start, beijingHour)') || !plan.includes('start = billingDayStartMs(zone, day)')) {
+    VIOLATIONS.push(`src/client/domain/plan-benchmark.ts  ${P}：浏览器侧只许 dayProbeOf 一处调用 dayProbeMs，且起点必须是 billingDayStartMs(zone, day)（当前 ${browserSide} 处）`)
+  }
+  for (const file of walk('src/client')) {
+    if (file === join('src', 'client', 'domain', 'period.ts') || file === join('src', 'client', 'pricing.ts')) continue
+    if (/new Date\((?:day\b|`\$\{day\})/.test(readFileSync(file, 'utf8'))) {
+      VIOLATIONS.push(`${file}  ${P}：不得用 new Date(day…) 按浏览器本地时区解释宿主的日键，起点走 billingDayStartMs`)
+    }
+  }
+
+  // 3：pricePlanCell 的探针必填，每个调用都带探针。
+  const signature = plan.slice(plan.indexOf('export function pricePlanCell('), plan.indexOf('export function pricePlanCell(') + 400)
+  if (!signature.includes('probe: DayProbe,\n): PlanCostBreakdown {')) {
+    VIOLATIONS.push(`src/client/domain/plan-benchmark.ts  ${P}：pricePlanCell 的 probe 参数必须必填——缺省只能按浏览器本地时区取起点`)
+  }
+  if (!plan.includes('const probe = dayProbeOf(stats.timezone)') || !plan.includes('pricePlanCell(turn.model, syntheticCell, day, prefs.benchmark, dayProbeOf(stats.timezone))')) {
+    VIOLATIONS.push(`src/client/domain/plan-benchmark.ts  ${P}：summarizePlanEstimates 与 pricePlanTurn 必须把 dayProbeOf(stats.timezone) 传给 pricePlanCell`)
+  }
+  const callLines = plan.split('\n').filter((line) => line.includes('pricePlanCell(') && !line.includes('export function pricePlanCell('))
+  const bare = callLines.filter((line) => !/,\s*(?:probe|dayProbeOf\(stats\.timezone\))\)$/.test(line.trim()))
+  if (callLines.length < 3 || bare.length > 0) {
+    VIOLATIONS.push(`src/client/domain/plan-benchmark.ts  ${P}：pricePlanCell 的每个调用都必须带探针（${callLines.length} 处调用，${bare.length} 处没带）`)
+  }
+
+  // 4：行为测试在场。
+  let spec = ''
+  let periodSpec = ''
+  try {
+    spec = readFileSync('tests/plan-benchmark.spec.ts', 'utf8')
+    periodSpec = readFileSync('tests/period.spec.ts', 'utf8')
+  } catch {
+    // 读不到 = 文件被删，下面按违规上报，不在这里吞掉。
+  }
+  if (!spec.includes('prices a legacy cell by the host day, not by the browser day') || !spec.includes("dayProbeOf(NEW_YORK)('2026-12-15', 10)")) {
+    VIOLATIONS.push('tests/plan-benchmark.spec.ts  折算探针按宿主时区：行为测试必须在场（跨时区宿主的探针落点 + 旧格子的精度）')
+  }
+  if (/new Date\(20\d\d, \d+, \d+, (10|20), 0, 0\)/.test(spec)) {
+    VIOLATIONS.push('tests/plan-benchmark.spec.ts  折算探针按宿主时区：峰谷时刻不得用 new Date(年, 月, 日, 时) 造（按本机时区解释，CI 是 UTC）——写显式 +08:00 的绝对时刻')
+  }
+  if (!periodSpec.includes("billingDayStartMs({ name: 'America/New_York'") || !periodSpec.includes("billingDayStartMs({ name: 'Europe/London'")) {
+    VIOLATIONS.push('tests/period.spec.ts  折算探针按宿主时区：billingDayStartMs 的行为测试必须在场，覆盖跨时区与夏令时')
+  }
+
+  console.log(`[lint] ${P}：dayProbeMs 不自己解析日期串 / 起点经 billingDayStartMs 或 localDayStartMs / pricePlanCell 探针必填且每个调用都带 / 行为测试在场`)
+}
+checkDayProbeZoneGuard()
+
 if (VIOLATIONS.length > 0) {
   console.error(`[lint] ${VIOLATIONS.length} 项纪律违规：`)
   for (const v of VIOLATIONS) console.error(`  ${v}`)
   process.exit(1)
 }
-console.log('[lint] 纪律守卫全绿（类型 / 日志 / 空 catch 注释 / CSS parity / 令牌 parity / 字体纪律 / 面板压缩防线 / 费率表 sticky 表头 / 座位浮层 portal / 全局属性与动效作用域 / 通道名可读 / 座位字体 / 侧栏形态四档 / 低谷队列按来源判档 / 中转站额度排除项 / 即时代费条按自定义价重估 / 样式表随热替换更新 / 工作区记录只经 workspaceDirectoriesOf）')
+console.log('[lint] 纪律守卫全绿（类型 / 日志 / 空 catch 注释 / CSS parity / 令牌 parity / 字体纪律 / 面板压缩防线 / 费率表 sticky 表头 / 座位浮层 portal / 全局属性与动效作用域 / 通道名可读 / 座位字体 / 侧栏形态四档 / 低谷队列按来源判档 / 中转站额度排除项 / 即时代费条按自定义价重估 / 样式表随热替换更新 / 工作区记录只经 workspaceDirectoriesOf / 折算探针按宿主时区）')

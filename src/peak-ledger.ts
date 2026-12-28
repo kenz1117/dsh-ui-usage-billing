@@ -1,4 +1,4 @@
-import { computeCostAt, dayProbeMs, DEFAULT_PEAK_SHARE, tierAt, type ModelEntry, type TokenUsageBuckets } from './client/pricing.ts'
+import { computeCostAt, dayProbeMs, DEFAULT_PEAK_SHARE, localDayStartMs, tierAt, type ModelEntry, type TokenUsageBuckets } from './client/pricing.ts'
 import { accountRoute, customTier, validSource } from './peak-schedule.ts'
 import type { indexPeakHistory } from './peak-schedule-history.ts'
 
@@ -55,7 +55,8 @@ export function addPrice(target: LedgerPrice, price: LedgerPrice) {
 export function priceLedgerTokens(entry: ModelEntry, cell: TokenUsageBuckets, day: string, schedule?: PeakIndex, source?: string): LedgerPrice {
   const result = emptyPrice()
   for (const [hour, share] of [[10, DEFAULT_PEAK_SHARE], [20, 1 - DEFAULT_PEAK_SHARE]] as const) {
-    const time = dayProbeMs(day, hour)
+    // 账本行是本机时区的日键（落盘时由宿主自己按天归并）：起点取本机时区的当天 00:00，与此前逐字一致。
+    const time = dayProbeMs(localDayStartMs(day), hour)
     const override = Number.isFinite(time) ? scheduleTier(schedule, source, entry, entry.key, time) : undefined
     const cost = computeCostAt(entry, cell, time, undefined, override) * share
     const output = computeCostAt(entry, { ...emptyTokens(), output: cell.output }, time, undefined, override) * share

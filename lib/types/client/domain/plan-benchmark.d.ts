@@ -72,9 +72,19 @@ export interface PlanEstimateSummary {
 export declare function isBenchmarkAvailable(benchmark: PlanBenchmarkId): boolean;
 /** 构造空汇总（功能关闭或第三方基准暂不可用时短路返回）。 */
 export declare function emptyPlanEstimateSummary(benchmark?: PlanBenchmarkId): PlanEstimateSummary;
+/**
+ * 折算探针：日键 `day` 内北京时间 `beijingHour`:00 的时刻。日键属于**宿主时区**，起点必须按宿主
+ * 时区取——按浏览器本地时区取会让同一份文档在不同时区的浏览器里算出不同的折算额。
+ */
+export type DayProbe = (day: string, beijingHour: number) => number;
+/**
+ * 按宿主时区取探针。文档没带时区（老宿主）时 `billingDayStartMs` 退回浏览器本地时区，与
+ * `billingDay` 的回落顺序一致。日键无效时退回当前时刻（与原 `safeDayProbeMs` 相同）。
+ */
+export declare function dayProbeOf(zone: UsageStats['timezone']): DayProbe;
 /** 查外部平台基准（OpenCode Go / OpenCode 按量 / 阿里云百炼）的 USD/1M 实时单价（无客户端硬编码兜底）。 */
 export declare function providerBenchmarkPrice(benchmark: ProviderBenchmarkId, modelKey: string): LivePrice | undefined;
-export declare function pricePlanCell(modelKey: string, cell: PlanCellInput, day: string, benchmark: PlanBenchmarkId): PlanCostBreakdown;
+export declare function pricePlanCell(modelKey: string, cell: PlanCellInput, day: string, benchmark: PlanBenchmarkId, probe: DayProbe): PlanCostBreakdown;
 export declare function summarizePlanEstimates(stats: UsageStats, prefs: Pick<PlanEstimatePrefs, 'benchmark' | 'sites'>, today?: string): PlanEstimateSummary;
 /** 按概览 Hero / KPI 选定范围（今日/近7天/本周/本月/累计/自定义）提取订阅套餐折算合计与分档精度。 */
 export declare function sumPlanRange(summary: PlanEstimateSummary, today: string, range: AvgCostRange, custom?: {

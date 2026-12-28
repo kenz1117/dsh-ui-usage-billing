@@ -3,11 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { BUILTIN_MODEL_CATALOG, BUILTIN_MODEL_KEY_ALIASES } from '../src/builtin-catalog.ts'
-import { applyBuiltinCatalog, applyLivePricing } from '../src/client/pricing.ts'
+import { applyBuiltinCatalog, applyLivePricing, dayProbeMs } from '../src/client/pricing.ts'
 import { UsageHeatmap } from '../src/client/heatmap.tsx'
 import { TrendChart } from '../src/client/TrendChart.tsx'
 import { RoundCostChart } from '../src/client/round-chart.tsx'
 import {
+  dayProbeOf,
   emptyPlanEstimateSummary,
   isBenchmarkAvailable,
   pricePlanCell,
@@ -28,6 +29,13 @@ import {
 
 applyBuiltinCatalog(BUILTIN_MODEL_CATALOG, BUILTIN_MODEL_KEY_ALIASES)
 
+/**
+ * 宿主时区固定为北京时间：日键按它解释、探针按它取，用例不随运行机器的时区变
+ * （CI 是 UTC，开发机多为 Asia/Shanghai——按本机时区造时刻的用例两边结果不同）。
+ */
+const HOST_ZONE: NonNullable<UsageStats['timezone']> = { name: 'Asia/Shanghai', offset: 'UTC+08:00' }
+const probe = dayProbeOf(HOST_ZONE)
+
 function emptyStats(): UsageStats {
   return {
     total: { calls: 0, input: 0, output: 0, cacheHit: 0, cacheMiss: 0, cost: 0, reasoning: 0 },
@@ -35,6 +43,7 @@ function emptyStats(): UsageStats {
     byDay: {},
     byDayModels: {},
     byDayModelsSite: {},
+    timezone: HOST_ZONE,
   }
 }
 
@@ -112,7 +121,7 @@ describe('pricePlanCell', () => {
   }
 
   it('computes exact peak and off-peak totals plus peakSavings for official benchmark', () => {
-    const res = pricePlanCell('flash', cell, weekday, 'official')
+    const res = pricePlanCell('flash', cell, weekday, 'official', probe)
     // peak = 0.5*2 + 0.5*0.04 + 0.2*8 = 2.62 CNY
     // offPeak = 0.5*1 + 0.5*0.02 + 0.2*4 = 1.31 CNY
     expect(res.peak).toBeCloseTo(2.62, 6)
@@ -129,7 +138,7 @@ describe('pricePlanCell', () => {
     expect(isBenchmarkAvailable('opencode-go')).toBe(false)
     expect(providerBenchmarkPrice('opencode-go', 'flash')).toBeUndefined()
 
-    const go = pricePlanCell('flash', cell, weekday, 'opencode-go')
+    const go = pricePlanCell('flash', cell, weekday, 'opencode-go', probe)
     expect(go).toEqual({
       total: 0,
       peak: 0,
@@ -145,7 +154,7 @@ describe('pricePlanCell', () => {
     applyLivePricing(LIVE_BENCHMARK_FIXTURE)
     expect(isBenchmarkAvailable('opencode-go')).toBe(true)
 
-    const go = pricePlanCell('flash', cell, weekday, 'opencode-go')
+    const go = pricePlanCell('flash', cell, weekday, 'opencode-go', probe)
     // peak+offPeak 合计：1M cacheMiss*0.15 + 1M cacheHit*0.003 + 0.4M output*0.6 = 0.393 USD × 7.0 = 2.751 CNY
     expect(go.total).toBeCloseTo(2.751, 6)
     expect(go.peak).toBe(0)
@@ -153,13 +162,13 @@ describe('pricePlanCell', () => {
     expect(go.peakSavings).toBe(0)
     expect(go.unavailable).toBe(false)
 
-    const oc = pricePlanCell('flash', cell, weekday, 'opencode')
+    const oc = pricePlanCell('flash', cell, weekday, 'opencode', probe)
     // (1*0.5 + 1*0.05 + 0.4*2.0) * 7.0 = 1.35 * 7.0 = 9.45 CNY
     expect(oc.total).toBeCloseTo(9.45, 6)
     expect(oc.peak).toBe(0)
     expect(oc.offPeak).toBe(0)
 
-    const ali = pricePlanCell('flash', cell, weekday, 'alibaba-cn')
+    const ali = pricePlanCell('flash', cell, weekday, 'alibaba-cn', probe)
     expect(ali.total).toBeGreaterThan(go.total)
   })
 
@@ -176,15 +185,15 @@ describe('pricePlanCell', () => {
       planCalls: 2,
       planTierTokens: cell.planTierTokens,
     }
-    const pureGo = pricePlanCell('flash', cell, weekday, 'opencode-go')
-    const mixedGo = pricePlanCell('flash', mixedCell, weekday, 'opencode-go')
+    const pureGo = pricePlanCell('flash', cell, weekday, 'opencode-go', probe)
+    const mixedGo = pricePlanCell('flash', mixedCell, weekday, 'opencode-go', probe)
     expect(mixedGo.total).toBeCloseTo(pureGo.total, 6)
   })
 
   it('falls back to official rates when selected live provider lacks the model', () => {
     applyLivePricing(LIVE_BENCHMARK_FIXTURE)
-    const res = pricePlanCell('pro', cell, weekday, 'alibaba-cn')
-    const officialRes = pricePlanCell('pro', cell, weekday, 'official')
+    const res = pricePlanCell('pro', cell, weekday, 'alibaba-cn', probe)
+    const officialRes = pricePlanCell('pro', cell, weekday, 'official', probe)
     expect(res.fellBackToOfficial).toBe(true)
     expect(res.unavailable).toBe(false)
     expect(res.total).toBeCloseTo(officialRes.total, 6)
@@ -201,20 +210,53 @@ describe('pricePlanCell', () => {
       cost: 0,
       plan: true,
     }
-    const weekendRes = pricePlanCell('flash', legacyCell, weekend, 'official')
+    const weekendRes = pricePlanCell('flash', legacyCell, weekend, 'official', probe)
     expect(weekendRes.precision).toBe('exact')
     expect(weekendRes.peak).toBe(0)
     expect(weekendRes.offPeak).toBeCloseTo(1.31, 6)
 
-    const weekdayApprox = pricePlanCell('flash', legacyCell, weekday, 'official')
+    const weekdayApprox = pricePlanCell('flash', legacyCell, weekday, 'official', probe)
     expect(weekdayApprox.precision).toBe('approx')
 
     const sessionRatioCell = {
       ...cell,
       planTierTokens: { ...cell.planTierTokens, source: 'session-ratio' as const },
     }
-    const sessionRatioRes = pricePlanCell('flash', sessionRatioCell, weekday, 'official')
+    const sessionRatioRes = pricePlanCell('flash', sessionRatioCell, weekday, 'official', probe)
     expect(sessionRatioRes.precision).toBe('session-ratio')
+  })
+})
+
+describe('dayProbeOf（折算探针按宿主时区取当天起点）', () => {
+  // 旧快照没有逐调用档位明细的格子：「整日低谷」与否由「日键内北京时间 10:00」这一个探针判定。
+  const legacyCell = {
+    calls: 1, input: 1_000_000, output: 200_000, cacheHit: 500_000, cacheMiss: 500_000, cost: 0, plan: true,
+  }
+  const NEW_YORK: NonNullable<UsageStats['timezone']> = { name: 'America/New_York', offset: 'UTC-05:00' }
+
+  it('lands the probe on the Beijing hour inside the host day, whatever the browser timezone', () => {
+    // 宿主在北京：2026-12-15 的探针就是当天 10:00（02:00Z）。
+    expect(dayProbeOf(HOST_ZONE)('2026-12-15', 10)).toBe(Date.parse('2026-12-15T02:00:00Z'))
+    // 宿主在纽约（UTC-5）：这一个宿主日（北京时间 12-15 13:00 ~ 12-16 13:00）里的「北京时间 10:00」是 12-16 的 10:00，
+    // 而「北京时间 20:00」仍在 12-15 当天。
+    expect(dayProbeOf(NEW_YORK)('2026-12-15', 10)).toBe(Date.parse('2026-12-16T02:00:00Z'))
+    expect(dayProbeOf(NEW_YORK)('2026-12-15', 20)).toBe(Date.parse('2026-12-15T12:00:00Z'))
+    // 浏览器的 ICU 不认识时区名（老宿主可能给出）：按偏移量取，不按浏览器本地时区。
+    expect(dayProbeOf({ name: 'unknown-zone', offset: 'UTC-05:00' })('2026-12-15', 10)).toBe(Date.parse('2026-12-16T02:00:00Z'))
+  })
+
+  it('prices a legacy cell by the host day, not by the browser day', () => {
+    // 2026-12-13 是周日。宿主在北京：当天 10:00 是周日 → 整日低谷（exact）。
+    // 宿主在纽约：这一个宿主日里的「北京时间 10:00」落在周一 12-14 → 按工作日近似拆分（approx）。
+    // 修之前起点按浏览器本地时区取：同一份文档在不同时区的浏览器里 precision 不同。
+    expect(pricePlanCell('flash', legacyCell, '2026-12-13', 'official', probe).precision).toBe('exact')
+    expect(pricePlanCell('flash', legacyCell, '2026-12-13', 'official', dayProbeOf(NEW_YORK)).precision).toBe('approx')
+  })
+
+  it('dayProbeMs returns the Beijing hour inside the day that starts at the given instant, NaN for an invalid start', () => {
+    expect(dayProbeMs(Date.parse('2026-12-15T00:00:00+08:00'), 10)).toBe(Date.parse('2026-12-15T10:00:00+08:00'))
+    expect(dayProbeMs(Date.parse('2026-12-15T05:00:00Z'), 10)).toBe(Date.parse('2026-12-16T02:00:00Z'))
+    expect(dayProbeMs(Number.NaN, 10)).toBeNaN()
   })
 })
 
@@ -310,8 +352,9 @@ describe('summarizePlanEstimates', () => {
 describe('pricePlanTurn', () => {
   it('prices subscription turns by exact peak/offPeak timestamp while skipping cash/mixed turns', () => {
     const stats = emptyStats()
-    const peakMs = new Date(2026, 11, 15, 10, 0, 0).getTime()
-    const offPeakMs = new Date(2026, 11, 15, 20, 0, 0).getTime()
+    // 显式北京时间：10:00 高峰、20:00 低谷（new Date(年, 月, …) 按本机时区解释，在 UTC 的机器上 10:00 落在 18:00 边界外）。
+    const peakMs = Date.parse('2026-12-15T10:00:00+08:00')
+    const offPeakMs = Date.parse('2026-12-15T20:00:00+08:00')
 
     const peakTurn = pricePlanTurn({
       model: 'flash',
@@ -400,13 +443,13 @@ describe('alibaba-cn built-in CN catalog priority & cacheHitEstimated propagatio
     }
     // 离线态（无 benchmarkPrices）：qwen4-max 仍命中内置官方 CN 价（10 + 30 = 40 CNY），flash 不可用。
     applyLivePricing({ source: 'builtin' })
-    const qwenOffline = pricePlanCell('qwen4-max', qwenCell, '2026-12-15', 'alibaba-cn')
+    const qwenOffline = pricePlanCell('qwen4-max', qwenCell, '2026-12-15', 'alibaba-cn', probe)
     expect(qwenOffline.unavailable).toBe(false)
     expect(qwenOffline.fellBackToOfficial).toBe(false)
     expect(qwenOffline.cacheHitEstimated).toBe(false)
     expect(qwenOffline.total).toBeCloseTo(40, 6)
 
-    const flashOffline = pricePlanCell('flash', qwenCell, '2026-12-15', 'alibaba-cn')
+    const flashOffline = pricePlanCell('flash', qwenCell, '2026-12-15', 'alibaba-cn', probe)
     expect(flashOffline.unavailable).toBe(true)
 
     // 在线态且 USD 汇率波动 + models.dev 报不同单价：qwen4-max 仍保持 40 CNY；flash 走 models.dev × 汇率。
@@ -420,11 +463,11 @@ describe('alibaba-cn built-in CN catalog priority & cacheHitEstimated propagatio
         },
       },
     })
-    const qwenLive = pricePlanCell('qwen4-max', qwenCell, '2026-12-15', 'alibaba-cn')
+    const qwenLive = pricePlanCell('qwen4-max', qwenCell, '2026-12-15', 'alibaba-cn', probe)
     expect(qwenLive.total).toBeCloseTo(40, 6)
     expect(qwenLive.cacheHitEstimated).toBe(false)
 
-    const flashLive = pricePlanCell('flash', qwenCell, '2026-12-15', 'alibaba-cn')
+    const flashLive = pricePlanCell('flash', qwenCell, '2026-12-15', 'alibaba-cn', probe)
     expect(flashLive.unavailable).toBe(false)
     expect(flashLive.total).toBeCloseTo((0.3 + 1.2) * 10, 6)
     expect(flashLive.cacheHitEstimated).toBe(true)
@@ -463,6 +506,7 @@ describe('parallel plan equivalent display in heatmap, trend, and round chart', 
         { date: '2026-12-14', value: 5, planEquivalent: 15 },
       ],
       currency: 'cny',
+      // 与生产一致：热力图按浏览器本地日认「今天」，宿主日键由生产侧喂成本地正午（`new Date(today + 'T12:00:00')`）。
       now: new Date(2026, 11, 15, 12, 0, 0),
       t: (k) => k,
       planLabels: { equivParen: '（套餐折算 {plan}）' },
@@ -513,7 +557,7 @@ describe('parallel plan equivalent display in heatmap, trend, and round chart', 
         output: 200,
         cacheHit: 500,
         cacheMiss: 500,
-        startedAt: new Date(2026, 11, 15, 20, 0, 0).getTime(),
+        startedAt: Date.parse('2026-12-15T20:00:00+08:00'),
       }],
       flags: [],
       currency: 'cny',
