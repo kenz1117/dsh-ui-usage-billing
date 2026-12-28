@@ -638,7 +638,10 @@ checkQueueBandGuard()
  * 1. 排除项必须在**发请求之前**生效——命中即完全不探测、也不在面板占位；
  * 2. 匹配语义**精确**（路由名或 origin），不支持通配/后缀——排除错了会让用户
  *    以为额度还在，漏看余额比多探测一次代价更大；
- * 3. 未配置排除项时行为与此前逐字一致（纯增量，存量中转站用户不受影响）。
+ * 3. 未配置排除项时行为与此前逐字一致（纯增量，存量中转站用户不受影响）；
+ * 4. 设置页的只读清单（issue #152 第三项）：服务端**只核对配置**——复用探测入口的
+ *    同一套匹配规则，不解析凭据、不请求站点；清单随 `relay-quotas` 下发，客户端
+ *    校验后由设置页渲染，未配置时整张卡不渲染（同第 3 条）。
  */
 function checkRelayExclusionGuard() {
   const exclusion = readFileSync('src/relay-exclusion.ts', 'utf8')
@@ -669,7 +672,35 @@ function checkRelayExclusionGuard() {
     VIOLATIONS.push('src/config.ts  中转站额度排除项：必须声明 relayQuotaExclusions?: string[]（缺省空 = 行为与此前逐字一致）')
   }
 
-  console.log('[lint] 中转站额度排除项：请求前生效 / 路由名与 origin 精确匹配 / 缺省空行为不变')
+  // 4. 设置页只读清单：匹配规则只此一套（清单上的命中数才与真实探测一致），且不碰凭据。
+  const describe = /export function describeRelayExclusions\([\s\S]*?\n}/.exec(exclusion)
+  if (describe === null) {
+    VIOLATIONS.push('src/relay-exclusion.ts  中转站额度排除项：找不到 describeRelayExclusions（设置页只读清单的来源）')
+  } else {
+    if (!/selectRelayQuotaCandidates\(providers, isOfficial, undefined\)/.test(describe[0]) || !/isRelayQuotaExcluded\(route, baseURL, \[item\]\)/.test(describe[0])) {
+      VIOLATIONS.push('src/relay-exclusion.ts  中转站额度排除项：describeRelayExclusions 必须复用 selectRelayQuotaCandidates + isRelayQuotaExcluded（另写一套会让清单显示的命中数与真实探测不一致）')
+    }
+    if (/credentials|refResolver|queryRelayQuotas|fetch\(/.test(describe[0])) {
+      VIOLATIONS.push('src/relay-exclusion.ts  中转站额度排除项：describeRelayExclusions 只核对配置，不得解析凭据或请求站点')
+    }
+  }
+  const relayRoute = readFileSync('src/routes/relay-quotas.ts', 'utf8')
+  if (!/const \{ quotas, exclusions \} = deps\.cached\(\)/.test(relayRoute) || !/JSON\.stringify\(\{ quotas, exclusions, diagnostics/.test(relayRoute)) {
+    VIOLATIONS.push('src/routes/relay-quotas.ts  中转站额度排除项：relay-quotas 响应必须带 exclusions（设置页只读清单的数据来源）')
+  }
+  const relayApi = readFileSync('src/client/api/relay.ts', 'utf8')
+  if (!/doc\.exclusions\.some\(row =>/.test(relayApi)) {
+    VIOLATIONS.push('src/client/api/relay.ts  中转站额度排除项：fetchRelayQuotas 必须先校验 exclusions 形状再使用')
+  }
+  const dashboard = readFileSync('src/client/UsageBilling.tsx', 'utf8')
+  if (!/function RelayExclusionCell\(/.test(dashboard) || !/if \(exclusions === undefined \|\| exclusions\.length === 0\) return null/.test(dashboard)) {
+    VIOLATIONS.push('src/client/UsageBilling.tsx  中转站额度排除项：RelayExclusionCell 在未配置排除项时必须不渲染（纯增量）')
+  }
+  if (!/const relayExclusions = relay\.data\?\.exclusions/.test(dashboard) || !/<RelayExclusionCell exclusions=\{relayExclusions\}/.test(dashboard) || !/relay\.data\?\.quotas \?\? NO_RELAYS/.test(dashboard)) {
+    VIOLATIONS.push('src/client/UsageBilling.tsx  中转站额度排除项：额度行读 quotas、清单读 exclusions，都必须取自 relay-quotas 文档')
+  }
+
+  console.log('[lint] 中转站额度排除项：请求前生效 / 路由名与 origin 精确匹配 / 缺省空行为不变 / 设置页只读清单复用同一套匹配')
 }
 checkRelayExclusionGuard()
 

@@ -102,7 +102,7 @@ import { pickerPrice, convertFromCny,
   formatMoney, formatPercent, formatSwitchCountdown, formatTokens, formatUnitPrice, getRateInfo, isPromoActive,
   localDayStamp, modelOf, rateChannelOf, tierAt, type CostCurrency, type TokenUsageBuckets,
 } from './pricing.ts'
-import { DEEPSEEK_PLATFORM_ROUTE, type ProviderBalance, type ReconcileNotice, type RelayQuota, type SubscriptionQuota } from '../pricing-shared.ts'
+import { DEEPSEEK_PLATFORM_ROUTE, type ProviderBalance, type ReconcileNotice, type RelayExclusion, type RelayQuota, type SubscriptionQuota } from '../pricing-shared.ts'
 import { NS, zh, en, type UsageBillingKey } from './locales.ts'
 import { bandStateOf } from './band-dot.ts'
 import type { BillingLanguage } from './usage-billing-settings.ts'
@@ -1219,6 +1219,56 @@ function ChannelVisibilityCell({ prefs, onPrefs, groups, t, money }: {
   )
 }
 
+/**
+ * 「不探测余额的站点」只读清单（issue #152 第三项）。
+ *
+ * 排除项只能写在插件配置 `relayQuotaExclusions` 里（路由名或 origin，精确匹配）。
+ * 这张卡列出每条排除项与它命中的路由数，让「配了却没命中」看得见——报告者实测
+ * 把面板里带路径的地址原样粘进配置时不命中，界面上没有任何提示。
+ * 数据取自 `/api/billing/relay-quotas` 下发的 `exclusions`：服务端在探测**之前**
+ * 只核对配置（`describeRelayExclusions`），不解析凭据、不向被排除的站点发请求。
+ * 未配置排除项时整张卡不渲染（纯增量：没配的用户看到的界面与此前一致）。
+ * 标签经服务端脱敏（URL 只留 origin，疑似密钥的条目置空）——空标签照实显示为
+ * 「无法识别」，不猜它原来是什么。
+ * @param props.exclusions - 端点下发的排除清单；缺省 = 未配置。
+ * @param props.stale - 中转站额度读数是否过期（取数失败后保留上一次读数）。
+ * @param props.t - 文案取值函数。
+ */
+function RelayExclusionCell({ exclusions, stale, t }: {
+  exclusions: readonly RelayExclusion[] | undefined
+  stale: boolean
+  t: (key: UsageBillingKey, params?: Record<string, unknown>) => string
+}): React.ReactNode | null {
+  if (exclusions === undefined || exclusions.length === 0) return null
+  // 两条不同的配置可以脱敏成同一个标签（重复项 / 都被置空），键里带上序号。
+  const unmatched = exclusions.filter(row => row.matches === 0).length
+  return (
+    <section className={clsx(css.setCard, css.channelVisCell)} data-testid="billing-relay-exclusions">
+      <div className={css.setCardHead}>
+        <div className={css.setCardMeta}>
+          <h3 className={css.setCardTitle}>{t('relayExclusionsTitle')}<HelpTip label={t('relayExclusionsHint')} t={t} /></h3>
+        </div>
+      </div>
+      <div className={css.channelVisList}>
+        {exclusions.map((row, index) => (
+          <div key={`${index}:${row.label}`} className={css.channelVisRow} data-testid="billing-relay-exclusion-row">
+            <span className={css.channelVisName} title={row.label}>{row.label === '' ? t('relayExclusionRedacted') : row.label}</span>
+            <span className={css.channelVisUsage} data-testid="billing-relay-exclusion-matches">
+              {row.matches > 0 ? t('relayExclusionMatches', { count: row.matches }) : t('relayExclusionNoMatch')}
+            </span>
+          </div>
+        ))}
+      </div>
+      {unmatched > 0 && (
+        <div className={css.setHint} data-testid="billing-relay-exclusion-unmatched">
+          {t('relayExclusionUnmatchedHint').replace('{count}', String(unmatched))}
+        </div>
+      )}
+      {stale && <div className={css.setHint}>{t('relayStale')}</div>}
+    </section>
+  )
+}
+
 function BillingDashboard({
   stats, pricingSettingsStats, statsError, readings, pricing, onScheduleSaved, t, onClose, embeddedSettings = false, embeddedPanel = false, userPrices, onUserPrices, health, balances, reconcile, quotas, relayQuotas, currency, onCurrency, language, onLanguage, turns,
   renderSlot, budgetEnabled, budgetAmount, onToggleBudget, onBudgetAmount,
@@ -1227,6 +1277,8 @@ function BillingDashboard({
   liveCostPrefs, onLiveCostPrefs, quickQueuePrefs, onQuickQueuePrefs, quotasStale, balanceStale, navigateToSession, sessionTitleOf,
 }: BillingDashboardProps): React.ReactNode {
   const { usage, balance, subscriptions, relay, reloadStats } = readings
+  // 设置页的只读排除清单（issue #152）：读中转站额度文档自带的 `exclusions`。
+  const relayExclusions = relay.data?.exclusions
   const unavailable = !usage.data
   const panelId = useId()
   const [showOptions, setShowOptions] = useState(false)
@@ -3527,7 +3579,7 @@ function BillingDashboard({
               </section>
 
               {/* 5. 自定义单价：set-card——已存价列表 + 新增行；显示层重估，口径差异见说明。 */}
-              <div hidden={settingsSectionHiddenBy('advanced')} id="settings-advanced"><PeakScheduleEditor t={t} onSaved={onScheduleSaved} /><UserPriceCard userPrices={userPrices} onUserPrices={onUserPrices} t={t} stats={pricingSettingsStats} language={language} /></div>
+              <div hidden={settingsSectionHiddenBy('advanced')} id="settings-advanced"><PeakScheduleEditor t={t} onSaved={onScheduleSaved} /><UserPriceCard userPrices={userPrices} onUserPrices={onUserPrices} t={t} stats={pricingSettingsStats} language={language} /><RelayExclusionCell exclusions={relayExclusions} stale={relay.stale} t={t} /></div>
 
               {/* 6. 插件信息卡：作者 / 仓库 / 版本 / 许可证（设置 Tab 常驻）。 */}
               <div hidden={settingsSectionHiddenBy('about')} id="settings-about"><PluginInfoCard t={t} version={stats.pluginVersion} /></div>
@@ -4580,7 +4632,7 @@ const SETTINGS_KEYWORDS = {
   alert: ['峰谷', '峰', '谷', '提醒', '通知', '预览', '切换', '余额', '不足', 'peak', 'off-peak', 'alert', 'notify', 'preview', 'balance', 'low'],
   display: ['usage_stats', '工具', '即时代费', '胶囊', '中转站', '站点', '隐藏', '低谷', '队列', 'relay', 'site', 'live', 'cost', 'hide', 'queue', 'off-peak'],
   'display-extra': ['配色', '中性', '蓝色', 'color', 'neutral', 'blue', '悬浮', '订阅', '计费卡', '指标', '环比', '主数字', '侧栏', '入口', '位置', '左侧', '底部', '均显示', '隐藏', '通道', '可见', 'float', 'subscription', 'card', 'metric', 'delta', 'sidebar', 'trigger', 'placement', 'left', 'footer', 'panel', 'both', 'hidden', 'channel', 'visibility'],
-  advanced: ['自定义', '单价', '价格', '低谷', '中转', '分组', '充值', '倍率', '美元', 'custom', 'price', 'relay', 'group', 'credit', 'multiplier'],
+  advanced: ['自定义', '单价', '价格', '低谷', '中转', '分组', '充值', '倍率', '美元', '排除', '探测', 'custom', 'price', 'relay', 'group', 'credit', 'multiplier', 'exclusion', 'quota'],
   about: ['关于', '版本', '作者', '许可', '仓库', 'about', 'version', 'author', 'license', 'repo'],
 } as const
 
@@ -4729,7 +4781,9 @@ export function UsageBilling(props: UsageBillingProps): React.ReactNode {
   const balances = balance.data?.balances ?? NO_BALANCES
   const reconcile = balance.stale || incomplete ? undefined : balance.data?.reconcile
   const quotas = subscriptions.data ?? NO_QUOTAS
-  const relayQuotas = relay.data ?? NO_RELAYS
+  // 中转站额度文档带 `exclusions`（issue #152 的只读排除清单，未配置时缺省）；
+  // 额度行仍是其中的 `quotas`。
+  const relayQuotas = relay.data?.quotas ?? NO_RELAYS
   const pricing = usePricing()
   // 币种选择：localStorage 持久化 + 跨树广播——侧边栏卡片与输入框胶囊
   // 不在弹窗树内，弹窗关闭后仍需跟随选择（issue #58）。

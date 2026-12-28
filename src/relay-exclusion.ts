@@ -18,6 +18,8 @@
  * 也命中；不同端口仍是不同 origin，不会互相误伤。
  */
 
+import { safeRouteId, safeSiteOrigin, type RelayExclusion } from './pricing-shared.ts'
+
 /**
  * 取地址的 origin（协议 + 主机 + 端口，丢掉路径与末尾斜杠）。
  *
@@ -95,4 +97,18 @@ export function selectRelayQuotaCandidates(
     out.push({ route, baseURL: entry.baseURL })
   }
   return out
+}
+
+/** 仅核对配置。先取排除前的候选，重用探测入口的匹配规则，绝不解析凭据或请求站点。 */
+export function describeRelayExclusions(
+  providers: Readonly<Record<string, { readonly baseURL?: string }>>,
+  isOfficial: (baseURL: string) => boolean,
+  exclusions: readonly string[] | undefined,
+): RelayExclusion[] {
+  if (!exclusions?.length) return []
+  const candidates = selectRelayQuotaCandidates(providers, isOfficial, undefined)
+  return exclusions.map(item => item.trim()).filter(Boolean).map(item => ({
+    label: safeSiteOrigin(item) || safeRouteId(item),
+    matches: candidates.filter(({ route, baseURL }) => isRelayQuotaExcluded(route, baseURL, [item])).length,
+  }))
 }

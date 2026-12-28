@@ -316,8 +316,15 @@ export interface RelayQuota {
   windows?: readonly SubscriptionWindow[]
 }
 
+/** Redacted exclusion and count of matching non-official routes before credential lookup. */
+export interface RelayExclusion {
+  label: string
+  matches: number
+}
+
 /** Response of `/api/billing/relay-quotas`. */
 export interface RelayResponse {
+  exclusions?: readonly RelayExclusion[]
   quotas: readonly RelayQuota[]
   /** 诊断：每条路由的归类（route / origin / kind / unknown），供「我的中转站为什么不显示」自查。 */
   diagnostics?: readonly RelayDiagnostic[]

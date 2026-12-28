@@ -200,7 +200,7 @@ it('retains failed sources, ignores timestamp regressions and accepts fresh zero
   expect(result.current.usage.data!.total.cost).toBe(0)
   expect(result.current.balance.data?.balances).toEqual([])
   expect(result.current.subscriptions.data).toEqual([])
-  expect(result.current.relay.data).toEqual([])
+  expect(result.current.relay.data?.quotas).toEqual([])
   for (const key of ['usage', 'balance', 'subscriptions', 'relay'] as const) expect(result.current[key].stale).toBe(false)
 })
 

@@ -65,7 +65,7 @@ export async function subscriptionsReading(signal: AbortSignal) {
 }
 async function relayReading(signal: AbortSignal) {
   const doc = await fetchRelayQuotas(signal)
-  return { data: doc.quotas, stale: doc.stale }
+  return { data: doc, stale: doc.stale }
 }
 
 export function useBillingData() {

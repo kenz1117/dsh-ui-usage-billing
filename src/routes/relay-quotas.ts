@@ -11,11 +11,10 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { RelayQuota } from '../pricing-shared.ts'
+import type { RelayResponse } from '../pricing-shared.ts'
 import { ANONYMOUS_ROUTE_AUTH, guardLoopback } from '../guard.ts'
 
-interface CachedRelay {
-  quotas: readonly RelayQuota[]
+interface CachedRelay extends RelayResponse {
   at: number
 }
 
@@ -57,8 +56,9 @@ export function registerRelayQuotasRoute(ctx: Context, deps: RelayQuotasDeps): v
           ])
         }
         // 诊断：每条路由的归类（origin / kind），供「我的中转站为什么不显示」自查。
-        const diagnostics = deps.cached().quotas.map(row => ({ route: row.route, origin: row.origin, kind: row.kind }))
-        res.end(JSON.stringify({ quotas: deps.cached().quotas, diagnostics, ...(stale ? { stale: true } : {}) }))
+        const { quotas, exclusions } = deps.cached()
+        const diagnostics = quotas.map(row => ({ route: row.route, origin: row.origin, kind: row.kind }))
+        res.end(JSON.stringify({ quotas, exclusions, diagnostics, ...(stale ? { stale: true } : {}) }))
       },
     }),
     'usage-billing: relay-quotas route',

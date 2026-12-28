@@ -14,7 +14,19 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { isRelayQuotaExcluded, selectRelayQuotaCandidates } from '../src/relay-exclusion.ts'
+import { describeRelayExclusions, isRelayQuotaExcluded, selectRelayQuotaCandidates } from '../src/relay-exclusion.ts'
+
+it('只读清单使用相同的排除规则，过滤官方通道并隐藏敏感内容', () => {
+  const providers = { a: { baseURL: 'https://a.test' }, b: { baseURL: 'https://a.test/v1' }, official: { baseURL: 'https://official.test' } }
+  const official = (url: string) => url === 'https://official.test'
+  const list = [' a ', 'https://user:secret@A.test/v1?secret', 'official', 'sk-private', '  ']
+  expect(describeRelayExclusions(providers, official, list)).toEqual([
+    { label: 'a', matches: 1 }, { label: 'https://a.test', matches: 2 },
+    { label: 'official', matches: 0 }, { label: '', matches: 0 },
+  ])
+  expect(selectRelayQuotaCandidates(providers, official, list)).toEqual([])
+  expect(describeRelayExclusions(providers, official, undefined)).toEqual([])
+})
 
 const NAS_URL = 'http://192.168.1.10:8080/v1'
 const RELAY_URL = 'https://relay.example.com/v1'

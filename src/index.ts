@@ -42,12 +42,12 @@ import { apiBalanceSource, DEEPSEEK_PLATFORM_KEY_REF, queryBalances, queryCustom
 import { queryDeclaredEndpoints } from './declarative.ts'
 import { platformSpend, reconcileBalanceDelta, type BalanceRef, type ReconcileEvent } from './reconcile.ts'
 import { fetchLivePricing } from './pricing-fetch.ts'
-import type { BalanceClientMetadata, LivePricing, RelayQuota, SubscriptionQuota } from './pricing-shared.ts'
+import type { BalanceClientMetadata, LivePricing, RelayResponse, SubscriptionQuota } from './pricing-shared.ts'
 import { DEEPSEEK_PLATFORM_ROUTE, safeRouteId, safeSiteOrigin } from './pricing-shared.ts'
 import type { UsageBillingConfig } from './config.ts'
 import { classifyMiniMaxPlanRoutes, collectSubscriptions, identifySubscriptionPlans, parseOpenCodeAuthDocument, resolveSubscriptionAccess, type IdentifiedSubscriptionPlan, type SubscriptionKeys } from './subscriptions.ts'
 import { isOfficialBaseUrl, queryRelayQuotas, type RelayRoute } from './relay.ts'
-import { selectRelayQuotaCandidates } from './relay-exclusion.ts'
+import { describeRelayExclusions, selectRelayQuotaCandidates } from './relay-exclusion.ts'
 import { firstResolvedRef, routeKeyRefCandidates } from './route-keys.ts'
 import { planTypeOf, subscriptionFeeCnyOf } from './client/plan-knowledge.ts'
 import { swallowed } from './silent.ts'
@@ -323,7 +323,7 @@ export interface PiAiProviderRoute {
  * @param settings - the settings service (reads the llm-pi-ai namespace).
  * @returns the providers dict; empty when the namespace is unreadable.
  */
-async function readPiAiProviders(settings: SettingsReader): Promise<Readonly<Record<string, PiAiProviderRoute>>> {
+async function readPiAiProviders(settings: SettingsReader, requireSettings = false): Promise<Readonly<Record<string, PiAiProviderRoute>>> {
   try {
     const descriptors = settings.describe({ redactSecrets: true })
     const pi = descriptors.find(descriptor => descriptor.ns === 'llm-pi-ai')?.value
@@ -344,6 +344,8 @@ async function readPiAiProviders(settings: SettingsReader): Promise<Readonly<Rec
     }
     return out
   } catch {
+    // 排除清单不能把读取失败报成「未匹配」，让上层保留旧快照。
+    if (requireSettings) throw new Error('Relay settings unavailable')
     // 设置服务异常时按空 providers 处理（余额面板显示未配置）。
     return {}
   }
@@ -1442,9 +1444,9 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
   // （新版宿主把路由 key 存进凭据 refs）；显式引用存在或任一候选解析出值才探测，
   // 两者皆无不列行。外部 API 低频变化，缓存 5 分钟避免每次轮询都打上游；官方
   // 直连/未配置路由不出现。
-  let relayCache: { at: number; quotas: readonly RelayQuota[] } = { at: 0, quotas: [] }
+  let relayCache: RelayResponse & { at: number } = { at: 0, quotas: [] }
   const refreshRelay = async (): Promise<void> => {
-    const providers = await readPiAiProviders(ctx.settings)
+    const providers = await readPiAiProviders(ctx.settings, Boolean(config.relayQuotaExclusions?.length))
     const resolve = refResolver(ctx.credentials)
     const routes: RelayRoute[] = []
     // 探测候选的筛选规则收在一处（src/relay-exclusion.ts）：没有 baseURL 的跳过、
@@ -1472,7 +1474,8 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
     const origins = uniqueSiteOrigins(providers)
     const rows = await queryRelayQuotas(ctx, routes)
     const quotas = rows.map(row => origins.has(row.route) ? row : { ...row, sourceAmbiguous: true as const })
-    relayCache = { at: Date.now(), quotas }
+    const exclusions = describeRelayExclusions(providers, isOfficialBaseUrl, config.relayQuotaExclusions)
+    relayCache = { at: Date.now(), quotas, ...(exclusions.length ? { exclusions } : {}) }
   }
   // in-flight 去重：与 balance 路由同因——并发请求共享同一次进行中的中转站探测。
   let relayInflight: Promise<void> | undefined

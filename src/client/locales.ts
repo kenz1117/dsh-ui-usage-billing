@@ -459,6 +459,12 @@ export type UsageBillingKey =
   | 'relayKindNewApi'
   | 'relayKindSub2Api'
   | 'relayKindUnknown'
+  | 'relayExclusionsTitle'
+  | 'relayExclusionsHint'
+  | 'relayExclusionMatches'
+  | 'relayExclusionNoMatch'
+  | 'relayExclusionRedacted'
+  | 'relayExclusionUnmatchedHint'
   | 'expandAll'
   | 'collapseAll'
   | 'todayOnly'
@@ -1010,6 +1016,12 @@ export const zh: Record<UsageBillingKey, string> = {
   'relayKindNewApi': 'New API',
   'relayKindSub2Api': 'Sub2API',
   'relayKindUnknown': '未识别',
+  'relayExclusionsTitle': '不探测余额的站点',
+  'relayExclusionsHint': '只读清单。排除项写在插件配置 relayQuotaExclusions 里（路由名或 origin，精确匹配，不支持通配与前缀）。这里列出每条命中的路由数；命中的路由不发起额度探测，也不在账单里占位。',
+  'relayExclusionMatches': '匹配 {count} 条路由',
+  'relayExclusionNoMatch': '未命中任何路由',
+  'relayExclusionRedacted': '（无法识别或不安全的条目）',
+  'relayExclusionUnmatchedHint': '{count} 条排除项没有命中任何路由。请核对路由名，或填协议 + 主机 + 端口形式的 origin。',
   'expandAll': '全部展开',
   'collapseAll': '全部收起',
   'todayOnly': '仅看今日',
@@ -1563,6 +1575,12 @@ export const en: Record<UsageBillingKey, string> = {
   'relayKindNewApi': 'New API',
   'relayKindSub2Api': 'Sub2API',
   'relayKindUnknown': 'Unknown',
+  'relayExclusionsTitle': 'Sites excluded from balance probes',
+  'relayExclusionsHint': 'Read-only. Exclusions live in the plugin config relayQuotaExclusions (route name or origin; exact match, no wildcards or prefixes). Each row shows how many routes it matches. Matched routes are never probed and take no slot in Bills.',
+  'relayExclusionMatches': 'Matches {count} route(s)',
+  'relayExclusionNoMatch': 'No matching route',
+  'relayExclusionRedacted': '(unrecognized or unsafe entry)',
+  'relayExclusionUnmatchedHint': '{count} exclusion(s) match no route. Check the route name, or enter the origin as protocol + host + port.',
   'expandAll': 'Expand all',
   'collapseAll': 'Collapse all',
   'todayOnly': 'Today only',
