@@ -18,7 +18,7 @@
  * entries keep list price and a promo window; the estimator and the rate
  * table apply the discount factor until the deadline, then auto-revert.
  */
-import type { LivePricing } from '../pricing-shared.ts';
+import type { LivePrice, LivePricing, ProviderBenchmarkId } from '../pricing-shared.ts';
 /**
  * USD → CNY rate for display. Source: China Foreign Exchange Trade System
  * mid-rate 6.7878 on 2026-08-14; rounded to 6.79. Only applies to overseas
@@ -111,6 +111,8 @@ export declare function userOriginPriceEntriesOf(key: string): UserPriceEntry[];
  * @param pricing - the `/api/billing/pricing` response.
  */
 export declare function applyLivePricing(pricing: LivePricing): void;
+/** 获取指定基准平台（OpenCode Go / OpenCode 按量 / 阿里云百炼）的最新 models.dev 价格表（USD / 1M tokens）。 */
+export declare function getLiveBenchmarkPrices(id: ProviderBenchmarkId): Readonly<Record<string, LivePrice>> | undefined;
 /**
  * 注入探活得到的「系统里实际配置/预制的模型」清单（host 的 llm.models 返回
  * groups[].models[]，含模型 id/name，无价格）。费率表据此对标现实可用模型——
@@ -431,6 +433,20 @@ export declare function applyPromo(entry: ModelEntry, nowMs: number): ModelEntry
  */
 export declare function catalogEntries(nowMs?: number): readonly ModelEntry[];
 /**
+ * Price one band's token usage in CNY. The stats `input` field is the TOTAL
+ * prompt tokens (cacheHit + cacheMiss), so billing splits it: the cache-hit
+ * share prices at the hit rate and the remaining share at the miss rate.
+ * Providers that report only disjoint buckets carry `cacheMiss` explicitly;
+ * otherwise the miss share is derived as `input - cacheHit`. Only USD-priced
+ * bands go through the exchange rate.
+ *
+ * 缓存写入单列（issue #123）：`cacheWrite` 是 `cacheMiss` 的子集，厂商对它
+ * 单独计价（`band.cacheWrite`，缺省按输入价）。拆分后普通未命中按
+ * `band.cacheMiss ?? band.input`、缓存写入按 `band.cacheWrite ?? band.input`
+ * ——`cacheWrite` 缺省时两者同价，与旧口径逐字一致。
+ */
+export declare function priceBandCost(band: PriceBand, buckets: TokenUsageBuckets, currency: 'CNY' | 'USD'): number;
+/**
  * Estimate the CNY cost of one model's token usage, mixing the peak and
  * off-peak bands by the given peak share (flat-priced models cost the same in
  * both bands).
@@ -446,6 +462,8 @@ export declare function catalogEntries(nowMs?: number): readonly ModelEntry[];
  * @returns the estimated cost in CNY.
  */
 export declare function computeCost(entry: ModelEntry, buckets: TokenUsageBuckets, peakShare?: number, nowMs?: number): number;
+/** 按事件时刻生效的峰谷档位判定（v1 规则切换分界与现行周末全谷口径一致）。 */
+export declare function effectiveTierAt(timeMs: number): PriceTierId;
 /**
  * 按调用时刻精确判定高峰/空闲档并计价（P0-1：替代固定比例混合）。时刻未知
  * （null/NaN，理论不发生在真实事件流）时回退 {@link DEFAULT_PEAK_SHARE} 混合，
@@ -500,6 +518,8 @@ export declare function convertUnitPrice(price: number, native: 'CNY' | 'USD', t
 /** 本地时区日期戳 `YYYY-MM-DD`（与服务端 aggregate.ts 的 dayStamp 同口径）；
  *  触发卡/热力图/Token 面板共用一个实现（此前三处各抄一份）。 */
 export declare function localDayStamp(time?: number): string;
+/** 取宿主本地日期戳内北京时间 `beijingHour`:00 的毫秒时间戳（无效日期返回 NaN）。 */
+export declare function dayProbeMs(day: string, beijingHour: number): number;
 /** Format a large token count with B/M/K suffix. */
 export declare function formatTokens(value: number): string;
 /** Format a percentage. */

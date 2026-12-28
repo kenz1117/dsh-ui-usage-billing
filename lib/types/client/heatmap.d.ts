@@ -16,8 +16,10 @@ import { type CostCurrency } from './pricing.ts';
 export interface HeatmapDay {
     /** ISO date `YYYY-MM-DD` (local calendar). */
     date: string;
-    /** Value to intensity-map (daily cost in CNY). */
+    /** Value to intensity-map (strictly real daily cost in CNY, or daily tokens). */
     value: number;
+    /** 套餐内折算当日金额（并列仅悬停展示，不改变热力图色阶与实付口径）。 */
+    planEquivalent?: number;
 }
 /**
  * Render the month or week-column heatmap.
@@ -32,13 +34,16 @@ export interface HeatmapDay {
  * @param props.unit - value metric: `cost` (default, money formatting) or
  *   `tokens` (compact token formatting).
  */
-export declare function UsageHeatmap({ days, currency, now, t, range, unit, language }: {
+export declare function UsageHeatmap({ days, currency, now, t, range, unit, language, planLabels }: {
     language?: 'en' | 'zh';
     days: readonly HeatmapDay[];
     currency: CostCurrency;
     now?: Date;
     range?: 'month' | 'half' | 'year';
     unit?: 'cost' | 'tokens';
+    planLabels: {
+        equivParen: string;
+    };
     t: (key: 'costAbbr' | 'noData' | 'heatmapLess' | 'heatmapMore') => string;
 }): React.ReactNode;
 //# sourceMappingURL=heatmap.d.ts.map

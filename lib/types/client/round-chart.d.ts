@@ -24,6 +24,10 @@ export interface RoundChartRow {
     cacheMiss: number;
     startedAt: number;
     endedAt?: number;
+    /** 订阅套餐折算金额（仅作并列视觉柱展示，不改动实付 `cost` 与异常检测）。 */
+    planEquivalent?: number;
+    /** 订阅通道桶 key。 */
+    planSite?: string;
 }
 /**
  * Render the per-turn cost bars.
@@ -32,10 +36,14 @@ export interface RoundChartRow {
  * @param props.currency - display currency for the amount labels.
  * @param props.t - locale function for the model label.
  */
-export declare function RoundCostChart({ rounds, flags, currency, t }: {
+export declare function RoundCostChart({ rounds, flags, currency, t, planLabels }: {
     rounds: readonly RoundChartRow[];
     flags: readonly AnomalyFlag[];
     currency: CostCurrency;
     t: (key: 'model' | 'costAbbr' | 'roundsUnit') => string;
+    planLabels: {
+        equivParen: string;
+        legend: string;
+    };
 }): React.ReactNode;
 //# sourceMappingURL=round-chart.d.ts.map

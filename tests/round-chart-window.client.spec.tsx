@@ -14,6 +14,7 @@ import { formatMoney } from '../src/client/pricing.ts'
 import { zh } from '../src/client/locales.ts'
 
 const t = (key: string): string => (zh as Record<string, string>)[key] ?? key
+const planLabels = { equivParen: '（套餐折算 {plan}）', legend: '虚顶浅蓝柱 = 套餐折算' }
 
 /** 构造 n 轮：按服务端口径（startedAt 倒序，最新在前）；费用随轮次递增。 */
 function makeRows(n: number): RoundChartRow[] {
@@ -32,7 +33,7 @@ function makeRows(n: number): RoundChartRow[] {
 
 function renderChart(rows: readonly RoundChartRow[]): HTMLElement {
   const { container } = render(
-    <RoundCostChart rounds={rows} flags={[]} currency="cny" t={t as never} />,
+    <RoundCostChart rounds={rows} flags={[]} currency="cny" t={t as never} planLabels={planLabels} />,
   )
   return container
 }

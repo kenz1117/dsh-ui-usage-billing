@@ -20,8 +20,10 @@ import { convertFromCny, formatMoney, formatTokens, localDayStamp, type CostCurr
 export interface HeatmapDay {
   /** ISO date `YYYY-MM-DD` (local calendar). */
   date: string
-  /** Value to intensity-map (daily cost in CNY). */
+  /** Value to intensity-map (strictly real daily cost in CNY, or daily tokens). */
   value: number
+  /** 套餐内折算当日金额（并列仅悬停展示，不改变热力图色阶与实付口径）。 */
+  planEquivalent?: number
 }
 
 /** A grid cell (placeholder = non-interactive gray slot, cross-month or future). */
@@ -30,6 +32,7 @@ interface Cell {
   /** Printed date number (previous/next-month days keep their own number). */
   dayNum: number
   value: number
+  planEquivalent?: number
   level: 0 | 1 | 2 | 3 | 4
   /** true = gray placeholder (leading previous month, future days, trailing next month). */
   placeholder: boolean
@@ -53,10 +56,10 @@ const dayStamp = (date: Date): string => localDayStamp(date.getTime())
  * reference activity map.
  */
 function buildMonthWeeks(days: readonly HeatmapDay[], now: Date): Cell[][] {
-  const byDate = new Map<string, number>()
-  for (const day of days) byDate.set(day.date, day.value)
+  const byDate = new Map<string, HeatmapDay>()
+  for (const day of days) byDate.set(day.date, day)
   let max = 0
-  for (const value of byDate.values()) if (value > max) max = value
+  for (const day of byDate.values()) if (day.value > max) max = day.value
 
   const year = now.getFullYear()
   const month = now.getMonth()
@@ -89,7 +92,8 @@ function buildMonthWeeks(days: readonly HeatmapDay[], now: Date): Cell[][] {
       }
       const date = new Date(year, month, dayNum)
       const iso = dayStamp(date)
-      const value = byDate.get(iso) ?? 0
+      const dayEntry = byDate.get(iso)
+      const value = dayEntry?.value ?? 0
       let level: 0 | 1 | 2 | 3 | 4 = 0
       if (value > 0 && max > 0) {
         const scaled = Math.ceil((value / max) * 4)
@@ -97,7 +101,14 @@ function buildMonthWeeks(days: readonly HeatmapDay[], now: Date): Cell[][] {
       }
       // 未来日期（> today）无花费，按灰色占位处理。
       const isFuture = dayNum > today
-      row.push({ date: iso, dayNum, value: isFuture ? 0 : value, level: isFuture ? 0 : level, placeholder: isFuture })
+      row.push({
+        date: iso,
+        dayNum,
+        value: isFuture ? 0 : value,
+        ...(!isFuture && dayEntry?.planEquivalent !== undefined ? { planEquivalent: dayEntry.planEquivalent } : {}),
+        level: isFuture ? 0 : level,
+        placeholder: isFuture,
+      })
     }
     weeks.push(row)
   }
@@ -112,10 +123,10 @@ function buildMonthWeeks(days: readonly HeatmapDay[], now: Date): Cell[][] {
  * with `weekCount = 26`.
  */
 function buildYearWeeks(days: readonly HeatmapDay[], now: Date, weekCount = 52): Cell[][] {
-  const byDate = new Map<string, number>()
-  for (const day of days) byDate.set(day.date, day.value)
+  const byDate = new Map<string, HeatmapDay>()
+  for (const day of days) byDate.set(day.date, day)
   let max = 0
-  for (const value of byDate.values()) if (value > max) max = value
+  for (const day of byDate.values()) if (day.value > max) max = day.value
 
   const today = dayStamp(now)
   const thisSunday = new Date(now)
@@ -132,13 +143,21 @@ function buildYearWeeks(days: readonly HeatmapDay[], now: Date, weekCount = 52):
       date.setDate(firstSunday.getDate() + week * 7 + dow)
       const iso = dayStamp(date)
       const future = iso > today
-      const value = future ? 0 : (byDate.get(iso) ?? 0)
+      const dayEntry = byDate.get(iso)
+      const value = future ? 0 : (dayEntry?.value ?? 0)
       let level: 0 | 1 | 2 | 3 | 4 = 0
       if (!future && value > 0 && max > 0) {
         const scaled = Math.ceil((value / max) * 4)
         level = (Math.min(4, Math.max(1, scaled)) as 1 | 2 | 3 | 4)
       }
-      row.push({ date: iso, dayNum: date.getDate(), value, level, placeholder: future })
+      row.push({
+        date: iso,
+        dayNum: date.getDate(),
+        value,
+        ...(!future && dayEntry?.planEquivalent !== undefined ? { planEquivalent: dayEntry.planEquivalent } : {}),
+        level,
+        placeholder: future,
+      })
     }
     weeks.push(row)
   }
@@ -158,10 +177,14 @@ function buildYearWeeks(days: readonly HeatmapDay[], now: Date, weekCount = 52):
  * @param props.unit - value metric: `cost` (default, money formatting) or
  *   `tokens` (compact token formatting).
  */
-export function UsageHeatmap({ days, currency, now, t, range = 'month', unit = 'cost', language = 'en' }: { language?: 'en' | 'zh'; days: readonly HeatmapDay[]; currency: CostCurrency; now?: Date; range?: 'month' | 'half' | 'year'; unit?: 'cost' | 'tokens'; t: (key: 'costAbbr' | 'noData' | 'heatmapLess' | 'heatmapMore') => string }): React.ReactNode {
+export function UsageHeatmap({ days, currency, now, t, range = 'month', unit = 'cost', language = 'en', planLabels }: { language?: 'en' | 'zh'; days: readonly HeatmapDay[]; currency: CostCurrency; now?: Date; range?: 'month' | 'half' | 'year'; unit?: 'cost' | 'tokens'; planLabels: { equivParen: string }; t: (key: 'costAbbr' | 'noData' | 'heatmapLess' | 'heatmapMore') => string }): React.ReactNode {
   const [hover, setHover] = useState<Cell | null>(null)
   const money = (cny: number): string => formatMoney(convertFromCny(cny, currency), currency)
   const fmt = (value: number): string => (unit === 'tokens' ? formatTokens(value) : money(value))
+  const fmtCell = (cell: Cell): string => {
+    if (unit !== 'cost' || cell.planEquivalent === undefined || cell.planEquivalent <= 0) return fmt(cell.value)
+    return `${money(cell.value)}${planLabels.equivParen.replace('{plan}', money(cell.planEquivalent))}`
+  }
   // monthWeeks 无条件计算，保证跨 range 切换时 hooks 顺序稳定。
   const monthWeeks = useMemo(() => buildMonthWeeks(days, now ?? new Date()), [days, now])
   /* v1.5：当日格子加描边。提前 dayStamp(now) 一次，渲染时字符串相等
@@ -216,8 +239,8 @@ export function UsageHeatmap({ days, currency, now, t, range = 'month', unit = '
                   data-level={cell.level}
                   data-today={cell.date === todayKey ? 'true' : undefined}
                   style={{ background: LEVEL_COLORS[cell.level] }}
-                  title={`${cell.date} · ${fmt(cell.value)}`}
-                  aria-label={`${cell.date}: ${fmt(cell.value)}`}
+                  title={`${cell.date} · ${fmtCell(cell)}`}
+                  aria-label={`${cell.date}: ${fmtCell(cell)}`}
                   /* 无 onClick 的纯展示格：移出 Tab 序列（半年/年视图 371 个格子，
                   否则逐格都是无操作停留点）；屏幕阅读器经 role=img 容器读汇总。 */
                   tabIndex={-1}
@@ -255,8 +278,8 @@ export function UsageHeatmap({ days, currency, now, t, range = 'month', unit = '
                 data-level={cell.level}
                 data-today={cell.date === todayKey ? 'true' : undefined}
                 style={{ background: LEVEL_COLORS[cell.level] }}
-                title={`${cell.date} · ${fmt(cell.value)}`}
-                aria-label={`${cell.date}: ${fmt(cell.value)}`}
+                title={`${cell.date} · ${fmtCell(cell)}`}
+                aria-label={`${cell.date}: ${fmtCell(cell)}`}
                 onMouseEnter={() => { setHover(cell) }}
                 onMouseLeave={() => { setHover(null) }}
                 onFocus={() => { setHover(cell) }}
@@ -276,7 +299,7 @@ export function UsageHeatmap({ days, currency, now, t, range = 'month', unit = '
         <span>{t('heatmapMore')}</span>
         {hover !== null && (
           <span className={css.heatmapHover} data-testid="heatmap-hover">
-            {hover.date} · {fmt(hover.value)}
+            {hover.date} · {fmtCell(hover)}
           </span>
         )}
       </div>

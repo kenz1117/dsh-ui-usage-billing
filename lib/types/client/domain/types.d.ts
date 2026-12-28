@@ -6,8 +6,8 @@
 import type { CatalogModel } from '../pricing.ts';
 import type { SearchCostFields } from '../../search-cost.ts';
 import type { ClientPerf } from '../PerfPanel.tsx';
-import type { HistoricalChannelStatus, ProviderBalance, SubscriptionQuota } from '../../pricing-shared.ts';
-export type { ProviderBalance, RelayQuota, SubscriptionQuota } from '../../pricing-shared.ts';
+import type { HistoricalChannelStatus, PlanTierTokens, ProviderBalance, SubscriptionQuota } from '../../pricing-shared.ts';
+export type { PlanBenchmarkId, PlanTierTokens, ProviderBalance, ProviderBenchmarkId, RelayQuota, SubscriptionQuota } from '../../pricing-shared.ts';
 /** Model-connectivity health reported by the host model directory probe. */
 export interface ModelHealth {
     /** Whether the probe completed (false while still loading). */
@@ -275,6 +275,8 @@ export interface UsageStats {
         planCalls?: number;
         /** Metered calls with an event-time price of zero. */
         zeroCostCalls?: number;
+        /** 订阅调用按实际时刻（峰/谷）拆分的 token 桶，供基准折算对照。 */
+        planTierTokens?: PlanTierTokens;
     }>>>;
     /**
      * 峰谷分桶（全量逐调用真实判档）：1.0.8 起服务端按调用时刻精确归桶，
@@ -306,6 +308,8 @@ export interface UsageStats {
         cost: number;
         startedAt: number;
         endedAt?: number;
+        /** 订阅通道桶 key（存在且 cost === 0 时代表订阅轮，供按基准折算）。 */
+        planSite?: string;
     }[];
     /** 工作区聚合（按 cwd 末级目录）；旧快照可能缺失。 */
     byWorkspace?: readonly {

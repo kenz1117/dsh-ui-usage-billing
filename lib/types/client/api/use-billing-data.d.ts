@@ -16,11 +16,15 @@ export declare function subscriptionsReading(signal: AbortSignal): Promise<{
     data: readonly import("../../pricing-shared.ts").SubscriptionQuota[];
     stale: boolean;
 }>;
-export declare function useBillingData(): {
+export declare function useBillingData(options?: {
+    includePlan?: boolean;
+}): {
     usage: Reading<UsageStats>;
     balance: Reading<import("./balance.ts").BalanceDocSlice>;
     subscriptions: Reading<readonly import("../../pricing-shared.ts").SubscriptionQuota[]>;
-    relay: Reading<readonly import("../../pricing-shared.ts").RelayQuota[]>;
+    relay: Reading<import("../../pricing-shared.ts").RelayResponse & {
+        stale: boolean;
+    }>;
     reloadStats: (force?: boolean) => void;
 };
 export {};

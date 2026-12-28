@@ -20,6 +20,8 @@ export type UsageStatsLoad = {
     reason: string;
     status?: number;
 };
-/** 取统计文档；失败时带原因（不再静默返回 null）。 */
-export declare function loadUsageStats(signal?: AbortSignal): Promise<UsageStatsLoad>;
+/** 取统计文档；失败时带原因（不再静默返回 null）。仅 `includePlan` 为真时请求 `plan=1` 携带订阅折算明细。 */
+export declare function loadUsageStats(signal?: AbortSignal, options?: {
+    includePlan?: boolean;
+}): Promise<UsageStatsLoad>;
 //# sourceMappingURL=usage-stats.d.ts.map

@@ -9,6 +9,7 @@
  * 的上下文（coding 场景通常在仪表盘看用量）。
  */
 import type { CostCurrency, UserPriceEntry } from './pricing.ts';
+import type { PlanBenchmarkId } from '../pricing-shared.ts';
 /** 设置命名空间 id（小写 kebab-case）。 */
 export declare const BILLING_SETTINGS_NAMESPACE = "ui-usage-billing";
 /** 该命名空间下用户可编辑的字段名。 */
@@ -358,4 +359,16 @@ export declare function loadQuickQueuePrefs(): QuickQueuePrefs;
  * `enabled`).
  */
 export declare function saveQuickQueuePrefs(patch: Partial<QuickQueuePrefs>): void;
+export declare const PLAN_BENCHMARK_IDS: readonly PlanBenchmarkId[];
+export interface PlanEstimatePrefs {
+    enabled: boolean;
+    benchmark: PlanBenchmarkId;
+    sites: readonly string[];
+}
+export declare const DEFAULT_PLAN_ESTIMATE_PREFS: PlanEstimatePrefs;
+export declare const PLAN_ESTIMATE_STORAGE_KEY = "dsh.ui-usage-billing.plan-estimate";
+export declare const PLAN_ESTIMATE_PREF_EVENT = "dsh.ui-usage-billing.plan-estimate-changed";
+export declare function loadPlanEstimatePrefs(): PlanEstimatePrefs;
+export declare function savePlanEstimatePrefs(prefs: PlanEstimatePrefs): void;
+export declare function subscribePlanEstimatePrefs(listener: () => void): () => void;
 //# sourceMappingURL=usage-billing-settings.d.ts.map

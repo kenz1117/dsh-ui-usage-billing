@@ -22,14 +22,18 @@ export interface TrendSeriesModel {
 export interface TrendPoint {
     /** ISO date `YYYY-MM-DD`. */
     date: string;
-    /** Total cost that day. */
+    /** Total cost that day (strictly real billed spend in CNY). */
     cost: number;
     /** API calls that day (total across models). */
     calls: number;
     /** Total tokens that day (input+output — stats.input already includes cache hit/miss); used by the `tokens` metric. */
     tokens?: number;
-    /** Per-model cost that day (stats key → CNY); absent entries plot zero. */
+    /** Per-model real cost that day (stats key → CNY); absent entries plot zero. */
     byModel?: Readonly<Record<string, number>>;
+    /** 并列展示的套餐内折算当日总金额（独立柱层与悬停行，不混入实付 `cost`）。 */
+    planEquivalent?: number;
+    /** 各模型当日套餐内折算金额，用于悬停明细独立列出。 */
+    planByModel?: Readonly<Record<string, number>>;
 }
 /** Metric rendered by the chart columns: daily cost (stacked by model) or total tokens. */
 export type TrendMetric = 'cost' | 'tokens';
@@ -40,7 +44,7 @@ export type TrendMetric = 'cost' | 'tokens';
  * @param props.currency - display currency for the cost labels.
  * @param props.metric - `cost` (stacked per-model CNY, default) or `tokens` (single-color total tokens).
  */
-export declare function TrendChart({ data, models, currency, metric, today, label, t }: {
+export declare function TrendChart({ data, models, currency, metric, today, label, t, planLabels }: {
     today?: string;
     label?: string;
     data: readonly TrendPoint[];
@@ -48,5 +52,9 @@ export declare function TrendChart({ data, models, currency, metric, today, labe
     currency?: CostCurrency;
     metric?: TrendMetric;
     t?: (key: 'trendEmpty' | 'trendTotal' | 'calls') => string;
+    planLabels: {
+        equivRow: string;
+        legend: string;
+    };
 }): React.ReactNode;
 //# sourceMappingURL=TrendChart.d.ts.map
