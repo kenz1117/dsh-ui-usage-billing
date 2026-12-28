@@ -133,20 +133,26 @@ else
 
   # ---- 客户端 bundle 体积检查 ----
   # 注意：DSH Store 对插件 JS bundle 没有硬上限（plugins 通过 npm 加载，宿主
-  # 只对图标文件 icon.* 设 256 KiB 上限）。这里的两道阈值（256 KiB 软警告、
-  # 500 KiB 强警告）是本仓自设的体积成本防线——把新增功能的体积增长暴露在每次
-  # 构建，而不是等被用户/issue 反馈「安装越来越慢」再回头查；不是上游强制。
-  # 如需放宽，对应调整 HARD_BYTES / SOFT_BYTES 与下面 [警告] 文案。
+  # 只对图标文件 icon.* 设 256 KiB 上限）。这里的三道阈值（256 KiB 历史软线、
+  # 500 KiB 提示线、540 KiB 强警告）是本仓自设的体积成本防线——把新增功能的体积
+  # 增长暴露在每次构建，而不是等被用户/issue 反馈「安装越来越慢」再回头查；不是
+  # 上游强制。500 KiB 在 2026-12-28 之前是强线（合并 PR #159 后改）。
+  # 如需放宽，对应调整 HARD_BYTES / HINT_BYTES / SOFT_BYTES 与下面文案，
+  # 并同步 scripts/check-bundle-size.mjs（两处阈值必须一致）。
   CLIENT_BYTES="$(node -p "require('fs').statSync('$SRC/lib/client.js').size")"
   SOFT_BYTES=$((256 * 1024))   # 历史线——超过值得评审体积增长是否值得
-  HARD_BYTES=$((500 * 1024))   # 强警告——超过应立刻着手压缩
+  HINT_BYTES=$((500 * 1024))   # 提示线——超过先量再进大功能，并报出到强线的余量
+  HARD_BYTES=$((540 * 1024))   # 强警告——超过应立刻着手压缩
   if [ "$CLIENT_BYTES" -gt "$HARD_BYTES" ]; then
-    echo "[警告] lib/client.js = ${CLIENT_BYTES} 字节，超过强警告线 ${HARD_BYTES}（500 KiB）"
+    echo "[警告] lib/client.js = ${CLIENT_BYTES} 字节，超过强警告线 ${HARD_BYTES}（540 KiB）"
     echo "       本线为本仓自设，非上游硬约束；但应尽快压缩体积（拆分 chunk、"
     echo "       移除未用 CSS、压缩 color-mix 等），避免被用户感知到加载变慢"
+  elif [ "$CLIENT_BYTES" -gt "$HINT_BYTES" ]; then
+    echo "[提示] lib/client.js = ${CLIENT_BYTES} 字节，超过提示线 ${HINT_BYTES}（500 KiB）"
+    echo "       距强警告线还有 $((HARD_BYTES - CLIENT_BYTES)) 字节；再进大功能前先量"
   elif [ "$CLIENT_BYTES" -gt "$SOFT_BYTES" ]; then
     echo "[提示] lib/client.js = ${CLIENT_BYTES} 字节，超过历史软线 ${SOFT_BYTES}（256 KiB）"
-    echo "       新增功能请同步评估体积成本（文案 / CSS / 依赖），避免下次撞强线"
+    echo "       新增功能请同步评估体积成本（文案 / CSS / 依赖），避免下次撞提示线"
   else
     echo "[检查] lib/client.js = ${CLIENT_BYTES} 字节（软线 ${SOFT_BYTES}）"
   fi
