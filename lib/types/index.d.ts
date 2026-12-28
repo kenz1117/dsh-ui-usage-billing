@@ -85,8 +85,10 @@ export declare function readRegisteredProviderIds(get: ((name: string) => unknow
  * 解析不到时按约定名找回。同时识别出已配置的订阅套餐（供面板只显示已识别的）。
  * @param settings - the settings service (reads the llm-pi-ai namespace).
  * @param credentials - the credentials service (resolves the env refs).
+ * @param arkCredentialRef - 火山方舟 Agent Plan 管控面凭据的引用名（插件配置
+ *  `volcArkCredentialRef`）；缺省不解析，订阅行按「未配置」处理、不发请求。
  */
-export declare function resolveSubscriptionKeys(settings: SettingsReader, credentials: CredentialProvider): Promise<{
+export declare function resolveSubscriptionKeys(settings: SettingsReader, credentials: CredentialProvider, arkCredentialRef?: string): Promise<{
     keys: SubscriptionKeys;
     identified: IdentifiedSubscriptionPlan[];
 }>;

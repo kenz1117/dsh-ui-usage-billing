@@ -131,6 +131,7 @@ export type UsageBillingKey =
   | 'subscriptionInvalid'
   | 'subscriptionRateLimited'
   | 'subscriptionSession'
+  | 'subscriptionDaily'
   | 'subscriptionWeekly'
   | 'subscriptionMonthly'
   | 'subscriptionBilling'
@@ -682,6 +683,7 @@ export const zh: Record<UsageBillingKey, string> = {
   'subscriptionInvalid': '响应异常',
   'subscriptionRateLimited': '触发限流',
   'subscriptionSession': '本次',
+  'subscriptionDaily': '今日',
   'subscriptionWeekly': '本周',
   'subscriptionMonthly': '本月',
   'subscriptionBilling': '计费周期',
@@ -1241,6 +1243,7 @@ export const en: Record<UsageBillingKey, string> = {
   'subscriptionInvalid': 'Bad response',
   'subscriptionRateLimited': 'Rate limited',
   'subscriptionSession': 'Current',
+  'subscriptionDaily': 'Today',
   'subscriptionWeekly': 'Weekly',
   'subscriptionMonthly': 'Monthly',
   'subscriptionBilling': 'Billing',

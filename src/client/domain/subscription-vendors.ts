@@ -36,6 +36,7 @@ export const SUBSCRIPTION_VENDORS: Readonly<Record<string, string>> = {
   'huawei-maas-token-plan': '华为云',
   'volcengine-agent-plan': '字节豆包',
   'ark-agent-plan': '字节豆包',
+  'arkcli-agent-plan': '字节豆包',
   'baidu-token-plan': '百度文心',
   'ernie-token-plan': '百度文心',
   'wenxin-token-plan': '百度文心',

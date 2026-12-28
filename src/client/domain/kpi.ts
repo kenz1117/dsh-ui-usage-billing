@@ -30,10 +30,11 @@ export function subscriptionStatusText(status: SubscriptionQuota['status'], t: (
   }
 }
 
-/** 订阅额度窗口的类型标签（本次 / 本周 / 本月 / 计费周期）。 */
+/** 订阅额度窗口的类型标签（本次 / 今日 / 本周 / 本月 / 计费周期）。 */
 export function subscriptionWindowLabel(kind: SubscriptionQuota['windows'][number]['kind'], t: (key: UsageBillingKey) => string): string {
   switch (kind) {
     case 'session': return t('subscriptionSession')
+    case 'daily': return t('subscriptionDaily')
     case 'weekly': return t('subscriptionWeekly')
     case 'monthly': return t('subscriptionMonthly')
     case 'billing': return t('subscriptionBilling')

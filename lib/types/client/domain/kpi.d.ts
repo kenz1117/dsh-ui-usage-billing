@@ -10,7 +10,7 @@ import type { UsageBillingKey } from '../locales.ts';
 export declare function providerDot(health: ModelHealth, provider: string): string | undefined;
 /** 订阅额度查询状态的文案（ok 时无需额外标注，返回空串）。 */
 export declare function subscriptionStatusText(status: SubscriptionQuota['status'], t: (key: UsageBillingKey) => string): string;
-/** 订阅额度窗口的类型标签（本次 / 本周 / 本月 / 计费周期）。 */
+/** 订阅额度窗口的类型标签（本次 / 今日 / 本周 / 本月 / 计费周期）。 */
 export declare function subscriptionWindowLabel(kind: SubscriptionQuota['windows'][number]['kind'], t: (key: UsageBillingKey) => string): string;
 /** 中转站程序类型的徽标文案（New API / Sub2API / 未识别）。 */
 export declare function relayKindText(kind: RelayQuota['kind'], t: (key: UsageBillingKey) => string): string;

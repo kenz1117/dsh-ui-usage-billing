@@ -334,4 +334,18 @@ describe('LiveCostChip quota tint stacks on the pill base class (告警态红底
     expect(chip.classList.contains(css.feeInlineAlert)).toBe(false)
     expect(chip.classList.contains(css.feeInlineError)).toBe(false)
   })
+
+  it('names a daily window 「今日」 in the low-quota chips (issue #165：与仪表盘订阅卡共用同一份窗口标签)', async () => {
+    localStorage.setItem(LIVE_COST_BAR_STORAGE_KEY, '{"show":true,"position":"below"}')
+    stubEndpoints([
+      { kind: 'daily', remainingPercent: 2 },
+      { kind: 'weekly', remainingPercent: 0 },
+    ])
+    const view = render(<LiveCostBar sessionId={sessionId} t={t} seat="below" />)
+    await waitFor(() => { expect(screen.getAllByTestId('billing-live-quota')).toHaveLength(2) })
+    // 剩余升序：本周 0% 在前、今日 2% 在后；日窗口不得落回「计费周期」。
+    expect(screen.getAllByTestId('billing-live-quota').map((el) => (el.textContent ?? '').replace(/\s+/g, ' ').trim()))
+      .toEqual(['MiniMax Token Plan（国内） 本周 0%', 'MiniMax Token Plan（国内） 今日 2%'])
+    view.unmount()
+  })
 })

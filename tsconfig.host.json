@@ -39,6 +39,7 @@
     "src/subscriptions.ts",
     "src/resilience.ts",
     "src/tc3.ts",
+    "src/volc-signature.ts",
     "src/relay.ts",
     "src/routes/notify-claim.ts",
     "src/routes/pricing.ts",

@@ -20,6 +20,7 @@ import type { SubscriptionPlanConfig, SubscriptionQuota, SubscriptionStatus, Sub
 import { firstResolvedRef, routeKeyRefCandidates } from './route-keys.ts'
 import { createCooldownGate, withRetry } from './resilience.ts'
 import { callTokenHub, firstEnabledTeamId, parseTencentCredential, pickRemainingQuota, pickTotalQuota } from './tc3.ts'
+import { callArkOpenApi, parseVolcCredential } from './volc-signature.ts'
 import { swallowed } from './silent.ts'
 
 /** 每平台熔断门：某个订阅适配器连续可重试失败（网络 / 5xx / 429）达阈值后
@@ -47,6 +48,9 @@ export interface SubscriptionKeys {
   commandcodeApiKey: string
   /** 腾讯云云 API 密钥对（`<SecretId>:<SecretKey>`，管控面用，非 TokenHub 推理 key）。 */
   tencentCloudApi: string
+  /** 火山方舟 Agent Plan 的访问控制凭据（`<AK>:<SK>`，STS 临时凭据再加 `:<SessionToken>`；
+   *  GetAFPUsage 管控面用，非推理 key；来自插件配置 `volcArkCredentialRef`，不绑定路由）。 */
+  volcArkCredential: string
   /** Z.ai 区域（global / bigmodel-cn）。 */
   zaiRegion: 'global' | 'bigmodel-cn'
 }
@@ -86,6 +90,7 @@ export const EMPTY_SUBSCRIPTION_KEYS: SubscriptionKeys = {
   anthropicApiKey: '',
   commandcodeApiKey: '',
   tencentCloudApi: '',
+  volcArkCredential: '',
   zaiRegion: 'global',
 }
 
@@ -200,6 +205,11 @@ const SUBSCRIPTION_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   // 只经 resolveSubscriptionKeys 的 Claude Code 登录态自动发现补入（自带 displayName）。
   'commandcode': 'CommandCode',
   'tencent-token-plan': '腾讯云 Token Plan',
+  // 火山方舟 Agent Plan（AFP 积分制，个人版）：几个路由 id 是同一套餐的不同写法
+  //（arkcli-agent-plan 是 issue #165 报告者在 llm-pi-ai 里的命名）。
+  'volcengine-agent-plan': '火山方舟 Agent Plan',
+  'ark-agent-plan': '火山方舟 Agent Plan',
+  'arkcli-agent-plan': '火山方舟 Agent Plan',
   // 订阅管理类插件（dsh-plugin-subscrip）注册的订阅直连通道：不经 llm-pi-ai
   // 路由表，provider id 即官方订阅名（issue #37，Grok = X Premium 订阅）。
   'grok': 'Grok（X Premium）',
@@ -235,6 +245,9 @@ const SUBSCRIPTION_ADAPTERS: Readonly<Record<string, {
   'anthropic': { collect: collectAnthropic },
   'commandcode': { collect: collectCommandCode },
   'tencent-token-plan': { collect: collectTencentTokenPlan },
+  'volcengine-agent-plan': { collect: collectArkAgentPlan },
+  'ark-agent-plan': { collect: collectArkAgentPlan },
+  'arkcli-agent-plan': { collect: collectArkAgentPlan },
 }
 
 /** 有额度适配器的 provider id 集合（识别用）。 */
@@ -304,6 +317,9 @@ function toIso(value: unknown): string | null {
 /** Map a fetch error to a stable status. */
 function statusOf(error: unknown): SubscriptionStatus {
   if (error instanceof Error) {
+    // OpenAPI 的业务错误可能随 HTTP 200 下发（没有 401/403 状态），靠调用方标注的
+    // `code: 'unauthorized'` 归类——否则签名错误会被显示成「服务不可用」。
+    if ((error as { code?: string }).code === 'unauthorized') return 'unauthorized'
     if (error.name === 'TimeoutError' || error.name === 'AbortError') return 'unavailable'
     const status = (error as { httpStatus?: number }).httpStatus
     if (status === 401 || status === 403) return 'unauthorized'
@@ -1007,6 +1023,104 @@ async function collectTencentTokenPlan(keys: SubscriptionKeys, _config: Subscrip
         }]
       : []
     return quota({ status: 'ok', windows, ...(plan !== undefined ? { plan } : {}) })
+  } catch (error) {
+    return quota({ status: statusOf(error) })
+  }
+}
+
+/** 火山方舟 Agent Plan 额度查询（OpenAPI `GetAFPUsage`）的接口版本。 */
+const ARK_AFP_USAGE_VERSION = '2024-01-01'
+
+/** GetAFPUsage 的窗口字段 → 订阅窗口种类（按「最新窗口在前」的展示顺序）。 */
+const ARK_AFP_WINDOWS: ReadonlyArray<readonly [field: string, kind: SubscriptionWindow['kind']]> = [
+  ['afpfivehour', 'session'],
+  ['afpdaily', 'daily'],
+  ['afpweekly', 'weekly'],
+  // 月窗口按订阅日锚定（报告者实测在每月 19 日 23:59:59 重置），是计费周期而非自然月。
+  ['afpmonthly', 'billing'],
+]
+
+/** 对象的键统一小写后的视图（上游字段名大小写漂移时不至于整卡落空）。 */
+function lowerKeys(value: unknown): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  if (value === null || typeof value !== 'object') return out
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) out[key.toLowerCase()] = entry
+  return out
+}
+
+/** 单个 AFP 窗口 → 订阅窗口：总额度取不到或不大于 0 时跳过（算不出百分比就不猜）。 */
+function arkAfpWindow(value: unknown, kind: SubscriptionWindow['kind']): SubscriptionWindow | null {
+  if (value === null || typeof value !== 'object') return null
+  const row = lowerKeys(value)
+  const quota = numberOrNull(row['quota'])
+  const used = numberOrNull(row['used'])
+  if (quota === null || quota <= 0 || used === null || used < 0) return null
+  const usedPercent = round1(clampPercent((used / quota) * 100) ?? 0)
+  // ResetTime 同样兼容数字字符串：先归一成数字再转 ISO（否则会被当日期文本解析失败）。
+  const resetMs = numberOrNull(row['resettime'])
+  const resetsAt = resetMs === null ? toIso(row['resettime']) : toIso(resetMs)
+  return {
+    kind,
+    usedPercent,
+    remainingPercent: round1(100 - usedPercent),
+    ...(resetsAt === null ? {} : { resetsAt }),
+    // AFP 带小数（实测 Used = 49783.058）；收到 1e-6 位，去掉浮点相减的尾噪。
+    remaining: Math.round(Math.max(0, quota - used) * 1e6) / 1e6,
+  }
+}
+
+/**
+ * 解析方舟 `GetAFPUsage` 的 `Result`（形状取自官方文档，并与 issue #165 报告者
+ * 的真实响应逐字段对过）：`PlanType` + 四个窗口 `AFPFiveHour` / `AFPDaily` /
+ * `AFPWeekly` / `AFPMonthly`，每窗口 `Quota` / `Used`（数字，单位 AFP）/ `ResetTime`
+ * （毫秒）。字段名按官方是 PascalCase，这里按小写比对——上游改大小写不至于整卡落空；
+ * 数值同时接受数字与数字字符串（文档写的是字符串，实测是数字）。导出供测试：纯函数。
+ * @param result - 响应 JSON 的 `Result` 对象。
+ * @returns 套餐档位（有则带）与窗口列表（最新窗口在前）。
+ */
+export function parseArkAfpUsage(result: unknown): { plan?: string; windows: SubscriptionWindow[] } {
+  if (result === null || typeof result !== 'object') return { windows: [] }
+  const lower = lowerKeys(result)
+  const planType = lower['plantype']
+  const plan = typeof planType === 'string' && planType.trim() !== '' ? planType.trim() : undefined
+  const windows = ARK_AFP_WINDOWS.flatMap(([field, kind]) => {
+    const window = arkAfpWindow(lower[field], kind)
+    return window === null ? [] : [window]
+  })
+  return { windows, ...(plan !== undefined ? { plan } : {}) }
+}
+
+/**
+ * 火山方舟 Agent Plan 订阅额度（issue #165）：OpenAPI `GetAFPUsage`，返回 5 小时 /
+ * 日 / 周 / 月四个 AFP 窗口。该接口**仅支持 Access Key 鉴权**，推理 API Key 不能
+ * 用，所以凭据不走路由 key，而是插件配置 `volcArkCredentialRef` 指向的引用
+ * （`<AK>:<SK>`，STS 临时凭据再加 `:<SessionToken>`）。**未配置不发任何请求**，
+ * 行显示「未配置」与配置方法。只适用于个人版 Agent Plan：企业席位走
+ * `GetSeatAFPUsage`、旧版 Token Plan 官方未说明适用性，都不在本适配器范围
+ *（对应的 token-plan 路由 id 不注册适配器，继续显示「额度接口未接入」）。
+ */
+async function collectArkAgentPlan(keys: SubscriptionKeys, config: SubscriptionPlanConfig, timeoutMs: number): Promise<SubscriptionQuota> {
+  const provider = config.provider
+  const displayName = SUBSCRIPTION_DISPLAY_NAMES[provider] ?? provider
+  // 配置提示：凭据形态是最常见的踩坑点（推理 key ≠ 访问控制密钥对）。
+  const hint = '凭据需为火山引擎访问控制密钥对（AK:SK，控制台「访问控制 → API 访问密钥」获取），仅个人版 Agent Plan 可用；GetAFPUsage 不接受推理 API Key'
+  const quota = (partial: Partial<SubscriptionQuota> & { status: SubscriptionQuota['status'] }): SubscriptionQuota => ({
+    provider,
+    displayName,
+    windows: [],
+    ...partial,
+  })
+  if (keys.volcArkCredential === '') return quota({ status: 'not-configured', hint })
+  const credential = parseVolcCredential(keys.volcArkCredential)
+  if (credential === undefined) return quota({ status: 'unauthorized', hint })
+  try {
+    const result = await callArkOpenApi(credential, 'GetAFPUsage', ARK_AFP_USAGE_VERSION, { timeoutMs })
+    const parsed = parseArkAfpUsage(result)
+    return quota({
+      status: parsed.windows.length > 0 ? 'ok' : 'invalid-response',
+      windows: parsed.windows,
+      ...(parsed.plan === undefined ? {} : { plan: parsed.plan }),
+    })
   } catch (error) {
     return quota({ status: statusOf(error) })
   }

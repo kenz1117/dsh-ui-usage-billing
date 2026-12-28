@@ -98,6 +98,7 @@ export const PLAN_KNOWLEDGE: Readonly<Record<string, PlanKnowledgeEntry>> = {
   'huawei-maas-token-plan': { type: 'code' },
   'volcengine-agent-plan': { type: 'code' },
   'ark-agent-plan': { type: 'code' },
+  'arkcli-agent-plan': { type: 'code' },
   'baidu-token-plan': { type: 'code' },
   'ernie-token-plan': { type: 'code' },
   'wenxin-token-plan': { type: 'code' },

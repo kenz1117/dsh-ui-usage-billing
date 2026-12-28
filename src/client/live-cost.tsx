@@ -38,6 +38,8 @@ import { loadSessionUsage } from './api/session-usage.ts'
 import { recostSliceCost, repriceTurnCost } from './domain/recost.ts'
 import type { SessionUsageSlice } from './domain/types.ts'
 import { bandStateOf } from './band-dot.ts'
+import { subscriptionWindowLabel } from './domain/kpi.ts'
+import type { SubscriptionQuota } from './domain/types.ts'
 import { loadPeakAlertConfig } from './peak-alert.ts'
 import {
   CURRENCY_PREF_EVENT,
@@ -229,14 +231,10 @@ async function loadLiveStats(signal: AbortSignal) {
   return { data, stale: !!(doc.staleSnapshot || doc.sessionListError) }
 }
 
-/** 额度窗口类型 → 文案 key（本次 / 本周 / 本月 / 计费周期）。 */
-function windowLabelKey(kind: string): UsageBillingKey {
-  switch (kind) {
-    case 'session': return 'subscriptionSession'
-    case 'weekly': return 'subscriptionWeekly'
-    case 'monthly': return 'subscriptionMonthly'
-    default: return 'subscriptionBilling'
-  }
+/** 额度提示上的窗口名（本次 / 今日 / 本周 / 本月 / 计费周期）：与仪表盘订阅卡共用一份映射，不另写一套。 */
+function chipLabel(chip: { kind: string }, t: (key: UsageBillingKey) => string): string {
+  // 线上的 kind 未收窄；未知种类由 subscriptionWindowLabel 兜底成「计费周期」。
+  return subscriptionWindowLabel(chip.kind as SubscriptionQuota['windows'][number]['kind'], t)
 }
 
 /** 胶囊位置偏好（设置 Tab 三选）。 */
@@ -524,7 +522,7 @@ export function LiveCostBar({ sessionId, t, seat, session }: LiveCostBarProps): 
         <span key={`${chip.name}:${chip.kind}`}>
           <span className={css.feeSep} aria-hidden="true">·</span>
           <span className={chip.pct <= 10 ? css.feeChipError : css.feeChipAlert} data-testid="billing-live-quota">
-            {chip.name} {t(windowLabelKey(chip.kind))} {chip.pct}%
+            {chip.name} {chipLabel(chip, t)} {chip.pct}%
           </span>
         </span>
       ))}
@@ -569,7 +567,7 @@ export function LiveCostChip({ sessionId, t }: LiveCostChipProps): React.ReactNo
       `${t('liveTurn')} ${money(turnCost)}`, `${t('liveSession')} ${money(sessionCost)}`,
     ]),
     ...(subCost > 0 ? [t('liveSessionSub').replace('{cost}', money(subCost))] : []),
-    ...chips.map(chip => `${chip.name} ${t(windowLabelKey(chip.kind))} ${chip.pct}%`),
+    ...chips.map(chip => `${chip.name} ${chipLabel(chip, t)} ${chip.pct}%`),
   ].join(' · ')
   return (
     // portal：宿主 conversation.input.right 槽位契约明写「fixed 浮层必须 portal 到

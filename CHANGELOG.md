@@ -11,6 +11,12 @@
 ### Unreleased
 
 - **新增：中转站额度排除项的只读清单（issue #152）**。「设置 → 高级」新增「不探测余额的站点」卡片，列出 `relayQuotaExclusions` 的每一条与它命中的路由数；没有命中任何路由的条目标明「未命中任何路由」，并给出核对办法（填协议 + 主机 + 端口形式的 origin）。清单只读，排除项仍写在插件配置里；未配置时不显示，界面与此前一致。
+- **新增：火山方舟 Agent Plan 额度适配（issue #165）**。识别到 `volcengine-agent-plan` / `ark-agent-plan` / `arkcli-agent-plan` 路由时（三个 id 是同一套餐的不同写法，按显式清单识别、不按后缀猜厂商），通过方舟 OpenAPI `GetAFPUsage` 查询 5 小时 / 日 / 周 / 月四个窗口的剩余额度与重置时间（月窗口按订阅日锚定的「计费周期」展示，不按自然月）。
+  - 该接口**只认火山引擎访问控制密钥对，不接受方舟推理 API Key**，所以不能复用路由的 key：在插件配置里加 `volcArkCredentialRef`，指向一条值为 `<AK>:<SK>` 的凭据（STS 临时凭据写 `<AK>:<SK>:<SessionToken>`，令牌计入签名）。没配、配了空串或引用解析不到时保持「未配置」，不发任何请求，界面不显示该行。
+  - 请求固定发往火山引擎官方 OpenAPI 地址 `ark.cn-beijing.volcengineapi.com`，不跟随推理路由的 `baseURL`。旧的 Token Plan 路由（`ark-token-plan` 等）不注册适配器，仍显示「额度接口未接入」。
+  - 验证边界：签名（火山 Signature V4）用官方文档的两个完整示例做了逐字节比对；对线上端点只用一组**假凭据**打过一次——网关返回 HTTP 401 + `InvalidAccessKey`，并回显 `Action: GetAFPUsage / Version: 2024-01-01 / Service: ark / Region: cn-beijing`，说明请求形状正确、错误在凭据。**成功响应还没有用真实凭据验证过**（隔离宿主里的全链路用本地假端点走，响应取报告者贴出的真实数据）。
+  - 路由 id 是显式清单：服务端的适配器与显示名、客户端的厂商归组（「字节豆包」）与套餐类型（订阅制）四处都要登记，由一条跨表一致性用例钉住。官方 `dsh-volcengine-plugin` 自己注册的通道（provider `volcengine`，按插件配置切换 PayGo / Agent Plan / Coding Plan）不在 llm-pi-ai 设置里，本适配器读不到，未覆盖。
+  - 顺带：仪表盘订阅卡与输入框代费条的额度提示此前各维护一份窗口名文案表，现在合并为一份，新增的「今日」窗口不会漏改一处（`lib/client.js` 因此 −66 字节）。
 
 ### v1.8.17-alpha.1（2026-12-27）
 

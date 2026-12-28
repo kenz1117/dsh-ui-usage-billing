@@ -125,5 +125,13 @@ export interface UsageBillingConfig {
      * 180 000；0 = 旧行为（随到随折，首屏轮询即触发全量折叠）。
      */
     replayDelayMs?: number;
+    /**
+     * 火山方舟 Agent Plan 额度查询（OpenAPI `GetAFPUsage`，issue #165）用的**凭据引用名**：
+     * 指向火山引擎访问控制密钥对 `<AK>:<SK>`（STS 临时凭据再追加 `:<SessionToken>`），
+     * 经宿主凭据服务解析（环境变量或凭据库）。该接口仅支持 Access Key 鉴权，推理
+     * API Key 不能用，所以不走路由 key。**缺省不查询**：识别到的方舟 Agent Plan 行
+     * 显示「未配置」与配置方法，不发任何请求。仅个人版 Agent Plan 适用。
+     */
+    volcArkCredentialRef?: string;
 }
 //# sourceMappingURL=config.d.ts.map

@@ -36,6 +36,9 @@ export interface SubscriptionKeys {
     commandcodeApiKey: string;
     /** 腾讯云云 API 密钥对（`<SecretId>:<SecretKey>`，管控面用，非 TokenHub 推理 key）。 */
     tencentCloudApi: string;
+    /** 火山方舟 Agent Plan 的访问控制凭据（`<AK>:<SK>`，STS 临时凭据再加 `:<SessionToken>`；
+     *  GetAFPUsage 管控面用，非推理 key；来自插件配置 `volcArkCredentialRef`，不绑定路由）。 */
+    volcArkCredential: string;
     /** Z.ai 区域（global / bigmodel-cn）。 */
     zaiRegion: 'global' | 'bigmodel-cn';
 }
@@ -150,6 +153,19 @@ export declare function parseAnthropicUsage(body: unknown): SubscriptionWindow[]
  * @returns 窗口列表（5 小时 → session、周 → weekly）；无可用窗口时为 []。
  */
 export declare function parseCommandCodeCredits(body: unknown): SubscriptionWindow[];
+/**
+ * 解析方舟 `GetAFPUsage` 的 `Result`（形状取自官方文档，并与 issue #165 报告者
+ * 的真实响应逐字段对过）：`PlanType` + 四个窗口 `AFPFiveHour` / `AFPDaily` /
+ * `AFPWeekly` / `AFPMonthly`，每窗口 `Quota` / `Used`（数字，单位 AFP）/ `ResetTime`
+ * （毫秒）。字段名按官方是 PascalCase，这里按小写比对——上游改大小写不至于整卡落空；
+ * 数值同时接受数字与数字字符串（文档写的是字符串，实测是数字）。导出供测试：纯函数。
+ * @param result - 响应 JSON 的 `Result` 对象。
+ * @returns 套餐档位（有则带）与窗口列表（最新窗口在前）。
+ */
+export declare function parseArkAfpUsage(result: unknown): {
+    plan?: string;
+    windows: SubscriptionWindow[];
+};
 /**
  * Collect quota for the given plans concurrently (adapter-backed plans only;
  * identified plans without an adapter are surfaced by the caller as "no

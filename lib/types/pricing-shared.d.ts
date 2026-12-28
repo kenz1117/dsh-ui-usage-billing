@@ -186,9 +186,13 @@ export interface ReconcileNotice {
 }
 /** Quota query result status; the dashboard maps each to a row state. */
 export type SubscriptionStatus = 'ok' | 'not-configured' | 'unauthorized' | 'rate-limited' | 'unavailable' | 'invalid-response';
-/** One quota window (session / weekly / monthly / billing). */
+/** One quota window (session / daily / weekly / monthly / billing). */
 export interface SubscriptionWindow {
-    kind: 'session' | 'weekly' | 'monthly' | 'billing';
+    /**
+     * `session` = 短滚动窗（如 5 小时）；`daily` = 自然日；`weekly` = 自然周；
+     * `monthly` = 自然月；`billing` = 按订阅日锚定的计费周期。
+     */
+    kind: 'session' | 'daily' | 'weekly' | 'monthly' | 'billing';
     /** Used share in percent (0–100, one decimal). */
     usedPercent: number;
     /** Remaining share in percent (0–100, one decimal). */

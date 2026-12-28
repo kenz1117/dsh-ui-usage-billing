@@ -104,7 +104,7 @@
 
 ## 🔌 订阅与余额
 
-- **订阅额度**：自动识别 Kimi、Z.ai、OpenCode Go、MiniMax、Claude、CommandCode 等通道，展示剩余额度与重置时间；订阅模型费用记 0。
+- **订阅额度**：自动识别 Kimi、Z.ai、OpenCode Go、MiniMax、Claude、CommandCode、火山方舟 Agent Plan 等通道，展示剩余额度与重置时间；订阅模型费用记 0。
 - **官方余额**：覆盖 DeepSeek、Kimi、阶跃星辰、硅基流动、xAI、智谱 GLM、腾讯云 TokenHub，并按近 7 天消耗估算可用天数。DeepSeek 开放平台余额通过 API Key 查询。登录钱包是可选服务适配：仅当宿主注入 `deepseekAccount` 且界面提供版本、语言与时区时才查询，与 API Key 钱包分别展示。宿主启动信息可省略 `release`；缺少元数据或服务时会显示原因。此路径经桩服务验证；宿主 `0.2.3-alpha.3` 已提供该服务——未登录时该行显示「未登录」而不是 0，真实登录账号的余额读取仍待实机验收。余额差对账仅比较同一开放平台人民币钱包、同一基准之后可归属的费用；同时登录时，仅当官方 API 站点由该路由独占且没有无法区分的直连费用时才对账。来源切换、钱包不可用或费用混合无法分辨时重置基准。宿主内置的 DeepSeek 通道（`deepseek-official`）计入平台 API Key 钱包的对账；多只 API Key 钱包各自保存基准。
 - **中转与对账**：同站多 key 合并，识别 New API / Sub2API 滚动额度；自定义端点与官方余额差可和本地账本交叉验证。
 
@@ -287,6 +287,7 @@ cost（CNY）= (missInput × p_input + cacheWrite × p_cacheWrite + cacheHit × 
 | `searchCallEstimateCny` | `0.02`                               | 联网搜索请求（`web/deepseek-search-llm-request`，日志无用量事件）的单次费用估算（人民币元）；设 0 关闭估算（调用仍计数、不计费）                            |
 | `trustedHosts`          | 未设置                                  | 反向代理场景下允许通过 Host 头校验的额外主机名（如 `['llm.example.com']`）；**缺省空 = 与历史版本行为完全一致**。仅在 peer socket 回环校验通过后才参考，只放宽「纵深防御」的第二层；精确主机名匹配（忽略大小写与端口），无后缀 / 通配符语义 |
 | `relayQuotaExclusions`  | 未设置                                  | 中转站额度探测的排除项（issue #152）：每项可写**路由名**（如 `nas`）或 **origin**（如 `http://192.168.1.10:8080`），命中的路由**完全不发探测请求**，也不在「中转站额度」面板里占位。用于只实现 OpenAI 兼容接口、没有余额/额度端点的自建网关——探测必然 404，会持续污染网关日志与错误率告警。地址与路由的 `baseURL` 做同一种归一：把面板里看到的 `http://192.168.1.10:8080/v1` 原样粘进来也命中；**精确匹配**（忽略大小写与路径），不支持通配或后缀，端口或协议不同即不同 origin。**缺省空 = 与历史版本行为完全一致**。配置后可在「设置 → 高级 → 不探测余额的站点」查看每条排除项命中的路由数（只读清单） |
+| `volcArkCredentialRef` | 未设置                                  | 火山方舟 Agent Plan 额度查询的凭据引用名（issue #165）：指向一条凭据，值为火山引擎访问控制密钥对 `<AK>:<SK>`（STS 临时凭据写 `<AK>:<SK>:<SessionToken>`）。Agent Plan 的额度接口（OpenAPI `GetAFPUsage`）只认访问控制密钥，**不接受方舟推理 API Key**，所以不能复用路由的 key。识别到 `volcengine-agent-plan` / `ark-agent-plan` / `arkcli-agent-plan` 路由且配了本项才查询；没配时该行按「未配置」处理、不发请求。请求固定发往火山引擎官方 OpenAPI 地址，不跟随推理路由的 `baseURL` |
 
 ## 🛠 开发
 

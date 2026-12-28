@@ -555,14 +555,23 @@ function refResolver(credentials: CredentialProvider): (name: string) => Promise
  * 解析不到时按约定名找回。同时识别出已配置的订阅套餐（供面板只显示已识别的）。
  * @param settings - the settings service (reads the llm-pi-ai namespace).
  * @param credentials - the credentials service (resolves the env refs).
+ * @param arkCredentialRef - 火山方舟 Agent Plan 管控面凭据的引用名（插件配置
+ *  `volcArkCredentialRef`）；缺省不解析，订阅行按「未配置」处理、不发请求。
  */
 export async function resolveSubscriptionKeys(
   settings: SettingsReader,
   credentials: CredentialProvider,
+  arkCredentialRef?: string,
 ): Promise<{ keys: SubscriptionKeys; identified: IdentifiedSubscriptionPlan[] }> {
   const providers = await readPiAiProviders(settings)
   const resolve = refResolver(credentials)
   const { keys, keyConfigured } = await resolveSubscriptionAccess(providers, resolve)
+  // 火山方舟 Agent Plan 的管控面凭据不绑定路由（GetAFPUsage 只认 Access Key，
+  // 推理 key 用不了）：只从插件配置指定的引用解析，引用为空或解析不到都保持未配置。
+  if (typeof arkCredentialRef === 'string' && arkCredentialRef.trim() !== '') {
+    const credential = await resolve(arkCredentialRef.trim())
+    if (credential !== undefined) keys.volcArkCredential = credential
+  }
   // zai-coding-cn 是智谱国内域：CN key 在手即跟随 bigmodel-cn。只影响未显式
   // 声明 region 的声明式 plan 配置——identify 出的两条 Z.ai 路由各带固定区域。
   if (keys.zaiCnApiKey !== '') keys.zaiRegion = 'bigmodel-cn'
@@ -1379,7 +1388,7 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
   const refreshQuotas = async (): Promise<void> => {
     // 每轮配额刷新同步重分类 MiniMax 路由（key 换了 / 新配了路由即时跟上豁免口径）。
     await refreshMiniMaxPlanRoutes()
-    const { keys, identified } = await resolveSubscriptionKeys(ctx.settings, ctx.credentials)
+    const { keys, identified } = await resolveSubscriptionKeys(ctx.settings, ctx.credentials, config.volcArkCredentialRef)
     // 让 llm-pi-ai 的 baseURL 可覆盖订阅查询的 region 默认值（如 MiniMax 国际版需
     // `api.minimax.io`、或自配中转/staging）：带 baseURL 的 plan 会在各 adapter 里
     // 优先于内置 region 默认。readPiAiProviders 只取 baseURL/apiKeyEnv/displayName。

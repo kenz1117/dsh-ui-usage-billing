@@ -6,7 +6,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { classifyMiniMaxPlanRoutes, collectSubscriptions, EMPTY_SUBSCRIPTION_KEYS, identifySubscriptionPlans, isMiniMaxProviderId, parseAnthropicUsage, parseCommandCodeCredits, parseMiniMaxRemains, parseOpenCodeAuthDocument, parseOpenRouterCredits, resolveSubscriptionAccess } from '../src/subscriptions.ts'
+import { classifyMiniMaxPlanRoutes, collectSubscriptions, EMPTY_SUBSCRIPTION_KEYS, identifySubscriptionPlans, isMiniMaxProviderId, parseAnthropicUsage, parseArkAfpUsage, parseCommandCodeCredits, parseMiniMaxRemains, parseOpenCodeAuthDocument, parseOpenRouterCredits, resolveSubscriptionAccess } from '../src/subscriptions.ts'
 import { routeKeyRefCandidates } from '../src/route-keys.ts'
 
 /** A stubbed fetch answering one JSON body with the given status. */
@@ -974,5 +974,161 @@ describe('MiniMax plan classification by key prefix (订阅豁免按 key 而非�
       }),
     )
     expect(classified.get('minimax-cn')).toBe(false)
+  })
+})
+
+/**
+ * issue #165 报告者提供的真实响应（RequestId / SubscribeTime 已打码，数字原样）：
+ * 个人版 Agent Plan medium 档，与 arkcli 快照相隔不到一分钟、四个窗口逐项对上。
+ * Quota / Used 是数字（Used 可带小数），ResetTime 是毫秒。
+ */
+const ARK_REAL_RESPONSE = {
+  ResponseMetadata: { Action: 'GetAFPUsage', Region: 'cn-beijing', RequestId: 'masked', Service: 'ark', Version: '2024-01-01' },
+  Result: {
+    AFPDaily: { Quota: 50000, ResetTime: 1798387200000, SubscribeTime: 1798000000000, Used: 115 },
+    AFPFiveHour: { Quota: 10000, ResetTime: 1798397618000, SubscribeTime: 1798000000000, Used: 0 },
+    AFPMonthly: { Quota: 100000, ResetTime: 1800374399000, SubscribeTime: 1798000000000, Used: 49783.058 },
+    AFPWeekly: { Quota: 35000, ResetTime: 1798387200000, SubscribeTime: 1798000000000, Used: 35000 },
+    PlanType: 'medium',
+  },
+}
+
+describe('volcengine Agent Plan adapter (GetAFPUsage, issue #165)', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('identifies every Agent Plan route id with an adapter and a display name (explicit set, not a suffix rule)', () => {
+    const identified = identifySubscriptionPlans({
+      'volcengine-agent-plan': { apiKeyEnv: 'ARK_AGENT_PLAN_API_KEY' },
+      'ark-agent-plan': { hasModels: true },
+      // issue #165 报告者的 llm-pi-ai 路由名。
+      'arkcli-agent-plan': { refResolved: true },
+      // 旧版 Token Plan 的路由 id 不在适配器范围：官方没说 GetAFPUsage 适用，继续「额度接口未接入」。
+      'ark-token-plan': { hasModels: true },
+      // 带 agent-plan 后缀的其它路由只按订阅识别，不挂方舟适配器（不猜厂商）。
+      'my-agent-plan': { hasModels: true },
+    })
+    expect(identified.map(plan => [plan.provider, plan.adapter, plan.displayName])).toEqual([
+      ['volcengine-agent-plan', true, '火山方舟 Agent Plan'],
+      ['ark-agent-plan', true, '火山方舟 Agent Plan'],
+      ['arkcli-agent-plan', true, '火山方舟 Agent Plan'],
+      ['ark-token-plan', false, '火山方舟 Token Plan'],
+      ['my-agent-plan', false, 'my-agent-plan'],
+    ])
+  })
+
+  it('stays not-configured with a credential hint and sends nothing when no credential is set', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const quotas = await collectSubscriptions(
+      { ...EMPTY_SUBSCRIPTION_KEYS },
+      [{ provider: 'volcengine-agent-plan' }, { provider: 'ark-agent-plan' }, { provider: 'arkcli-agent-plan' }],
+    )
+    expect(quotas.map(row => row.status)).toEqual(['not-configured', 'not-configured', 'not-configured'])
+    expect(quotas[0]?.hint).toContain('AK:SK')
+    expect(quotas[0]?.hint).toContain('推理 API Key')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('treats an inference key (no colon) as unauthorized without a network call', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const quotas = await collectSubscriptions(
+      { ...EMPTY_SUBSCRIPTION_KEYS, volcArkCredential: 'uuid-style-ark-inference-key' },
+      [{ provider: 'volcengine-agent-plan' }],
+    )
+    expect(quotas[0]).toMatchObject({ status: 'unauthorized' })
+    expect(quotas[0]?.hint).toContain('AK:SK')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('queries GetAFPUsage with a signed request and maps the four AFP windows', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ARK_REAL_RESPONSE }))
+    vi.stubGlobal('fetch', fetchMock)
+    const quotas = await collectSubscriptions(
+      { ...EMPTY_SUBSCRIPTION_KEYS, volcArkCredential: 'AKLTexample:c2VjcmV0' },
+      [{ provider: 'volcengine-agent-plan' }],
+    )
+    expect(quotas[0]).toMatchObject({ provider: 'volcengine-agent-plan', status: 'ok', plan: 'medium' })
+    // 5 小时 → session、日 → daily、周 → weekly、月 → billing（按订阅日锚定的计费周期）。
+    expect(quotas[0]?.windows).toEqual([
+      { kind: 'session', usedPercent: 0, remainingPercent: 100, resetsAt: '2026-12-27T18:53:38.000Z', remaining: 10000 },
+      { kind: 'daily', usedPercent: 0.2, remainingPercent: 99.8, resetsAt: '2026-12-27T16:00:00.000Z', remaining: 49885 },
+      { kind: 'weekly', usedPercent: 100, remainingPercent: 0, resetsAt: '2026-12-27T16:00:00.000Z', remaining: 0 },
+      { kind: 'billing', usedPercent: 49.8, remainingPercent: 50.2, resetsAt: '2027-01-19T15:59:59.000Z', remaining: 50216.942 },
+    ])
+    // 请求形状：POST，Action / Version 在查询串，签名头是 V4 形态且带 AK。
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0]! as [string, RequestInit]
+    expect(url).toBe('https://ark.cn-beijing.volcengineapi.com/?Action=GetAFPUsage&Version=2024-01-01')
+    expect(init.method).toBe('POST')
+    expect(init.body).toBe('')
+    const authorization = new Headers(init.headers).get('authorization') ?? ''
+    expect(authorization).toMatch(/^HMAC-SHA256 Credential=AKLTexample\/\d{8}\/cn-beijing\/ark\/request, SignedHeaders=host;x-date, Signature=[0-9a-f]{64}$/)
+  })
+
+  it('includes the STS token header when the credential carries a session token', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ARK_REAL_RESPONSE }))
+    vi.stubGlobal('fetch', fetchMock)
+    await collectSubscriptions(
+      { ...EMPTY_SUBSCRIPTION_KEYS, volcArkCredential: 'AKLTexample:c2VjcmV0:STS-token==' },
+      [{ provider: 'ark-agent-plan' }],
+    )
+    const [, init] = fetchMock.mock.calls[0]! as [string, RequestInit]
+    const headers = new Headers(init.headers)
+    expect(headers.get('x-security-token')).toBe('STS-token==')
+    expect(headers.get('authorization')).toMatch(/SignedHeaders=host;x-date;x-security-token, Signature=[0-9a-f]{64}$/)
+  })
+
+  it('maps a signature failure delivered with HTTP 200 to unauthorized', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ ResponseMetadata: { RequestId: 'r', Error: { Code: 'AuthFailure.SignatureFailure', Message: 'bad' } } }),
+    })))
+    const quotas = await collectSubscriptions(
+      { ...EMPTY_SUBSCRIPTION_KEYS, volcArkCredential: 'AKLTexample:wrong' },
+      [{ provider: 'volcengine-agent-plan' }],
+    )
+    expect(quotas[0]).toMatchObject({ status: 'unauthorized', windows: [] })
+  })
+
+  it('reports invalid-response when the result carries no usable window', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ Result: { PlanType: 'medium' } }) })))
+    const quotas = await collectSubscriptions(
+      { ...EMPTY_SUBSCRIPTION_KEYS, volcArkCredential: 'AKLTexample:c2VjcmV0' },
+      [{ provider: 'volcengine-agent-plan' }],
+    )
+    expect(quotas[0]).toMatchObject({ status: 'invalid-response', windows: [] })
+  })
+})
+
+describe('parseArkAfpUsage', () => {
+  it('skips windows whose quota is missing, zero or malformed (never guesses a total)', () => {
+    expect(parseArkAfpUsage({
+      PlanType: 'medium',
+      AFPFiveHour: { Quota: 0, Used: 10, ResetTime: 1798397618000 },
+      AFPDaily: { Used: 10 },
+      AFPWeekly: { Quota: 'abc', Used: 10 },
+      AFPMonthly: { Quota: 100000, Used: -1 },
+    })).toEqual({ windows: [], plan: 'medium' })
+  })
+
+  it('accepts numeric strings and lowercase field names (docs say strings; the live API returns numbers)', () => {
+    expect(parseArkAfpUsage({
+      plantype: 'large',
+      afpfivehour: { quota: '10000', used: '2500.5', resettime: '1798397618000' },
+    })).toEqual({
+      plan: 'large',
+      windows: [{ kind: 'session', usedPercent: 25, remainingPercent: 75, resetsAt: '2026-12-27T18:53:38.000Z', remaining: 7499.5 }],
+    })
+  })
+
+  it('keeps a window without ResetTime and clamps overage at 100 percent used', () => {
+    expect(parseArkAfpUsage({ AFPWeekly: { Quota: 100, Used: 120 } })).toEqual({
+      windows: [{ kind: 'weekly', usedPercent: 100, remainingPercent: 0, remaining: 0 }],
+    })
+    // 套餐档位为空串或非字符串时不带 plan。
+    expect(parseArkAfpUsage({ PlanType: '', AFPWeekly: { Quota: 100, Used: 1 } })).not.toHaveProperty('plan')
+    expect(parseArkAfpUsage(null)).toEqual({ windows: [] })
   })
 })
