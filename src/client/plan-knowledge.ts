@@ -129,6 +129,8 @@ export const PLAN_PROVIDER_ALIASES: Readonly<Record<string, string>> = {
   'xiaomi': 'xiaomi-token-plan-cn',
   // opencode
   'opencode': 'opencode-go',
+  // 第三方插件 dsh-opencode-go 注册的 OpenCode Go 订阅直连（issue #171）。
+  'dsh-opencode-go': 'opencode-go',
 }
 
 /** 归一化订阅 provider id：别名命中则映射到规范键，否则原样返回。 */

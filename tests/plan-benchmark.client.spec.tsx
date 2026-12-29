@@ -304,18 +304,74 @@ describe('UsageBilling subscription benchmark component behavior', () => {
     const cellOfficial = await readOpenCodeSubCell()
     expect(cellOfficial).toContain('≈')
 
-    // 设置 Tab：验证中性名称（B2.1）、价源说明（B2.2）、不可用标注与 cache_read 估算提示（B2.3）
+    // 设置 Tab：验证名称写明是哪套价目（B2.1 + issue #171 建议②）、价源说明（B2.2）、不可用标注与 cache_read 估算提示（B2.3）
     fireEvent.click(getByTestId('billing-tab-settings'))
     await waitFor(() => {
-      expect(getByTestId('billing-plan-benchmark-opencode-go').textContent).toBe('OpenCode Go')
+      expect(getByTestId('billing-plan-benchmark-opencode-go').textContent).toBe('OpenCode Go（订阅价目）')
       expect(getByTestId('billing-plan-source-note')).toBeTruthy()
       expect(getByTestId('billing-plan-compare-opencode-unavail').textContent).toBe('基准价暂不可用')
     })
+    // 对比卡同样写明价目，且选择器与对比卡都带「适用对象」悬浮说明（issue #171 建议②）。
+    expect(getByTestId('billing-plan-compare-opencode-go').querySelector('b')?.textContent).toBe('OpenCode Go（订阅价目）')
+    expect(getByTestId('billing-plan-compare-opencode').querySelector('b')?.textContent).toBe('OpenCode 按量（API 价目）')
+    expect(getByTestId('billing-plan-benchmark-opencode-go').getAttribute('title')).toBe(t('planBenchmarkOpencodeGoDesc'))
+    expect(getByTestId('billing-plan-compare-opencode-go').getAttribute('title')).toBe(t('planBenchmarkOpencodeGoDesc'))
+    // 今日有已识别的订阅调用（direct:opencode-go），不出「暂无已识别的订阅用量」提示。
+    expect(queryByTestId('billing-plan-no-plan-today-hint')).toBeNull()
     fireEvent.click(getByTestId('billing-plan-benchmark-opencode-go'))
     await waitFor(() => {
       expect(getByTestId('billing-plan-cache-est-hint')).toBeTruthy()
     })
     const cellOpencodeGo = await readOpenCodeSubCell()
     expect(cellOpencodeGo).toBe(cellOfficial)
+  })
+})
+
+describe('issue #171 体验建议：名称与「暂无已识别的订阅用量」提示', () => {
+  it('今日有用量但没有任何已识别的订阅调用时，提示给出下一步（查 provider 名）', async () => {
+    savePlanEstimatePrefs({ enabled: true, benchmark: 'official', sites: [] })
+    const { stats, today } = makeStatsFixture()
+    // 报告者的现场：订阅调用没被识别成订阅（今天全是按量调用）。
+    delete stats.byDayModelsSite[today]!.flash!['direct:opencode-go']
+    stubFetch(stats)
+    const { getByTestId, queryByTestId } = render(<UsageBilling {...makeProps()} />)
+    fireEvent.click(getByTestId('billing-trigger'))
+    await waitFor(() => { expect(getByTestId('billing-tab-settings')).toBeTruthy() })
+    fireEvent.click(getByTestId('billing-tab-settings'))
+    await waitFor(() => {
+      expect(getByTestId('billing-plan-no-plan-today-hint').textContent).toBe(t('planNoPlanTodayHint'))
+    })
+    expect(getByTestId('billing-plan-no-plan-today-hint').textContent).toContain('subscriptionProviders')
+    // 短名仍用于紧凑处（不套带括号的长名），长名只出现在选择器与对比卡上。
+    expect(getByTestId('billing-plan-benchmark-opencode').textContent).toBe('OpenCode 按量（API 价目）')
+    expect(getByTestId('billing-plan-benchmark-opencode').getAttribute('title')).toBe(t('planBenchmarkOpencodeDesc'))
+    expect(queryByTestId('billing-plan-benchmark-official').getAttribute('title')).toBeNull()
+  })
+
+  it('今日没有任何调用时不提示（¥0 自明，不添噪）', async () => {
+    savePlanEstimatePrefs({ enabled: true, benchmark: 'official', sites: [] })
+    const { stats, today } = makeStatsFixture()
+    delete stats.byDayModelsSite[today]!.flash!['direct:opencode-go']
+    stats.byDay[today]!.calls = 0
+    stubFetch(stats)
+    const { getByTestId, queryByTestId } = render(<UsageBilling {...makeProps()} />)
+    fireEvent.click(getByTestId('billing-trigger'))
+    await waitFor(() => { expect(getByTestId('billing-tab-settings')).toBeTruthy() })
+    fireEvent.click(getByTestId('billing-tab-settings'))
+    await waitFor(() => {
+      expect(getByTestId('billing-plan-source-note')).toBeTruthy()
+    })
+    expect(queryByTestId('billing-plan-no-plan-today-hint')).toBeNull()
+  })
+
+  it('summarizePlanEstimates 的 todayPlanCalls 只数已识别的订阅调用，与价目可用性无关', async () => {
+    const { summarizePlanEstimates } = await import('../src/client/domain/plan-benchmark.ts')
+    const { stats, today } = makeStatsFixture()
+    // 全部通道：今日那笔 direct:opencode-go 订阅格（4 次调用）被识别。
+    expect(summarizePlanEstimates(stats as never, { benchmark: 'official', sites: [] }, today).todayPlanCalls).toBe(4)
+    // 只选官方直连：没有任何订阅调用被识别。
+    expect(summarizePlanEstimates(stats as never, { benchmark: 'official', sites: ['direct:deepseek-official'] }, today).todayPlanCalls).toBe(0)
+    // 第三方基准不可用（没有 live 价目）也不影响识别计数。
+    expect(summarizePlanEstimates(stats as never, { benchmark: 'opencode', sites: [] }, today).todayPlanCalls).toBe(4)
   })
 })

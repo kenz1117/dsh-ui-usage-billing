@@ -100,6 +100,8 @@ const SUBSCRIPTION_KEY_SOURCES: ReadonlyArray<{ provider: string; key: Exclude<k
   { provider: 'zai-coding-cn', key: 'zaiCnApiKey' },
   { provider: 'zai-coding', key: 'zaiApiKey' },
   { provider: 'opencode', key: 'opencodeApiKey' },
+  // 排在 opencode-go 之前：两条路由都配了 key 时仍以既有的 opencode-go 为准（存量行为不变）。
+  { provider: 'dsh-opencode-go', key: 'opencodeApiKey' },
   { provider: 'opencode-go', key: 'opencodeApiKey' },
   { provider: 'minimax', key: 'minmaxApiKey' },
   { provider: 'minimax-token-plan', key: 'minmaxApiKey' },
@@ -179,6 +181,9 @@ const SUBSCRIPTION_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   'zai-coding': 'Z.ai Coding Plan',
   'opencode': 'OpenCode Plan',
   'opencode-go': 'OpenCode Go',
+  // 第三方插件 dsh-opencode-go 自己注册的 OpenCode Go 订阅直连（issue #171）：同一个套餐、
+  // 同一个额度端点，只是 provider id 是包名。显示名 / 适配器 / 厂商归组 / plan 类型四处登记。
+  'dsh-opencode-go': 'OpenCode Go',
   'qwen-token-plan': '通义 Token Plan',
   'qwen-token-plan-cn': '通义 Token Plan（国内）',
   'xiaomi-token-plan-ams': '小米 Token Plan（海外）',
@@ -237,6 +242,7 @@ const SUBSCRIPTION_ADAPTERS: Readonly<Record<string, {
   'zai-coding': { collect: collectZai },
   'opencode': { collect: collectOpenCodeGo },
   'opencode-go': { collect: collectOpenCodeGo },
+  'dsh-opencode-go': { collect: collectOpenCodeGo },
   'minimax': { collect: collectMiniMax },
   'minimax-cn': { collect: collectMiniMax },
   'minimax-token-plan': { collect: collectMiniMax },

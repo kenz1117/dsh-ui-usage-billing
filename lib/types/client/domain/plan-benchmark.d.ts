@@ -60,6 +60,12 @@ export interface PlanEstimateSummary {
     bySiteModel: Readonly<Record<string, Readonly<Record<string, PlanSiteModelCost>>>>;
     todayBySiteModel: Readonly<Record<string, Readonly<Record<string, PlanSiteModelCost>>>>;
     availableSites: readonly string[];
+    /**
+     * 所选通道内**已识别的订阅调用数（今日）**，与价目是否可用、折算额是否为 0 无关
+     * （issue #171 建议①）：为 0 而今日仍有调用时，界面提示「暂无已识别的订阅用量」——
+     * 用户分不清「今天没用订阅」与「通道没被识别为订阅」（provider 名不在识别表里）。
+     */
+    todayPlanCalls: number;
     fallbackModels: readonly string[];
     /** 所选第三方平台暂无 live models.dev 价目时为 true（官方基准恒可用）。 */
     unavailable: boolean;

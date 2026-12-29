@@ -2281,6 +2281,10 @@ function BillingDashboard({
       ? [{ id: 'precision-hint', text: planPrecisionText(planSummary.all.precision) }] : []),
     ...(planSummary.fallbackModels.length > 0
       ? [{ id: 'fallback-hint', text: t('planEstimateFallbackHint').replace('{models}', planSummary.fallbackModels.join(language === 'zh' ? '、' : ', ')) }] : []),
+    // issue #171 建议①：今日有用量、但所选通道没有任何已识别的订阅调用——用户分不清
+    //「今天没用订阅」与「通道没被识别为订阅」。给出下一步（查 provider 名），不猜根因。
+    ...(planEstimatePrefs.enabled && planSummary.todayPlanCalls === 0 && (stats.byDay?.[today]?.calls ?? 0) > 0
+      ? [{ id: 'no-plan-today-hint', text: t('planNoPlanTodayHint') }] : []),
   ]
 
   // Trend-chart legend: model rows sort by cost desc, so the stack bottoms
@@ -3758,6 +3762,7 @@ function BillingDashboard({
                                 className={clsx(css.floatModeBtn, planEstimatePrefs.benchmark === id && css.floatModeBtnOn)}
                                 data-testid={`billing-plan-benchmark-${id}`}
                                 aria-pressed={planEstimatePrefs.benchmark === id}
+                                title={planBenchmarkTitle(id, t)}
                                 onClick={() => onPlanEstimatePrefs({ ...planEstimatePrefs, benchmark: id })}
                               >
                                 {t(PLAN_BENCHMARK_LABEL_KEYS[id].full)}
@@ -3774,9 +3779,10 @@ function BillingDashboard({
                                 type="button"
                                 className={clsx(css.planCompareCard, planEstimatePrefs.benchmark === id && css.planCompareCardOn)}
                                 data-testid={`billing-plan-compare-${id}`}
+                                title={planBenchmarkTitle(id, t)}
                                 onClick={() => onPlanEstimatePrefs({ ...planEstimatePrefs, benchmark: id })}
                               >
-                                <b>{t(PLAN_BENCHMARK_LABEL_KEYS[id].short)}</b>
+                                <b>{t(PLAN_BENCHMARK_LABEL_KEYS[id].full)}</b>
                                 {summary.unavailable ? (
                                   <small data-testid={`billing-plan-compare-${id}-unavail`}>{t('planBenchmarkUnavailable')}</small>
                                 ) : (
@@ -4934,11 +4940,18 @@ function walletStatus(row: ProviderBalance, t: (key: UsageBillingKey) => string)
 
 /** U-4 设置页分区关键词：搜索查询对每组分词做大小写不敏感子串匹配，
  *  覆盖分区标题、说明与常见同义词（中英双份，避免依赖当前界面语言）。 */
-const PLAN_BENCHMARK_LABEL_KEYS: Record<PlanBenchmarkId, { full: UsageBillingKey; short: UsageBillingKey }> = {
+const PLAN_BENCHMARK_LABEL_KEYS: Record<PlanBenchmarkId, { full: UsageBillingKey; short: UsageBillingKey; desc?: UsageBillingKey }> = {
   official: { full: 'planBenchmarkOfficial', short: 'planBenchmarkOfficialShort' },
-  'opencode-go': { full: 'planBenchmarkOpencodeGo', short: 'planBenchmarkOpencodeGo' },
-  opencode: { full: 'planBenchmarkOpencode', short: 'planBenchmarkOpencode' },
+  // full = 选择器与对比卡上的名字（写明是哪套价目，issue #171 建议②）；short = KPI / 图例等紧凑处。
+  'opencode-go': { full: 'planBenchmarkOpencodeGoFull', short: 'planBenchmarkOpencodeGo', desc: 'planBenchmarkOpencodeGoDesc' },
+  opencode: { full: 'planBenchmarkOpencodeFull', short: 'planBenchmarkOpencode', desc: 'planBenchmarkOpencodeDesc' },
   'alibaba-cn': { full: 'planBenchmarkAlibabaCn', short: 'planBenchmarkAlibabaCn' },
+}
+
+/** 基准选择按钮 / 对比卡的悬浮说明（适用对象）；没写 desc 的基准不挂。 */
+function planBenchmarkTitle(id: PlanBenchmarkId, t: (key: UsageBillingKey) => string): string | undefined {
+  const desc = PLAN_BENCHMARK_LABEL_KEYS[id].desc
+  return desc === undefined ? undefined : t(desc)
 }
 
 const SETTINGS_KEYWORDS = {

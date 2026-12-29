@@ -195,11 +195,16 @@ export type UsageBillingKey =
   | 'planBenchmarkOfficialShort'
   | 'planBenchmarkOpencodeGo'
   | 'planBenchmarkOpencode'
+  | 'planBenchmarkOpencodeGoFull'
+  | 'planBenchmarkOpencodeFull'
+  | 'planBenchmarkOpencodeGoDesc'
+  | 'planBenchmarkOpencodeDesc'
   | 'planBenchmarkAlibabaCn'
   | 'planEstimateChannels'
   | 'planEstimateAllChannels'
   | 'planEstimateNoChannels'
   | 'planEstimateCompareToday'
+  | 'planNoPlanTodayHint'
   | 'planEstimateFallbackHint'
   | 'planQuotaBadge'
   | 'planCardParen'
@@ -782,11 +787,16 @@ export const zh: Record<UsageBillingKey, string> = {
   'planBenchmarkOfficialShort': '官网价',
   'planBenchmarkOpencodeGo': 'OpenCode Go',
   'planBenchmarkOpencode': 'OpenCode 按量',
+  'planBenchmarkOpencodeGoFull': 'OpenCode Go（订阅价目）',
+  'planBenchmarkOpencodeFull': 'OpenCode 按量（API 价目）',
+  'planBenchmarkOpencodeGoDesc': '按 OpenCode Go 套餐自己的按量价目折算——用 Go 套餐时选这个',
+  'planBenchmarkOpencodeDesc': '按 OpenCode 按量 API 的价目折算，与 Go 订阅是两套价目',
   'planBenchmarkAlibabaCn': '阿里云百炼',
   'planEstimateChannels': '订阅通道',
   'planEstimateAllChannels': '全部',
   'planEstimateNoChannels': '暂无订阅用量',
   'planEstimateCompareToday': '今日四口径对比',
+  'planNoPlanTodayHint': '所选通道今日暂无已识别的订阅用量；若套餐调用没被算进来，可在插件配置 subscriptionProviders 中确认路由名',
   'planEstimateFallbackHint': '未收录回退官网价：{models}',
   'planQuotaBadge': '含套餐折算',
   'planCardParen': '（折算 {plan}）',
@@ -1378,11 +1388,16 @@ export const en: Record<UsageBillingKey, string> = {
   'planBenchmarkOfficialShort': 'Official',
   'planBenchmarkOpencodeGo': 'OpenCode Go',
   'planBenchmarkOpencode': 'OpenCode PAYG',
+  'planBenchmarkOpencodeGoFull': 'OpenCode Go (plan rates)',
+  'planBenchmarkOpencodeFull': 'OpenCode PAYG (API rates)',
+  'planBenchmarkOpencodeGoDesc': 'Price usage at the Go plan’s own per-token rates — pick this if you use the Go plan',
+  'planBenchmarkOpencodeDesc': 'Price usage at the OpenCode pay-as-you-go API rates — a different price list from the Go plan',
   'planBenchmarkAlibabaCn': 'Alibaba Bailian',
   'planEstimateChannels': 'Plan channels',
   'planEstimateAllChannels': 'All',
   'planEstimateNoChannels': 'No plan usage yet',
   'planEstimateCompareToday': 'Today 4-way benchmark',
+  'planNoPlanTodayHint': 'No recognized subscription usage today on the selected channels; if your plan calls are missing, check the route names in the plugin config subscriptionProviders',
   'planEstimateFallbackHint': 'Unlisted fallback to Official: {models}',
   'planQuotaBadge': 'Incl. plan est.',
   'planCardParen': ' (est. {plan})',

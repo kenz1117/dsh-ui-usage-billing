@@ -42,6 +42,8 @@ export const SUBSCRIPTION_VENDORS: Readonly<Record<string, string>> = {
   'wenxin-token-plan': '百度文心',
   'opencode': 'OpenCode',
   'opencode-go': 'OpenCode',
+  // 第三方插件 dsh-opencode-go 注册的同一套餐（issue #171）。
+  'dsh-opencode-go': 'OpenCode',
 }
 
 /** 仅供测试：暴露厂商映射表（subscriptionVendorOf 仍是唯一消费入口）。 */

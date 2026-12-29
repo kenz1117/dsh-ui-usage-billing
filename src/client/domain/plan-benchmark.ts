@@ -88,6 +88,12 @@ export interface PlanEstimateSummary {
   bySiteModel: Readonly<Record<string, Readonly<Record<string, PlanSiteModelCost>>>>
   todayBySiteModel: Readonly<Record<string, Readonly<Record<string, PlanSiteModelCost>>>>
   availableSites: readonly string[]
+  /**
+   * 所选通道内**已识别的订阅调用数（今日）**，与价目是否可用、折算额是否为 0 无关
+   * （issue #171 建议①）：为 0 而今日仍有调用时，界面提示「暂无已识别的订阅用量」——
+   * 用户分不清「今天没用订阅」与「通道没被识别为订阅」（provider 名不在识别表里）。
+   */
+  todayPlanCalls: number
   fallbackModels: readonly string[]
   /** 所选第三方平台暂无 live models.dev 价目时为 true（官方基准恒可用）。 */
   unavailable: boolean
@@ -137,6 +143,7 @@ export function emptyPlanEstimateSummary(benchmark: PlanBenchmarkId = 'official'
     bySiteModel: {},
     todayBySiteModel: {},
     availableSites: [],
+    todayPlanCalls: 0,
     fallbackModels: [],
     unavailable: !isBenchmarkAvailable(benchmark),
     hasTierSplit: benchmark === 'official',
@@ -352,6 +359,7 @@ export function summarizePlanEstimates(
   const fallbackSet = new Set<string>()
   let hasEstimatedCacheHit = false
   let anyUnavailable = false
+  let todayPlanCalls = 0
   const monthPrefix = today.slice(0, 7)
   const yearPrefix = today.slice(0, 4)
   const monthSummary = emptyPeriod()
@@ -371,13 +379,15 @@ export function summarizePlanEstimates(
 
         availableSiteSet.add(siteKey)
         if (siteFilter !== undefined && !siteFilter.has(siteKey)) continue
+        const billedCalls = cell.planCalls !== undefined && cell.planCalls > 0 ? cell.planCalls : cell.calls
+        // 识别计数与价目可用性、折算额是否为 0 无关（issue #171 建议①）。
+        if (day === today) todayPlanCalls += billedCalls
         const allowBailianCatalog = prefs.benchmark === 'alibaba-cn' && alibabaCnCatalogEntry(modelKey) !== undefined
         if (!benchmarkAvailable && !allowBailianCatalog) {
           anyUnavailable = true
           continue
         }
 
-        const billedCalls = cell.planCalls !== undefined && cell.planCalls > 0 ? cell.planCalls : cell.calls
         const priced = pricePlanCell(modelKey, cell, day, prefs.benchmark, probe)
         if (priced.unavailable) {
           anyUnavailable = true
@@ -432,6 +442,7 @@ export function summarizePlanEstimates(
     bySiteModel,
     todayBySiteModel,
     availableSites: [...availableSiteSet].sort(),
+    todayPlanCalls,
     fallbackModels: [...fallbackSet].sort(),
     unavailable: !benchmarkAvailable && (allSummary.total === 0 || anyUnavailable),
     hasTierSplit: prefs.benchmark === 'official',

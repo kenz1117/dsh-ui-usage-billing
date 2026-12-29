@@ -52,6 +52,10 @@ export const DEFAULT_SUBSCRIPTION_PROVIDERS: readonly string[] = [
   'zai-coding-cn',
   'opencode',
   'opencode-go',
+  // 第三方插件 dsh-opencode-go（Duskriver）自己注册的 OpenCode Go 订阅直连：provider id
+  // 就是包名，不经 llm-pi-ai 路由表。不豁免会落 direct 桶并按 token 误计费——实测累计
+  // 虚增实付约 ¥17.9，订阅折算的「今日」恒为 ¥0（issue #171）。
+  'dsh-opencode-go',
   'qwen-token-plan',
   'qwen-token-plan-cn',
   'xiaomi-token-plan-ams',
