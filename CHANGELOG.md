@@ -2,11 +2,24 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。条目按版本倒序，只记录用户可感知的变更；完整提交历史见 [GitHub commits](https://github.com/kenz1117/dsh-ui-usage-billing/commits/main)。
 
-当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.4.0-rc.1。当前 `latest` 指向 `1.8.18` 正式版（= `1.8.17` + 已验收的 `1.8.17-alpha.1` / `1.8.17-alpha.2` / `1.8.17-alpha.3` + issue #170 的队列工作区分层提示：宿主 `0.4.0` 适配至 `0.4.0-rc.1`、湖蓝主色、PR #149、PR #159 订阅套餐按量折算、issue #152 排除项只读清单、issue #165 火山方舟 Agent Plan 额度；兼容矩阵 52 项，至宿主 `0.4.0-rc.1`）；`alpha` 仍指向 `1.8.17-alpha.3`（内容已由 `1.8.18` 覆盖；下一个预览版从 `1.8.18-alpha.1` 起）（预览版版本号 = 当前正式版号 + `-alpha.N`）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.4.0-rc.1。当前 `latest` 指向 `1.8.18` 正式版（= `1.8.17` + 已验收的 `1.8.17-alpha.1` / `1.8.17-alpha.2` / `1.8.17-alpha.3` + issue #170 的队列工作区分层提示：宿主 `0.4.0` 适配至 `0.4.0-rc.1`、湖蓝主色、PR #149、PR #159 订阅套餐按量折算、issue #152 排除项只读清单、issue #165 火山方舟 Agent Plan 额度；兼容矩阵 52 项，至宿主 `0.4.0-rc.1`）；`alpha` 指向 `1.8.18-alpha.1`（预览版版本号 = 当前正式版号 + `-alpha.N`）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
 ## 当前版本（1.8.x，适配 DSH 0.1.2-alpha.1 ~ 0.4.0-rc.1）
 
 > 安装建议钉具体版本号，避免包管理器的发布冷静期解析到其他版本。
+
+### v1.8.18-alpha.1（2026-12-29）
+
+**预览版**：正式版 `1.8.18` 之后的第一个预览版，修一处计费口径 bug（issue #171）+ 同 issue 的两条体验建议。正式通道不动，`latest` 仍是 `1.8.18`。
+
+- **修正：第三方插件 `dsh-opencode-go` 注册的 OpenCode Go 订阅通道不再被按量计费（issue #171）**。报告者实测（1.8.18 × 宿主 0.4.0-rc.1）：经该插件自己的 provider 发出的调用被按量计费（「直连 dsh-opencode-go」行虚增实付约 ¥17.9），订阅折算的「今日」恒为 ¥0。聚合层的订阅判定是显式集合（`DEFAULT_SUBSCRIPTION_PROVIDERS` + MiniMax 动态分类），不是 `SUBSCRIPTION_ID_RE`；该 id 不在集合里，而它又在宿主 llm registry 登记过 → `direct` 桶按目录价计费。已核实插件包（v0.7.15，Duskriver）：`PROVIDER_ID = "dsh-opencode-go"`，只注册一个 adapter，是 OpenCode Go 订阅，可以写死。
+  - 默认订阅集合加 `dsh-opencode-go`，并登记五处：显示名、额度适配器（复用 `collectOpenCodeGo`）、凭据来源（两条路由都配 key 时仍以既有的 `opencode-go` 为准）、客户端厂商归组（OpenCode）、plan 类型别名（→ `opencode-go`）。只认确切 id，不按 `dsh-` 前缀猜（`dsh-opencode` / `dsh-opencode-zen` 可能是按量通道）。
+  - 集合内容变化进聚合指纹（`configFingerprint` 的 subs 串）→ 存量账本行自动全量重折，不用抬 `FOLD_VERSION`；日志已删、只剩账本行的保留旧值（历史定格先例）。队列侧随之从「按你配置的时段排程」变成「省额度」。
+  - 两条边界：①该插件的套餐用尽后，若在 OpenCode Console 开了「使用余额」，付费模型按量扣费——与既有 `opencode-go` 路由同口径；②显式 `subscriptionProviders` 是**替换**语义，自定义时要把默认项写全。
+- **新增：折算卡的「暂无已识别的订阅用量」提示（同 issue 建议①）**。今日有调用、但所选通道没有任何已识别的订阅调用时显示，写明下一步（查 provider 名 / `subscriptionProviders`）；今日无调用不提示。识别计数 `todayPlanCalls` 与价目可用性无关。
+- **基准名写清是哪套价目（同 issue 建议②）**：`OpenCode Go（订阅价目）` / `OpenCode 按量（API 价目）`，用于选择器与对比卡（`full`）；紧凑处保留短名（`short`）。两个 OpenCode 基准另带适用对象的悬浮说明。
+- **体积**：客户端 bundle **515,115 字节（503.0 KiB，自设强线 540 KiB，余量 37.0 KiB）**，较 `1.8.18` +1,443；`lib/index.js` 521,764 字节（+204）。
+- **验收**：1493 用例（129 文件）在本地时区与 `TZ=UTC` 下全绿 / lint 纪律守卫 + 平台种子校验全绿（参照 tag `dsh-v0.4.0-rc.1`，11 模块一致）/ 兼容矩阵 52 项与目录校验全绿。真机 A/B（隔离宿主 `0.4.0-rc.1`，profile 里装了第三方插件 `dsh-opencode-go@0.7.15` 并配占位账号，手造一条 `provider=dsh-opencode-go` 的 v4 会话日志）：npm 的 `1.8.18` 包上该格 cost 1.8、无 `plan`、无分档桶（复现误计费，总额 26.8796）；当前构建同一份 home 上 cost 0、`plan: true`、`planTierTokens.offPeak` 与手造的 token 数逐字段一致（总额回到 25.0796）。**未覆盖**：报告者的真实套餐账号与 OpenCode Console「使用余额」溢出场景（隔离宿主用的是占位凭据）。
 
 ### v1.8.18（2026-12-29）
 
