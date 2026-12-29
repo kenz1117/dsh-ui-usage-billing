@@ -177,9 +177,11 @@ describe('TaskQueueEngine safety and persistence', () => {
     expect((await engine.snapshot()).tasks[0]?.status).toBe('queued')
 
     now = OFF_PEAK
+    // 等待窗口加宽到 5s：默认 1s 在 CI（Node 22 高负载）上偶发超时——任务还在 starting
+    // 就断言 completed（2026-12-29 实测，重跑即绿）。等待条件本身不变。
     await vi.waitFor(async () => {
       expect((await engine.snapshot()).tasks[0]?.status).toBe('completed')
-    })
+    }, { timeout: 5_000 })
     expect(prompts).toHaveLength(1)
   })
 
