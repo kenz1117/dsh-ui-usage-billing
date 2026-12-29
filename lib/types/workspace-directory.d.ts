@@ -22,6 +22,29 @@ export interface WorkspaceDirectory {
     readonly title: string;
 }
 /**
+ * 一次扫描的结果（issue #170）。
+ *
+ * 「宿主登记了工作区，却一个目录都解析不出」与「宿主没登记工作区」必须分开：前者
+ * 多半是宿主给目录的方式又变了而插件尚未适配——正式版 `1.8.17` 在宿主 `0.4.0-rc.1` 上
+ * 把 22 个工作区全滤掉后，界面说的是「未发现宿主登记的工作区」，把报告者引去查登录
+ * 与通道配置。两者的下一步不同（更新插件 / 报告宿主版本 vs 打开一个项目目录）。
+ */
+export interface WorkspaceDirectoryScan {
+    /** 读得到目录的工作区（= {@link workspaceDirectoriesOf} 的返回）。 */
+    readonly directories: readonly WorkspaceDirectory[];
+    /**
+     * 宿主登记了、指向了默认环境、但插件解析不出目录的记录数。记录本身没有目录信息
+     * （两代形状的字段都没有）的不算——那是工作区没配目录，不是适配缺口。
+     */
+    readonly unresolved: number;
+}
+/**
+ * 扫描宿主当前登记的全部工作区：读得到目录的按宿主登记顺序列出，读不到的计数。
+ * @param registry - `ctx.get('workspaceRegistry')` 的返回值；缺席 / 形状不认识 → 空结果。
+ * @returns 可用的工作区目录 + 解析不出目录的记录数。
+ */
+export declare function scanWorkspaceDirectories(registry: unknown): WorkspaceDirectoryScan;
+/**
  * 列出宿主当前登记的全部工作区（按宿主的登记顺序）。
  * @param registry - `ctx.get('workspaceRegistry')` 的返回值；缺席 / 形状不认识 → 空数组。
  * @returns 可用的工作区目录；读不出目录的工作区不出现。

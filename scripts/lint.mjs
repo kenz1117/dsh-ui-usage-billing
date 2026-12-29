@@ -873,7 +873,12 @@ checkHotReloadCssGuard()
  *    两代形状（记录自带 `path` / `defaultEnvironmentId` + `mainDirectory`）；
  * 2. `src/index.ts` 里的工作区消费方都走它——三处在场，且不得再直接读宿主记录
  *    （`registry.list()` / `record.path` / `workspace.path`：各读一遍就是本 bug 的复刻）；
- * 3. 行为测试在场，且覆盖新形状（`defaultEnvironmentId`）。
+ * 3. 行为测试在场，且覆盖新形状（`defaultEnvironmentId`）；
+ * 4. （issue #170）「登记了工作区却解析不出目录」与「没登记工作区」必须分层——正式版
+ *    `1.8.17` 在宿主 `0.4.0-rc.1` 上把 22 个工作区全滤掉后，界面说的是「未发现宿主登记的
+ *    工作区」，把报告者引去查登录与通道配置；两者的下一步不同（更新插件 / 报告宿主版本
+ *    vs 打开一个项目目录）。扫描给出计数、快照在清单为空时带 `unresolvedWorkspaces`、
+ *    `queueBlockedKey` 先判它再回落「没登记」、中英文案写明下一步。
  */
 function checkWorkspaceDirectoryGuard() {
   const helper = readFileSync('src/workspace-directory.ts', 'utf8')
@@ -913,11 +918,48 @@ function checkWorkspaceDirectoryGuard() {
   } catch {
     // 读不到 = 文件被删，下面按违规上报，不在这里吞掉。
   }
-  if (spec === '' || !/import \{ workspaceDirectoriesOf \} from '\.\.\/src\/workspace-directory\.ts'/.test(spec) || !spec.includes('defaultEnvironmentId')) {
+  if (spec === '' || !/import \{[^}]*\bworkspaceDirectoriesOf\b[^}]*\} from '\.\.\/src\/workspace-directory\.ts'/.test(spec) || !spec.includes('defaultEnvironmentId')) {
     VIOLATIONS.push('tests/workspace-directory.spec.ts  工作区记录只经 workspaceDirectoriesOf：行为测试必须在场，且覆盖宿主 0.4.0 的形状（defaultEnvironmentId）')
   }
 
-  console.log('[lint] 工作区记录只经 workspaceDirectoriesOf：一份归一实现（两代形状）/ 三处消费方都走它 / 不直读宿主记录 / 行为测试在场')
+  // 4：登记了却读不到目录，要与没登记分层（issue #170）。
+  const Q = '登记了却读不到目录要与没登记分层'
+  if (!/export function scanWorkspaceDirectories\(/.test(helper) || !helper.includes('unresolved += 1')) {
+    VIOLATIONS.push(`src/workspace-directory.ts  ${Q}：扫描必须给出解析不出目录的记录数（scanWorkspaceDirectories().unresolved）`)
+  }
+  if (spec !== '' && (!spec.includes('scanWorkspaceDirectories') || !spec.includes('unresolved'))) {
+    VIOLATIONS.push(`tests/workspace-directory.spec.ts  ${Q}：扫描结果的行为测试必须在场`)
+  }
+  const shared = readFileSync('src/task-queue-shared.ts', 'utf8')
+  if (!shared.includes('unresolvedWorkspaces')) {
+    VIOLATIONS.push(`src/task-queue-shared.ts  ${Q}：队列快照必须能带 unresolvedWorkspaces`)
+  }
+  const engine = readFileSync('src/task-queue.ts', 'utf8')
+  if (!engine.includes('getUnresolvedWorkspaces') || !engine.includes('unresolvedWorkspaces: unresolved')) {
+    VIOLATIONS.push(`src/task-queue.ts  ${Q}：快照在清单为空时要带 unresolvedWorkspaces`)
+  }
+  // 只在清单为空时才问——正常路径零额外读取。
+  if (!/workspaces\.length === 0 \? this\.options\.getUnresolvedWorkspaces\?\.\(\) \?\? 0 : 0/.test(engine)) {
+    VIOLATIONS.push(`src/task-queue.ts  ${Q}：只在清单为空时才读解析不出的计数（正常路径零额外读取）`)
+  }
+  const eligibility = readFileSync('src/client/queue-eligibility.ts', 'utf8')
+  const blockedAt = eligibility.indexOf('export function queueBlockedKey(')
+  const blockedBody = blockedAt === -1 ? '' : eligibility.slice(blockedAt)
+  const unresolvedAt = blockedBody.indexOf("return 'queueWorkspaceUnresolved'")
+  const noWorkspaceAt = blockedBody.indexOf("return 'queueNoWorkspace'")
+  if (!blockedBody.includes('unresolvedWorkspaces') || unresolvedAt === -1 || !(unresolvedAt < noWorkspaceAt)) {
+    VIOLATIONS.push(`src/client/queue-eligibility.ts  ${Q}：工作区为空时先判「登记了却读不到」（queueWorkspaceUnresolved），再回落「没登记」（queueNoWorkspace）——面板与会话入队共用这一份`)
+  }
+  const locales = readFileSync('src/client/locales.ts', 'utf8')
+  const localeLines = locales.split('\n').filter(line => line.includes("'queueWorkspaceUnresolved':"))
+  if (localeLines.length < 2 || !localeLines.some(line => line.includes('更新') && line.includes('issue')) || !localeLines.some(line => line.includes('Update the plugin'))) {
+    VIOLATIONS.push(`src/client/locales.ts  ${Q}：中英两份文案都要在，且写明下一步（更新插件 / 报告宿主版本）`)
+  }
+  if (!index.includes('getUnresolvedWorkspaces: unresolvedWorkspaces') || !index.includes("scanWorkspaceDirectories(ctx.get('workspaceRegistry')")) {
+    VIOLATIONS.push(`src/index.ts  ${Q}：队列引擎必须接上 unresolvedWorkspaces（经 scanWorkspaceDirectories，不另读宿主记录）`)
+  }
+
+  console.log('[lint] 工作区记录只经 workspaceDirectoriesOf：一份归一实现（两代形状）/ 三处消费方都走它 / 不直读宿主记录 / 行为测试在场 / 登记了却读不到目录要与没登记分层')
 }
 checkWorkspaceDirectoryGuard()
 

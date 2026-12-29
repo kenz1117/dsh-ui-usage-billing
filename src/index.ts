@@ -51,7 +51,7 @@ import { describeRelayExclusions, selectRelayQuotaCandidates } from './relay-exc
 import { firstResolvedRef, routeKeyRefCandidates } from './route-keys.ts'
 import { planTypeOf, subscriptionFeeCnyOf } from './client/plan-knowledge.ts'
 import { swallowed } from './silent.ts'
-import { workspaceDirectoriesOf } from './workspace-directory.ts'
+import { scanWorkspaceDirectories, workspaceDirectoriesOf } from './workspace-directory.ts'
 // v1.5.2 抽出：共享 loopback 守卫 + 9 条 HTTP 路由的注册块各自独立成文件，apply() 收缩为装配器。
 import { normalizeTrustedHosts } from './guard.ts'
 import { registerPeakScheduleRoute, PeakScheduleInputError } from './routes/peak-schedule.ts'
@@ -963,6 +963,22 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
   // 进程内认领表（`notifyClaims`）由 src/routes/notify-claim.ts 内的模块级单例持有。
   registerNotifyClaimRoute(ctx, { trustedHosts, claimsPath: notifyClaimsPath })
 
+  // issue #170：「登记了工作区却读不到目录」每进程只警告一次——队列快照轮询会反复
+  // 问到它，每次都打会把控制台刷满；一次足以留下去宿主日志里 grep 的线索。
+  let warnedUnresolvedWorkspaces = false
+  const unresolvedWorkspaces = (): number => {
+    try {
+      const unresolved = scanWorkspaceDirectories(ctx.get('workspaceRegistry') as unknown).unresolved
+      if (unresolved > 0 && !warnedUnresolvedWorkspaces) {
+        warnedUnresolvedWorkspaces = true
+        console.warn(`[usage-billing] 宿主登记了 ${unresolved} 个工作区，但插件解析不出它们的目录（宿主给目录的方式可能尚未适配）；低谷队列暂不可用`)
+      }
+      return unresolved
+    } catch {
+      return 0
+    }
+  }
+
   // 低谷任务队列（issue #106，新宿主能力预览）：sessionController 是可选能力，
   // 一律 ctx.get 特性探测，不进 inject——老宿主照常启动，面板明确显示不可用。
   // 文件锁 + owner lease 防止同一 DSH_HOME 的多个实例重复提交同一任务。
@@ -1049,6 +1065,9 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
         return []
       }
     },
+    // 只在清单为空时被引擎调用（issue #170）：快照带上有多少条解析不出目录，
+    // 队列面板据此分清「宿主没登记工作区」与「登记了却读不到目录」。
+    getUnresolvedWorkspaces: unresolvedWorkspaces,
     // issue #118：工作区上下文（可选能力，同为 ctx.get 探测，不进 inject）。它给
     // 两件事：新建会话时按工作区归组（路径必须与工作区起始目录严格相等），以及来源
     // 会话的归档判定。

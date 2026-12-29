@@ -890,3 +890,51 @@ describe('TaskQueueEngine stale queue lock recovery (issue #163)', () => {
     await expect(stat(lockPath)).resolves.toBeTruthy()
   }, 15_000)
 })
+
+describe('TaskQueueEngine 工作区清单为空的根因（issue #170）', () => {
+  it('清单为空且宿主有解析不出目录的工作区时，快照带 unresolvedWorkspaces', async () => {
+    const { controller } = fakeController()
+    let asked = 0
+    const engine = makeEngine(controller, () => OFF_PEAK, undefined, undefined, {
+      getWorkspaces: () => [],
+      getUnresolvedWorkspaces: () => { asked += 1; return 22 },
+    })
+    engine.start()
+
+    const snapshot = await engine.snapshot()
+    expect(snapshot.workspaces).toEqual([])
+    expect(snapshot.unresolvedWorkspaces).toBe(22)
+    expect(asked).toBe(1)
+  })
+
+  it('清单非空时既不下发也不问（正常路径零额外读取）', async () => {
+    const { controller } = fakeController()
+    const getUnresolvedWorkspaces = vi.fn(() => 22)
+    const engine = makeEngine(controller, () => OFF_PEAK, undefined, undefined, { getUnresolvedWorkspaces })
+    engine.start()
+
+    const snapshot = await engine.snapshot()
+    expect(snapshot.workspaces.length).toBe(1)
+    expect(snapshot.unresolvedWorkspaces).toBeUndefined()
+    expect('unresolvedWorkspaces' in snapshot).toBe(false)
+    expect(getUnresolvedWorkspaces).not.toHaveBeenCalled()
+  })
+
+  it('解析不出的是 0 条、或宿主没有接线时字段缺席（旧接线行为不变）', async () => {
+    const { controller } = fakeController()
+    const zero = makeEngine(controller, () => OFF_PEAK, undefined, undefined, {
+      getWorkspaces: () => [],
+      getUnresolvedWorkspaces: () => 0,
+    })
+    zero.start()
+    const wired = await zero.snapshot()
+    expect(wired.unresolvedWorkspaces).toBeUndefined()
+    expect('unresolvedWorkspaces' in wired).toBe(false)
+
+    const legacy = makeEngine(controller, () => OFF_PEAK, undefined, undefined, { getWorkspaces: () => [] })
+    legacy.start()
+    const snapshot = await legacy.snapshot()
+    expect(snapshot.workspaces).toEqual([])
+    expect('unresolvedWorkspaces' in snapshot).toBe(false)
+  })
+})

@@ -95,6 +95,13 @@ export interface TaskQueueSnapshot {
     readonly nextSwitchInMs: number;
     readonly tasks: readonly TaskQueueTask[];
     readonly workspaces: readonly TaskQueueWorkspace[];
+    /**
+     * 宿主登记了工作区、指向了默认环境、但插件解析不出目录的记录数（issue #170）。
+     * **只在 `workspaces` 为空且存在这种记录时才有值。**它与「宿主没登记工作区」不是
+     * 一回事：登记了却读不到目录，多半是宿主给目录的方式变了而插件尚未适配——下一步
+     * 是更新插件 / 报告宿主版本，而不是「打开一个项目目录」。
+     */
+    readonly unresolvedWorkspaces?: number | undefined;
     readonly models: readonly TaskQueueModel[];
     /** Host default route for an unconfigured Session; eligibility is checked separately. */
     readonly defaultModel?: TaskQueueModelSelection | undefined;

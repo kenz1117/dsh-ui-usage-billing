@@ -308,6 +308,16 @@ describe('quick queue admission guards', () => {
     expect(mutations).toEqual([])
   })
 
+  it('explains registered-but-unreadable host workspaces instead of "no workspace" (issue #170)', async () => {
+    const { mutations } = stubQueue({
+      snapshot: { ...BASE, workspaces: [], unresolvedWorkspaces: 22 },
+    })
+    renderQuick({ nextModel: null })
+    fireEvent.click(await screen.findByTestId('quick-queue-enqueue'))
+    expect((await screen.findByRole('alert')).textContent).toBe(t('queueWorkspaceUnresolved'))
+    expect(mutations).toEqual([])
+  })
+
   it('explains a Session directory that is not a host workspace (issue #143)', async () => {
     const { mutations } = stubQueue()
     renderQuick({ cwd: '/tmp/elsewhere' })

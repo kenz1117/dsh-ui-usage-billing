@@ -531,6 +531,7 @@ export type UsageBillingKey =
   | 'queueModel'
   | 'queueNoOptions'
   | 'queueNoWorkspace'
+  | 'queueWorkspaceUnresolved'
   | 'queueNoOfficialRoute'
   | 'queueNoOfficialModel'
   | 'queueNoScheduledModel'
@@ -1134,6 +1135,7 @@ export const zh: Record<UsageBillingKey, string> = {
   'queueModel': '峰谷模型',
   'queueNoOptions': '队列当前无法配置：请确认宿主已登记工作区，并已提供带峰谷价的模型。',
   'queueNoWorkspace': '未发现宿主登记的工作区：低谷队列要在工作区下创建会话。请在宿主里打开一个项目目录，让它进入工作区列表。',
+  'queueWorkspaceUnresolved': '宿主已经登记了工作区，但插件读不到它们的目录：这个宿主版本给工作区目录的方式可能尚未适配。请先把插件更新到最新版本；已是最新仍这样，请到插件仓库提交 issue，并附上宿主版本与插件版本。',
   'queueNoOfficialRoute': '未检测到可用的峰谷通道：既没有宿主内置的 DeepSeek 官方按量通道（deepseek-official），也没有带峰谷倍率的订阅通道。请在宿主「模型设置」里配置 DeepSeek 官方 API Key 通道，或配置一个带峰谷倍率的订阅通道后重试；中转站不提供峰谷价，不适用低谷队列。',
   'queueNoOfficialModel': '宿主已提供 DeepSeek 官方通道，但其中没有带官方峰谷价的模型，低谷队列因此没有候选。请在宿主模型设置里确认该通道暴露了哪些模型。',
   'queueNoScheduledModel': '检测到订阅通道，但其中的模型都没有峰谷价（订阅通道的低谷需要模型目录里有分时倍率），因此没有候选。请在该通道的模型清单里确认暴露了哪些模型。',
@@ -1729,6 +1731,7 @@ export const en: Record<UsageBillingKey, string> = {
   'queueModel': 'Time-of-day model',
   'queueNoOptions': 'The queue cannot be configured right now: check that the host registered a workspace and exposes a model with time-of-day pricing.',
   'queueNoWorkspace': 'No host workspace is registered: the off-peak queue creates its Sessions inside a workspace. Open a project directory in the host so it enters the workspace list.',
+  'queueWorkspaceUnresolved': 'The host has registered workspaces, but the plugin cannot read their directories: this host version may expose workspace directories in a way the plugin does not support yet. Update the plugin to the latest version first; if it is already up to date, open an issue in the plugin repository with the host version and the plugin version.',
   'queueNoOfficialRoute': 'No eligible time-of-day channel is available: neither a built-in DeepSeek official metered route (deepseek-official) nor a subscription route with a peak multiplier was detected. Configure a DeepSeek official API key route, or a subscription route that carries a peak multiplier, in the host’s model settings and retry; relay routes carry no off-peak pricing and are not eligible.',
   'queueNoOfficialModel': 'The host provides a DeepSeek official route, but none of its models carry official time-of-day pricing, so the queue has no candidates. Check which models that route exposes in the host’s model settings.',
   'queueNoScheduledModel': 'A subscription route was detected, but none of its models carry time-of-day pricing (subscription off-peak needs a peak multiplier in the model catalog), so there are no candidates. Check which models that route exposes.',

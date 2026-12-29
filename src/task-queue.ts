@@ -160,6 +160,11 @@ export interface TaskQueueEngineOptions {
   readonly filePath: string
   readonly getController: () => TaskQueueControllerFace | undefined
   readonly getWorkspaces: () => readonly TaskQueueWorkspace[]
+  /**
+   * 宿主登记了、却解析不出目录的工作区数（可选，issue #170）。**只在 `getWorkspaces()`
+   * 返回空时才被调用**——正常路径零额外读取；缺席 → 按 0 处理（旧接线行为不变）。
+   */
+  readonly getUnresolvedWorkspaces?: () => number
   /** 工作区上下文（可选）：缺席 → 不归组、复用路径不可用。 */
   readonly getWorkspaceContext?: () => TaskQueueWorkspaceContext | undefined
   /**
@@ -291,10 +296,15 @@ export class TaskQueueEngine {
 
   async snapshot(refreshModels = false): Promise<TaskQueueSnapshot> {
     const controller = usableController(this.options.getController(), this.options.resolveModelCatalog !== undefined)
+    const workspaces = this.options.getWorkspaces()
+    // 清单为空时才问「是不是登记了却读不到目录」（issue #170）：与「没登记」分开说；
+    // 清单非空说明读得到，不下发（正常路径零额外读取）。
+    const unresolved = workspaces.length === 0 ? this.options.getUnresolvedWorkspaces?.() ?? 0 : 0
     const base = {
       supported: controller !== undefined,
       tasks: (await this.readDocument()).tasks.map(publicTask),
-      workspaces: this.options.getWorkspaces(),
+      workspaces,
+      ...(unresolved > 0 ? { unresolvedWorkspaces: unresolved } : {}),
     }
     if (controller === undefined) return { ...base, ...this.officialBand(), models: [] }
     try {

@@ -23,37 +23,98 @@ export interface WorkspaceDirectory {
   readonly title: string
 }
 
+/**
+ * 一次扫描的结果（issue #170）。
+ *
+ * 「宿主登记了工作区，却一个目录都解析不出」与「宿主没登记工作区」必须分开：前者
+ * 多半是宿主给目录的方式又变了而插件尚未适配——正式版 `1.8.17` 在宿主 `0.4.0-rc.1` 上
+ * 把 22 个工作区全滤掉后，界面说的是「未发现宿主登记的工作区」，把报告者引去查登录
+ * 与通道配置。两者的下一步不同（更新插件 / 报告宿主版本 vs 打开一个项目目录）。
+ */
+export interface WorkspaceDirectoryScan {
+  /** 读得到目录的工作区（= {@link workspaceDirectoriesOf} 的返回）。 */
+  readonly directories: readonly WorkspaceDirectory[]
+  /**
+   * 宿主登记了、指向了默认环境、但插件解析不出目录的记录数。记录本身没有目录信息
+   * （两代形状的字段都没有）的不算——那是工作区没配目录，不是适配缺口。
+   */
+  readonly unresolved: number
+}
+
 /** 宿主 `workspaceRegistry` 在本插件眼里的最小形状（两代形状的并集，成员全可选）。 */
 interface WorkspaceRegistryFace {
   list?: unknown
   environments?: unknown
 }
 
+/** 单条记录的扫描分类（内部用）。 */
+type WorkspaceRecordScan =
+  | { readonly kind: 'readable'; readonly directory: WorkspaceDirectory }
+  /** 记录指向了默认环境，但插件解析不出目录（环境缺席 / mainDirectory 抛错或返回非字符串）。 */
+  | { readonly kind: 'unresolved' }
+  /** 记录没有目录信息，或本身 malformed。 */
+  | { readonly kind: 'no-directory' }
+
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined
 }
 
-/** 单条记录归一；认不出（或目录取不到）返回 undefined。 */
-function workspaceDirectoryOf(record: unknown, environments: unknown): WorkspaceDirectory | undefined {
-  if (record === null || typeof record !== 'object') return undefined
+/** 单条记录归一；读不出目录的按原因分类。 */
+function scanRecord(record: unknown, environments: unknown): WorkspaceRecordScan {
+  if (record === null || typeof record !== 'object') return { kind: 'no-directory' }
   const workspace = record as { id?: unknown; path?: unknown; title?: unknown; defaultEnvironmentId?: unknown }
-  let path = nonEmptyString(workspace.path)
-  if (path === undefined) {
-    // 0.4.0 形状：目录由默认环境给。环境缺席（mainDirectory 抛错 / 返回非字符串）就跳过
-    // 这个工作区——猜一个目录会让队列把任务排进别的工程。
-    const environmentId = nonEmptyString(workspace.defaultEnvironmentId)
-    if (environmentId === undefined || environments === null || typeof environments !== 'object') return undefined
-    const mainDirectory = (environments as { mainDirectory?: unknown }).mainDirectory
-    if (typeof mainDirectory !== 'function') return undefined
-    try {
-      path = nonEmptyString(mainDirectory.call(environments, environmentId))
-    } catch {
-      // 环境记录缺失：该工作区此刻没有可用目录，跳过。
-      return undefined
-    }
-    if (path === undefined) return undefined
+  const directoryOf = (path: string): WorkspaceDirectory =>
+    ({ id: nonEmptyString(workspace.id), path, title: nonEmptyString(workspace.title) ?? path })
+  const legacyPath = nonEmptyString(workspace.path)
+  if (legacyPath !== undefined) return { kind: 'readable', directory: directoryOf(legacyPath) }
+
+  // 既没有 path 也没有 defaultEnvironmentId：这条工作区本来就没配目录，不是宿主结构的问题。
+  const environmentId = nonEmptyString(workspace.defaultEnvironmentId)
+  if (environmentId === undefined) return { kind: 'no-directory' }
+
+  // 0.4.0 形状：目录由默认环境给。环境缺席 / 解析不出就跳过这个工作区——猜一个目录
+  // 会让队列把任务排进别的工程；同时计入 unresolved，让界面能说出「登记了却读不到」。
+  if (environments === null || typeof environments !== 'object') return { kind: 'unresolved' }
+  const mainDirectory = (environments as { mainDirectory?: unknown }).mainDirectory
+  if (typeof mainDirectory !== 'function') return { kind: 'unresolved' }
+  let path: string | undefined
+  try {
+    path = nonEmptyString(mainDirectory.call(environments, environmentId))
+  } catch {
+    // 环境记录缺失：该工作区此刻没有可用目录。
+    return { kind: 'unresolved' }
   }
-  return { id: nonEmptyString(workspace.id), path, title: nonEmptyString(workspace.title) ?? path }
+  if (path === undefined) return { kind: 'unresolved' }
+  return { kind: 'readable', directory: directoryOf(path) }
+}
+
+const EMPTY_SCAN: WorkspaceDirectoryScan = { directories: [], unresolved: 0 }
+
+/**
+ * 扫描宿主当前登记的全部工作区：读得到目录的按宿主登记顺序列出，读不到的计数。
+ * @param registry - `ctx.get('workspaceRegistry')` 的返回值；缺席 / 形状不认识 → 空结果。
+ * @returns 可用的工作区目录 + 解析不出目录的记录数。
+ */
+export function scanWorkspaceDirectories(registry: unknown): WorkspaceDirectoryScan {
+  if (registry === null || typeof registry !== 'object') return EMPTY_SCAN
+  const reg = registry as WorkspaceRegistryFace
+  if (typeof reg.list !== 'function') return EMPTY_SCAN
+  let records: unknown
+  try {
+    records = reg.list()
+  } catch {
+    // 读失败按「一个都读不到」处理：可选依赖的失败不能外溢。
+    return EMPTY_SCAN
+  }
+  if (!Array.isArray(records)) return EMPTY_SCAN
+  const directories: WorkspaceDirectory[] = []
+  let unresolved = 0
+  for (const record of records) {
+    const scanned = scanRecord(record, reg.environments)
+    if (scanned.kind === 'readable') directories.push(scanned.directory)
+    else if (scanned.kind === 'unresolved') unresolved += 1
+  }
+  return { directories, unresolved }
 }
 
 /**
@@ -62,21 +123,5 @@ function workspaceDirectoryOf(record: unknown, environments: unknown): Workspace
  * @returns 可用的工作区目录；读不出目录的工作区不出现。
  */
 export function workspaceDirectoriesOf(registry: unknown): readonly WorkspaceDirectory[] {
-  if (registry === null || typeof registry !== 'object') return []
-  const reg = registry as WorkspaceRegistryFace
-  if (typeof reg.list !== 'function') return []
-  let records: unknown
-  try {
-    records = reg.list()
-  } catch {
-    // 读失败按「一个都读不到」处理：可选依赖的失败不能外溢。
-    return []
-  }
-  if (!Array.isArray(records)) return []
-  const out: WorkspaceDirectory[] = []
-  for (const record of records) {
-    const directory = workspaceDirectoryOf(record, reg.environments)
-    if (directory !== undefined) out.push(directory)
-  }
-  return out
+  return scanWorkspaceDirectories(registry).directories
 }

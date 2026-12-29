@@ -77,6 +77,16 @@ describe('TaskQueuePanel', () => {
     expect(await screen.findByText(t('queueNoWorkspace'))).toBeTruthy()
   })
 
+  it('separates registered-but-unreadable workspaces from "no workspace" (issue #170)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ...BASE, workspaces: [], unresolvedWorkspaces: 22 })))
+    render(<TaskQueuePanel t={t} language="zh" navigateToSession={navigateToSession} />)
+
+    expect(await screen.findByText(t('queueWorkspaceUnresolved'))).toBeTruthy()
+    // 「未发现宿主登记的工作区」会把人引去打开项目目录——登记了 22 个时不能这么说。
+    expect(screen.queryByText(t('queueNoWorkspace'))).toBeNull()
+    expect((screen.getByRole('button', { name: t('queueEnqueue') }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
   it('separates the root cause of a subscription route without time-of-day models (issue #143)', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({
       ...BASE,
