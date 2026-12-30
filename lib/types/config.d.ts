@@ -44,6 +44,9 @@ export interface UsageBillingConfig {
     /** 独立持久用量账本的绝对路径；默认 `<harness home>/.dsh-usage-ledger.json`。
      *  账本与会话日志解耦，因此永久删除会话不会抹掉已经观测到的用量。 */
     ledgerPath?: string;
+    /** 会话清理名单（issue #172）与「从总额扣除」开关的持久化路径；
+     *  默认 `<harness home>/.dsh-usage-hidden-sessions.json`。 */
+    hiddenSessionsPath?: string;
     /** 余额差对账基准的持久化路径；默认 `<harness home>/.dsh-usage-reconcile.json`。 */
     reconcilePath?: string;
     /** Independent per-source peak schedules (defaults to the host profile directory). */

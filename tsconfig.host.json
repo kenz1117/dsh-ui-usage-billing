@@ -50,6 +50,8 @@
     "src/routes/relay-quotas.ts",
     "src/routes/usage-stats.ts",
     "src/routes/session-usage.ts",
+    "src/routes/session-cleanup.ts",
+    "src/hidden-sessions-store.ts",
     "src/routes/task-queue.ts"
   ],
   "references": []

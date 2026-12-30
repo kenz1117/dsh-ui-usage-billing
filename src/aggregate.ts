@@ -289,6 +289,12 @@ export interface AggregateOptions {
    * （issue #103）。读得动的会话一律以日志为准，本回调不参与。
    */
   resolveSessionTitle?: (header: SessionHeader) => string | undefined
+  /**
+   * 会话清理名单（issue #172）：用户移除的会话不进「会话明细」；`excludeFromTotals`
+   * 为真时整条折叠不进任何总额桶（总览 / 日趋势 / 模型 / 站点 / 峰谷 / 性能 /
+   * 每轮 / 工作区）。`revision` 变化让聚合 TTL 缓存失效，改完马上重算。
+   */
+  resolveHiddenSessions?: () => { ids: ReadonlySet<string>; excludeFromTotals: boolean; revision: number }
   /** 独立的持久用量账本。启用后，已经成功折叠过的会话即使随后从
    *  sessionPersistence 中永久删除，也会继续计入累计用量。 */
   ledger?: UsageLedgerStore
@@ -2802,6 +2808,11 @@ export interface UsageAggregator {
    * @returns 最近一次完成的聚合文档；尚无完成聚合时 undefined。
    */
   lastDocOf(): UsageStatsDocument | undefined
+  /**
+   * 账本 / 最近一次折叠里已知的全部会话 id（「清空会话明细」用：连被
+   * bySession 封顶挤掉的长尾一起清理，不触发新折叠）。
+   */
+  knownSessionIds(): string[]
   /** 立刻落盘未保存的账本改动（无视节流），供插件卸载时调用；
    *  进行中的聚合先等完再存，折叠失败仍保存已成功部分。 */
   flush(): Promise<void>
@@ -2937,6 +2948,8 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
   let lastFolds: readonly FoldedSession[] | undefined
   let lastHistory: ScheduleHistory | undefined
   let lastAt = 0
+  /** lastDoc 对应的会话清理名单版本号（issue #172）：版本变了 TTL 缓存不再命中。 */
+  let lastDocHiddenRevision = 0
   // 账本行反序列化按行内容身份记忆（自审计 2026-10-14）：快路径/兜底段每轮都对
   // 全部历史行跑 deserializeFold，行内容不变时结果相同——历史行多（上千个存档）
   // 时把每轮 O(行数) 的重建降为 0。recordLedger 重写行时 fold 引用换代，
@@ -3148,6 +3161,11 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
    */
   const aggregateOnce = async (mode: 'full' | 'ledger-only', history: ScheduleHistory | undefined, activeSchedule: PeakSchedule | undefined): Promise<UsageStatsDocument> => {
       const now = Date.now()
+      // 会话清理（issue #172）：已移除的会话不进行细；开启「从总额扣除」时整条
+      // 折叠跳过（总览/日趋势/模型/站点/峰谷/性能/每轮/工作区一起扣）。
+      const hiddenState = options.resolveHiddenSessions?.()
+      const hiddenIds = hiddenState?.ids
+      const hideFromTotals = hiddenState?.excludeFromTotals === true
 
       await ensureLedgerLoaded()
       // 每轮刷新指纹与路由视图：已注册 adapter 集合变化（provider 插件装卸）或路由
@@ -3456,6 +3474,9 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
       const perfModelDigest = new Map<string, PerfModelDigest>()
       const perfHourDigest = new Map<string, Map<string, PerfHourDigest>>()
       for (const { id: sessionId, cwd, subOf, fold, staleLedger } of folds) {
+        const hidden = hiddenIds?.has(sessionId) === true
+        // 开启「清理后从总额扣除」时整条折叠不进入任何总量桶，与隐藏明细行同一口径。
+        if (hidden && hideFromTotals) continue
         mergeUsageInto(total, fold.total)
         roles.userChars += fold.roles.userChars
         roles.toolChars += fold.roles.toolChars
@@ -3545,7 +3566,7 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
         ws.output += fold.total.output
         ws.lastActive = Math.max(ws.lastActive, fold.lastActive)
         workspaceMap.set(wsName, ws)
-        if (fold.total.calls > 0) {
+        if (!hidden && fold.total.calls > 0) {
           sessionRows.push({
             id: sessionId,
             // exactOptionalPropertyTypes：缺失的可选字段不带 key。
@@ -3667,6 +3688,7 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
         lastDoc = document
         lastHistory = history
         lastAt = now
+        lastDocHiddenRevision = hiddenState?.revision ?? 0
       }
       return document
   }
@@ -3678,7 +3700,9 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
       const currentSchedule = options.resolvePeakSchedule?.()
       const activeSchedule = currentSchedule && Object.keys(currentSchedule.models).length ? currentSchedule : undefined
       const history = options.resolvePeakHistory?.()
-      if (lastDoc !== undefined && lastHistory === history && lastDoc.peakSchedule === activeSchedule && now - lastAt < AGGREGATE_TTL_MS) return Promise.resolve(lastDoc)
+      const hiddenRevision = options.resolveHiddenSessions?.().revision ?? 0
+      if (lastDoc !== undefined && lastHistory === history && lastDoc.peakSchedule === activeSchedule
+        && lastDocHiddenRevision === hiddenRevision && now - lastAt < AGGREGATE_TTL_MS) return Promise.resolve(lastDoc)
       // 冷phase（issue #105）：闸门内的请求只吃账本轻文档，不触发任何日志读取
       // ——UI 一加载的轮询不再把全量折叠拉进启动关键路径。完整折叠已在飞（闸门
       // 刚开）时等它，而不是再折一遍。
@@ -3738,6 +3762,15 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
     lastDocOf(): UsageStatsDocument | undefined {
       // 只读已完成的文档：不触发折叠、不改 TTL 游标。
       return lastDoc
+    },
+    knownSessionIds(): string[] {
+      // 「清空」要把全部已知会话（含被 bySession 封顶挤掉的长尾）一起清理：
+      // 取最近一次折叠的全部会话 + 账本行 + 内存文档里的明细行，去重返回。
+      const ids = new Set<string>()
+      for (const fold of lastFolds ?? []) ids.add(fold.id)
+      for (const id of ledger.keys()) ids.add(id)
+      for (const row of lastDoc?.bySession ?? []) ids.add(row.id)
+      return [...ids]
     },
   }
 }

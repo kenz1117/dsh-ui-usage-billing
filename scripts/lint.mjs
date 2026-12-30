@@ -1050,9 +1050,70 @@ function checkDayProbeZoneGuard() {
 }
 checkDayProbeZoneGuard()
 
+/**
+ * 守卫 20（issue #172，2026-12-30）：会话明细清理与「清理后从总额扣除」。
+ *
+ * 契约：
+ * 1. 聚合层按清理名单隐藏明细行；开关为真时整条折叠不进任何总额桶（continue 跳过）；
+ * 2. 「从总额扣除」缺省关：清理文档空态是 false、损坏回退也保持 false；
+ * 3. 清理名单变化（revision）必须让聚合 TTL 缓存失效，改完马上重算；
+ * 4. 路由声明匿名准入 + 回环守卫，POST 写操作额外校验回环来源与 JSON 类型；
+ * 5. 装配器真的接线（聚合器 resolveHiddenSessions + 路由注册），客户端真的调 API；
+ * 6. 行为测试在场（隐藏/扣除/TTL/开关默认关）。
+ */
+function checkSessionCleanupGuard() {
+  const agg = readFileSync('src/aggregate.ts', 'utf8')
+  const store = readFileSync('src/hidden-sessions-store.ts', 'utf8')
+  const route = readFileSync('src/routes/session-cleanup.ts', 'utf8')
+  const index = readFileSync('src/index.ts', 'utf8')
+  const ui = readFileSync('src/client/UsageBilling.tsx', 'utf8')
+  const P = '会话明细清理'
+
+  // 1：聚合层隐藏 / 扣除 / 不计总额。
+  if (!agg.includes('const hidden = hiddenIds?.has(sessionId) === true')
+    || !agg.includes('if (hidden && hideFromTotals) continue')
+    || !agg.includes('if (!hidden && fold.total.calls > 0)')) {
+    VIOLATIONS.push(`src/aggregate.ts  ${P}：清理名单必须隐藏会话行；开启从总额扣除时整条折叠跳过所有总额桶`)
+  }
+  // 2：缺省关（空文档与损坏回退都是 false）。
+  if (!store.includes('excludeFromTotals: false') || !store.includes('excludeFromTotals: parsed.excludeFromTotals === true')) {
+    VIOLATIONS.push(`src/hidden-sessions-store.ts  ${P}：「从总额扣除」必须缺省关，损坏文件回退也不得默认开启`)
+  }
+  // 3：revision 变化让 TTL 缓存失效。
+  if (!agg.includes('lastDocHiddenRevision === hiddenRevision') || !agg.includes('lastDocHiddenRevision = hiddenState?.revision ?? 0')) {
+    VIOLATIONS.push(`src/aggregate.ts  ${P}：清理名单 revision 变化必须让聚合 TTL 缓存失效`)
+  }
+  // 4：路由准入与写操作守卫。
+  if (!route.includes('...ANONYMOUS_ROUTE_AUTH') || !route.includes('guardLoopback(req, res, deps.trustedHosts)')
+    || !route.includes('isLoopbackOrigin(req.headers.origin, deps.trustedHosts)')) {
+    VIOLATIONS.push(`src/routes/session-cleanup.ts  ${P}：路由必须声明匿名准入 + 回环守卫，POST 必须校验回环来源`)
+  }
+  // 5：接线 + 客户端调用。
+  if (!index.includes('resolveHiddenSessions: () => hiddenSessions.snapshot()') || !index.includes('registerSessionCleanupRoute(ctx,')) {
+    VIOLATIONS.push(`src/index.ts  ${P}：聚合器必须接 resolveHiddenSessions，并注册会话清理路由`)
+  }
+  for (const needle of ['loadSessionCleanup', 'saveSessionCleanup', "action: 'hide'", "action: 'clearAll'", "action: 'setExcludeFromTotals'", "action: 'restore'"]) {
+    if (!ui.includes(needle)) {
+      VIOLATIONS.push(`src/client/UsageBilling.tsx  ${P}：会话明细必须真的调用清理接口（缺 ${needle}）`)
+    }
+  }
+  // 6：行为测试在场。
+  let spec = ''
+  try { spec = readFileSync('tests/issue-172-session-cleanup.spec.ts', 'utf8') } catch {}
+  for (const needle of ['hide-only removes the session row without touching any total', 'deduct mode removes the session from every aggregate bucket', 'revision change invalidates the TTL cache']) {
+    if (!spec.includes(needle)) {
+      VIOLATIONS.push('tests/issue-172-session-cleanup.spec.ts  ' + P + '：行为测试必须在场（隐藏不扣总额 / 扣除 / TTL 失效）')
+      break
+    }
+  }
+
+  console.log(`[lint] ${P}：明细行隐藏与从总额扣除同口径 / 开关缺省关 / revision 失效缓存 / 路由回环守卫 / 装配与客户端接线 / 行为测试在场`)
+}
+checkSessionCleanupGuard()
+
 if (VIOLATIONS.length > 0) {
   console.error(`[lint] ${VIOLATIONS.length} 项纪律违规：`)
   for (const v of VIOLATIONS) console.error(`  ${v}`)
   process.exit(1)
 }
-console.log('[lint] 纪律守卫全绿（类型 / 日志 / 空 catch 注释 / CSS parity / 令牌 parity / 字体纪律 / 面板压缩防线 / 费率表 sticky 表头 / 座位浮层 portal / 全局属性与动效作用域 / 通道名可读 / 座位字体 / 侧栏形态四档 / 低谷队列按来源判档 / 中转站额度排除项 / 即时代费条按自定义价重估 / 样式表随热替换更新 / 工作区记录只经 workspaceDirectoriesOf / 折算探针按宿主时区）')
+console.log('[lint] 纪律守卫全绿（类型 / 日志 / 空 catch 注释 / CSS parity / 令牌 parity / 字体纪律 / 面板压缩防线 / 费率表 sticky 表头 / 座位浮层 portal / 全局属性与动效作用域 / 通道名可读 / 座位字体 / 侧栏形态四档 / 低谷队列按来源判档 / 中转站额度排除项 / 即时代费条按自定义价重估 / 样式表随热替换更新 / 工作区记录只经 workspaceDirectoriesOf / 折算探针按宿主时区 / 会话明细清理）')

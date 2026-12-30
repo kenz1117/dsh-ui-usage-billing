@@ -1949,6 +1949,31 @@ body {
   color: var(--ds-t-2);
 }
 
+/* 会话明细行内「移除」按钮（issue #172）：紧凑幽灵按钮，不抢数值列视线。 */
+.sessionRemoveButton {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 2px 6px;
+  background: transparent;
+  color: var(--ds-t-3);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+  transition: border-color var(--ds-t-fast), color var(--ds-t-fast), background-color var(--ds-t-fast);
+}
+
+.sessionRemoveButton:hover,
+.sessionRemoveButton:focus-visible {
+  border-color: var(--ds-border);
+  color: var(--ds-accent-text);
+  outline: none;
+}
+
+.sessionRemoveButton:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* ── 峰谷时段占比（趋势 Tab） ───────────────────────────────────────── */
 
 .shareTrack {

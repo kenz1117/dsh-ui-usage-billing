@@ -173,6 +173,7 @@ import { settingsSectionHidden } from './settings-search.ts'
 import { formatClock, providerCostOf, providerDot, relayKindText, RELAY_KIND_CLASS, subFamilyOf, subscriptionStatusText, subscriptionWindowLabel } from './domain/kpi.ts'
 import { useBillingData } from './api/use-billing-data.ts'
 import { loadUsageTool, saveUsageTool } from './api/usage-tool.ts'
+import { loadSessionCleanup, saveSessionCleanup, type SessionCleanupAction, type SessionCleanupState } from './api/session-cleanup.ts'
 import { modelBand, ruleForTurn, scheduledCountdown } from './scheduled-band.ts'
 import { PeakScheduleEditor } from './PeakScheduleEditor.tsx'
 import { RelayGroupCostCard } from './RelayGroupCostCard.tsx'
@@ -1326,6 +1327,67 @@ function RelayExclusionCell({ exclusions, stale, t }: {
   )
 }
 
+/**
+ * 会话行及其合并成员 / 全部后代子会话的 id（issue #172）：移除一行时整族一起
+ * 清理，否则合并组成员或委派子会话会留在列表里像是没删干净。
+ */
+function sessionFamilyIds(row: SessionBillingRow): string[] {
+  const ids = new Set<string>([row.id])
+  for (const child of row.children ?? []) ids.add(child.id)
+  const walk = (sub: SessionBillingRow): void => {
+    ids.add(sub.id)
+    for (const deeper of sub.subs ?? []) walk(deeper)
+  }
+  for (const sub of row.subs ?? []) walk(sub)
+  return [...ids]
+}
+
+/** 设置页「会话清理」卡（issue #172）：清理的会话是否从总额扣除 + 恢复已清理。 */
+function SessionCleanupCard({ state, busy, failed, loadFailed, onToggle, onRestore, t }: {
+  state: SessionCleanupState
+  busy: boolean
+  failed: boolean
+  loadFailed: boolean
+  onToggle: (on: boolean) => void
+  onRestore: () => void
+  t: (key: UsageBillingKey) => string
+}): React.ReactNode {
+  return (
+    <section className={css.setCard} data-testid="billing-session-cleanup-setting">
+      <div className={css.setCardHead}>
+        <div className={css.setCardMeta}>
+          <h3 className={css.setCardTitle}>{t('sessionCleanupSetting')}<HelpTip label={t('sessionCleanupSettingHint')} t={t} /></h3>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={state.excludeFromTotals}
+          aria-label={t('sessionCleanupDeductToggle')}
+          data-testid="billing-session-cleanup-toggle"
+          className={clsx(css.switch, state.excludeFromTotals && css.switchOn)}
+          disabled={busy}
+          onClick={() => { onToggle(!state.excludeFromTotals) }}
+        >
+          <span className={css.switchKnob} />
+        </button>
+      </div>
+      <p className={css.setCardDesc} data-testid="billing-session-cleanup-desc">
+        {state.excludeFromTotals ? t('sessionCleanupDeductOn') : t('sessionCleanupDeductOff')}
+      </p>
+      <div className={css.ctlRow}>
+        <span className={css.setCardDesc} data-testid="billing-session-cleanup-count">
+          {t('sessionCleanupCount').replace('{count}', String(state.count))}
+        </span>
+        <button type="button" className={css.btn} data-testid="billing-session-cleanup-restore" disabled={busy || state.count === 0} onClick={onRestore}>
+          {t('sessionCleanupRestore')}
+        </button>
+      </div>
+      {failed && <p className={css.setCardDesc} role="alert" data-testid="billing-session-cleanup-error">{t('sessionCleanupFailed')}</p>}
+      {loadFailed && <p className={css.setCardDesc} role="alert" data-testid="billing-session-cleanup-load-error">{t('sessionCleanupLoadFailed')}</p>}
+    </section>
+  )
+}
+
 function BillingDashboard({
   stats, pricingSettingsStats, statsError, readings, pricing, onScheduleSaved, t, onClose, embeddedSettings = false, embeddedPanel = false, userPrices, onUserPrices, health, balances, reconcile, quotas, relayQuotas, currency, onCurrency, language, onLanguage, turns,
   renderSlot, budgetEnabled, budgetAmount, onToggleBudget, onBudgetAmount,
@@ -1338,6 +1400,34 @@ function BillingDashboard({
   // 设置页的只读排除清单（issue #152）：读中转站额度文档自带的 `exclusions`。
   const relayExclusions = relay.data?.exclusions
   const unavailable = !usage.data
+  // 会话清理（issue #172）：服务端持久化的清理名单 + 「从总额扣除」开关（默认关）。
+  const [cleanupState, setCleanupState] = useState<SessionCleanupState>({ count: 0, excludeFromTotals: false })
+  const [cleanupBusy, setCleanupBusy] = useState(false)
+  const [cleanupFailed, setCleanupFailed] = useState(false)
+  const [cleanupLoadFailed, setCleanupLoadFailed] = useState(false)
+  useEffect(() => {
+    let mounted = true
+    void loadSessionCleanup().then((state) => {
+      if (!mounted) return
+      // 读取失败必须可见（失败不能渲染成「已清理 0 个」）。
+      if (state === undefined) { setCleanupLoadFailed(true); return }
+      setCleanupLoadFailed(false)
+      setCleanupState(state)
+    })
+    return () => { mounted = false }
+  }, [])
+  const runCleanup = useCallback((action: SessionCleanupAction): void => {
+    if (cleanupBusy) return
+    setCleanupBusy(true)
+    setCleanupFailed(false)
+    void saveSessionCleanup(action).then((state) => {
+      setCleanupBusy(false)
+      if (state === undefined) { setCleanupFailed(true); return }
+      setCleanupLoadFailed(false)
+      setCleanupState(state)
+      reloadStats(true)
+    })
+  }, [cleanupBusy, reloadStats])
   const panelId = useId()
   const [showOptions, setShowOptions] = useState(false)
   const dashboardRoot = useRef<HTMLDivElement>(null)
@@ -1622,6 +1712,19 @@ function BillingDashboard({
           <span className={css.modelProvider}>{sub.title ?? sub.id.slice(0, 8)}</span>
         </td>
         {sessionNumCells(sub)}
+        <td className={css.numCol}>
+          <button
+            type="button"
+            className={css.sessionRemoveButton}
+            data-testid="billing-session-remove"
+            title={t('sessionRemoveHint')}
+            aria-label={t('sessionRemoveHint')}
+            disabled={cleanupBusy}
+            onClick={(event) => { event.stopPropagation(); runCleanup({ action: 'hide', ids: sessionFamilyIds(sub) }) }}
+          >
+            {t('sessionRemove')}
+          </button>
+        </td>
       </tr>
       {sub.subs?.map(child => renderSubRow(child, depth + 1))}
     </Fragment>
@@ -3845,7 +3948,7 @@ function BillingDashboard({
               </section>
 
               {/* 5. 自定义单价：set-card——已存价列表 + 新增行；显示层重估，口径差异见说明。 */}
-              <div hidden={settingsSectionHiddenBy('advanced')} id="settings-advanced"><PeakScheduleEditor t={t} onSaved={onScheduleSaved} /><UserPriceCard userPrices={userPrices} onUserPrices={onUserPrices} t={t} stats={pricingSettingsStats} language={language} /><RelayExclusionCell exclusions={relayExclusions} stale={relay.stale} t={t} /></div>
+              <div hidden={settingsSectionHiddenBy('advanced')} id="settings-advanced"><PeakScheduleEditor t={t} onSaved={onScheduleSaved} /><UserPriceCard userPrices={userPrices} onUserPrices={onUserPrices} t={t} stats={pricingSettingsStats} language={language} /><RelayExclusionCell exclusions={relayExclusions} stale={relay.stale} t={t} /><SessionCleanupCard state={cleanupState} busy={cleanupBusy} failed={cleanupFailed} loadFailed={cleanupLoadFailed} onToggle={(on) => { runCleanup({ action: 'setExcludeFromTotals', excludeFromTotals: on }) }} onRestore={() => { runCleanup({ action: 'restore' }) }} t={t} /></div>
 
               {/* 6. 插件信息卡：作者 / 仓库 / 版本 / 许可证（设置 Tab 常驻）。 */}
               <div hidden={settingsSectionHiddenBy('about')} id="settings-about"><PluginInfoCard t={t} version={stats.pluginVersion} /></div>
@@ -4472,7 +4575,29 @@ function BillingDashboard({
                         {t(sessionRowsTruncated ? 'sessionsViewTop' : 'sessionsViewAll').replace('{count}', String(stats.bySession.length))}
                       </button>
                     )}
+                    {stats.bySession.length > 0 && (
+                      <button
+                        type="button"
+                        className={css.exportButton}
+                        data-testid="billing-sessions-clear"
+                        title={t('sessionClearListHint')}
+                        disabled={cleanupBusy}
+                        onClick={() => { runCleanup({ action: 'clearAll' }) }}
+                      >
+                        {t('sessionClearList')}
+                      </button>
+                    )}
+                    {cleanupState.count > 0 && (
+                      <span className={css.ubCardSub} data-testid="billing-sessions-cleaned">
+                        {t('sessionCleanupCount').replace('{count}', String(cleanupState.count))}
+                      </span>
+                    )}
                   </div>
+                  {(cleanupFailed || cleanupLoadFailed) && (
+                    <p className={css.staleNotice} role="alert" data-testid={cleanupFailed ? 'billing-sessions-cleanup-error' : 'billing-sessions-cleanup-load-error'}>
+                      {t(cleanupFailed ? 'sessionCleanupFailed' : 'sessionCleanupLoadFailed')}
+                    </p>
+                  )}
                   {userPrices.length > 0 && <p className={css.ubCardSub}>{t('sessionBasis')}</p>}
                   {/* 置信度提示：部分会话数据出自旧版算法的账本行（原日志已删，无法重算）。 */}
                   {(stats.staleLedgerSessions ?? 0) > 0 && (
@@ -4493,12 +4618,13 @@ function BillingDashboard({
                           <th className={css.numCol}>{t('calls')}</th>
                           <th className={css.numCol}>{t('actual')}</th>
                           <th className={css.numCol}>{t('lastActive')}</th>
+                          <th className={css.numCol}>{t('sessionRemove')}</th>
                         </tr>
                       </thead>
                       <tbody>
                         {mergedSessions.length === 0 && (
                           <tr>
-                            <td colSpan={4} className={css.emptyRow}>{t('noData')}</td>
+                            <td colSpan={5} className={css.emptyRow}>{t('noData')}</td>
                           </tr>
                         )}
                         {mergedSessions.slice(0, SESSION_DISPLAY_LIMIT).map(row => {
@@ -4558,6 +4684,19 @@ function BillingDashboard({
                                   )}
                                 </td>
                                 {sessionNumCells(row)}
+                                <td className={css.numCol}>
+                                  <button
+                                    type="button"
+                                    className={css.sessionRemoveButton}
+                                    data-testid="billing-session-remove"
+                                    title={t('sessionRemoveHint')}
+                                    aria-label={t('sessionRemoveHint')}
+                                    disabled={cleanupBusy}
+                                    onClick={(event) => { event.stopPropagation(); runCleanup({ action: 'hide', ids: sessionFamilyIds(row) }) }}
+                                  >
+                                    {t('sessionRemove')}
+                                  </button>
+                                </td>
                               </tr>
                               {/* 二级段明细（issue #42）：默认收起，点击一级展开。 */}
                               {open && row.children?.map(child => (
@@ -4577,6 +4716,19 @@ function BillingDashboard({
                                     </button>
                                   </td>
                                   {sessionNumCells(child)}
+                                  <td className={css.numCol}>
+                                    <button
+                                      type="button"
+                                      className={css.sessionRemoveButton}
+                                      data-testid="billing-session-remove"
+                                      title={t('sessionRemoveHint')}
+                                      aria-label={t('sessionRemoveHint')}
+                                      disabled={cleanupBusy}
+                                      onClick={(event) => { event.stopPropagation(); runCleanup({ action: 'hide', ids: sessionFamilyIds(child) }) }}
+                                    >
+                                      {t('sessionRemove')}
+                                    </button>
+                                  </td>
                                 </tr>
                               ))}
                               {/* 子智能体段（宿主独立会话，按父链挂树，issue #99 A）：
@@ -4608,6 +4760,16 @@ function BillingDashboard({
                         <button
                           type="button"
                           className={css.exportButton}
+                          data-testid="billing-session-viewer-clear"
+                          title={t('sessionClearListHint')}
+                          disabled={cleanupBusy}
+                          onClick={() => { runCleanup({ action: 'clearAll' }) }}
+                        >
+                          {t('sessionClearList')}
+                        </button>
+                        <button
+                          type="button"
+                          className={css.exportButton}
                           data-testid="billing-session-viewer-close"
                           onClick={() => { setSessionViewerOpen(false); setSessionViewerQuery('') }}
                         >
@@ -4622,11 +4784,12 @@ function BillingDashboard({
                               <th className={css.numCol}>{t('calls')}</th>
                               <th className={css.numCol}>{t('actual')}</th>
                               <th className={css.numCol}>{t('lastActive')}</th>
+                              <th className={css.numCol}>{t('sessionRemove')}</th>
                             </tr>
                           </thead>
                           <tbody>
                             {viewerRows.length === 0 && (
-                              <tr><td colSpan={4} className={css.emptyRow}>{t('noData')}</td></tr>
+                              <tr><td colSpan={5} className={css.emptyRow}>{t('noData')}</td></tr>
                             )}
                             {viewerRows.map(row => (
                               <tr key={row.id}>
@@ -4646,6 +4809,19 @@ function BillingDashboard({
                                 <td className={css.numCol}>{money(row.cost)}</td>
                                 <td className={css.numCol}>
                                   {row.lastActive > 0 ? `${localDayStamp(row.lastActive)} ${formatClock(row.lastActive)}` : '—'}
+                                </td>
+                                <td className={css.numCol}>
+                                  <button
+                                    type="button"
+                                    className={css.sessionRemoveButton}
+                                    data-testid="billing-session-remove"
+                                    title={t('sessionRemoveHint')}
+                                    aria-label={t('sessionRemoveHint')}
+                                    disabled={cleanupBusy}
+                                    onClick={() => { runCleanup({ action: 'hide', ids: [row.id] }) }}
+                                  >
+                                    {t('sessionRemove')}
+                                  </button>
                                 </td>
                               </tr>
                             ))}
@@ -4960,7 +5136,7 @@ const SETTINGS_KEYWORDS = {
   alert: ['峰谷', '峰', '谷', '提醒', '通知', '预览', '切换', '余额', '不足', 'peak', 'off-peak', 'alert', 'notify', 'preview', 'balance', 'low'],
   display: ['usage_stats', '工具', '即时代费', '胶囊', '中转站', '站点', '隐藏', '低谷', '队列', 'relay', 'site', 'live', 'cost', 'hide', 'queue', 'off-peak'],
   'display-extra': ['配色', '中性', '蓝色', 'color', 'neutral', 'blue', '悬浮', '订阅', '计费卡', '指标', '环比', '主数字', '侧栏', '入口', '位置', '左侧', '底部', '均显示', '隐藏', '通道', '可见', '套餐', '折算', 'opencode', '阿里云', '百炼', 'float', 'subscription', 'card', 'metric', 'delta', 'sidebar', 'trigger', 'placement', 'left', 'footer', 'panel', 'both', 'hidden', 'channel', 'visibility', 'plan', 'benchmark', 'alibaba'],
-  advanced: ['自定义', '单价', '价格', '低谷', '中转', '分组', '充值', '倍率', '美元', '排除', '探测', 'custom', 'price', 'relay', 'group', 'credit', 'multiplier', 'exclusion', 'quota'],
+  advanced: ['自定义', '单价', '价格', '低谷', '中转', '分组', '充值', '倍率', '美元', '排除', '探测', '会话', '清理', '移除', '删除', '扣除', '隐藏', 'custom', 'price', 'relay', 'group', 'credit', 'multiplier', 'exclusion', 'quota', 'session', 'cleanup', 'remove', 'deduct'],
   about: ['关于', '版本', '作者', '许可', '仓库', 'about', 'version', 'author', 'license', 'repo'],
 } as const
 

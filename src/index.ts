@@ -67,6 +67,8 @@ import { registerSubscriptionsRoute } from './routes/subscriptions.ts'
 import { registerRelayQuotasRoute } from './routes/relay-quotas.ts'
 import { registerUsageStatsRoute } from './routes/usage-stats.ts'
 import { registerSessionUsageRoute } from './routes/session-usage.ts'
+import { registerSessionCleanupRoute } from './routes/session-cleanup.ts'
+import { openHiddenSessionsStore } from './hidden-sessions-store.ts'
 import { registerTaskQueueRoute } from './routes/task-queue.ts'
 import { TaskQueueEngine, type TaskQueueControllerFace } from './task-queue.ts'
 import { queueRouteChannel } from './queue-route-channel.ts'
@@ -733,6 +735,10 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
   const dshHome = resolveDshHome()
   const snapshotPath = config.snapshotPath ?? join(dshHome, '.dsh-usage-stats.json')
   const ledgerPath = config.ledgerPath ?? join(dshHome, '.dsh-usage-ledger.json')
+  // 会话清理名单（issue #172）：已从「会话明细」移除的会话 id 与「清理后从总额
+  // 扣除」开关，独立文件持久化（不动用量账本，清理可恢复）。
+  const hiddenSessionsPath = config.hiddenSessionsPath ?? join(dshHome, '.dsh-usage-hidden-sessions.json')
+  const hiddenSessions = openHiddenSessionsStore(hiddenSessionsPath)
 
   // 独立持久账本：主文件损坏时读 `.bak`，写入使用宿主的原子写工具并限制为
   // 当前用户可读。账本保存每个已成功折叠的会话；删除会话日志不删除账本行。
@@ -874,6 +880,8 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
     // 轻文档，把「UI 一加载就全量折叠」从启动关键路径上摘掉。
     deferFoldMs: replayDelayMs,
     ledger: ledgerStore,
+    // 会话清理名单（issue #172）：聚合层按它隐藏明细行 / 扣减总额。
+    resolveHiddenSessions: () => hiddenSessions.snapshot(),
   })
   // 启动即按 key 分类一次 MiniMax 路由（凭据 seam 内存解析，毫秒级），首轮聚合通常
   // 已能拿到正确豁免；万一首轮抢先，集合变化会在下一轮触发重折自愈。
@@ -1539,5 +1547,14 @@ export function apply(ctx: Context, config: UsageBillingConfig = {}): void {
   // 单会话用量切片（issue #157）：输入框旁的即时代费条按会话 id 取 token 桶，按
   // 自定义单价重估——聚合文档的 bySession 只带宿主目录价，且按费用封顶 100 行。
   registerSessionUsageRoute(ctx, { trustedHosts, aggregator })
+  // 会话清理（issue #172）：移除/清空会话明细行，可选从总额扣除（缺省关）。
+  registerSessionCleanupRoute(ctx, {
+    trustedHosts,
+    read: () => hiddenSessions.summary(),
+    hide: ids => hiddenSessions.hide(ids),
+    clearAll: () => hiddenSessions.hide(aggregator.knownSessionIds()),
+    restore: () => hiddenSessions.restore(),
+    setExcludeFromTotals: on => hiddenSessions.setExcludeFromTotals(on),
+  })
 
 }

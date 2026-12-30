@@ -132,7 +132,7 @@
 
 ## 🚀 快速开始
 
-当前 `main` 支持 DSH `0.1.2-alpha.1` ~ `0.4.0-rc.1`。正式版与预览版共享同一兼容矩阵：正式版使用 npm `latest`，预览版使用 `alpha`。当前 `latest` 指向 `1.8.18` 正式版（= `1.8.17` + 已验收的 `1.8.17-alpha.1` / `1.8.17-alpha.2` / `1.8.17-alpha.3` + issue #170 的队列工作区分层提示：宿主 `0.4.0` 适配至 `0.4.0-rc.1`、湖蓝主色、PR #149、PR #159 订阅套餐按量折算、issue #152 排除项只读清单、issue #165 火山方舟 Agent Plan 额度；兼容矩阵 52 项）；`alpha` 指向 `1.8.18-alpha.1`（issue #171：`dsh-opencode-go` 插件直连的 OpenCode Go 订阅识别 + 折算卡的「暂无已识别的订阅用量」提示与基准名澄清；兼容矩阵 52 项）。
+当前 `main` 支持 DSH `0.1.2-alpha.1` ~ `0.4.0-rc.1`。正式版与预览版共享同一兼容矩阵：正式版使用 npm `latest`，预览版使用 `alpha`。当前 `latest` 指向 `1.8.18` 正式版（= `1.8.17` + 已验收的 `1.8.17-alpha.1` / `1.8.17-alpha.2` / `1.8.17-alpha.3` + issue #170 的队列工作区分层提示：宿主 `0.4.0` 适配至 `0.4.0-rc.1`、湖蓝主色、PR #149、PR #159 订阅套餐按量折算、issue #152 排除项只读清单、issue #165 火山方舟 Agent Plan 额度；兼容矩阵 52 项）；`alpha` 指向 `1.8.18-alpha.2`（issue #172：会话明细可清理——隐藏名单可恢复，设置开关默认关、开启后从总额扣除；兼容矩阵 52 项）。
 
 `dsh plugin add` 需要显式 `--profile`，且建议钉具体版本号，避免包管理器的发布冷静期解析到其他版本。当前正式版安装命令：
 
@@ -269,12 +269,15 @@ cost（CNY）= (missInput × p_input + cacheWrite × p_cacheWrite + cacheHit × 
 
 `GET /api/billing/session-usage?session=<会话 id>` 按会话 id 返回该会话（`own`）与其全部后代子会话合计（`family`，无后代时缺省）的用量切片：桶形状（`total` / `byModel` / `byDay` / `byDayModels` / `byDayModelsSite`）与 `usage-stats` 同形，供输入框旁的即时代费条按**自定义单价**重估。聚合发生在宿主进程、按内置目录计价，而自定义单价只存在浏览器本地——`usage-stats` 的 `bySession` / `byTurn` 只有目录价，且 `bySession` 按费用只下发前 100 行（目录价为 0 的会话排在末尾、容易被挤出），所以会话级的重估要按 id 现取（issue #157）。状态码：200 有切片；400 缺 `session` 或形态非法；404 该会话没有已计入的调用；503 聚合器出错。只读、限回环。
 
+`GET/POST /api/billing/session-cleanup` 读取或修改会话清理状态（issue #172）：`GET` 返回 `{ count, excludeFromTotals }`；`POST` 接受 `{ action: 'hide', ids }`（移除会话明细行，整族会话由客户端一并提交）、`{ action: 'clearAll' }`（清空当前全部已知会话）、`{ action: 'restore' }`（恢复已清理）、`{ action: 'setExcludeFromTotals', excludeFromTotals }`（切换「清理的会话是否从总额扣除」，**缺省关**）。关闭时清理只隐藏「会话明细」行，总额 / 日趋势 / 模型用量不变（与官方账单一致）；打开后被清理会话的费用与 token 从这些总额里扣除（可能与官方账单不一致）。写操作只接受回环来源的 JSON 请求。
+
 ## ⚙️ 配置
 
 | 字段                      | 默认                                   | 说明                                                                                                           |
 | ----------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
 | `statsPath`             | 未设置                                  | 回退统计文件 `.dsh-usage-stats.json` 的绝对路径（`sessionPersistence` 不可用时生效）                                            |
 | `ledgerPath`            | `<harness home>/.dsh-usage-ledger.json` | 独立持久用量账本的绝对路径；只保存折叠后的统计（不保存消息正文或会话标题），永久删除会话不会删除已记录的费用与 token。**默认根跟随宿主 harness home**（`DSH_HOME` 环境变量优先，回退 `~/.dsh`），自定义 `DSH_HOME` 的多套隔离环境互不污染（issue #52）                           |
+| `hiddenSessionsPath`    | `<harness home>/.dsh-usage-hidden-sessions.json` | 会话清理名单与「清理的会话从总额扣除」开关的持久化路径（issue #172）；独立于用量账本，清理可恢复（`restore` 只清名单、不改开关） |
 | `taskQueuePath`         | `<harness home>/.dsh-usage-task-queue.json` | 低谷任务队列的绝对路径；包含用户显式提交的 Prompt、工作区、模型与执行状态，原子写入且权限为 0600，备份为 `.bak`。多套 `DSH_HOME` 的队列互不共享 |
 | `balanceApiKeyEnv`      | `DEEPSEEK_API_KEY`                   | DeepSeek 余额查询的凭据引用；仅在 llm-pi-ai 未配置 deepseek 的 `apiKeyEnv` 时兜底使用                                             |
 | `subscriptionProviders` | 内置订阅通道清单（含 `tencent-token-plan`） | 订阅制（coding / token 套餐）provider id 列表，照常统计 token、费用记 0；与订阅卡识别口径对齐。**注意是「替换」默认清单，不是追加**——自定义时要把默认项一并写全，否则被移出的订阅通道会被拉回按量计费 |
@@ -305,7 +308,7 @@ pnpm run build     # tsc -b && tsdown，产出 lib/index.js 与 lib/client.js
 
 ## 📦 发布
 
-本包为独立 npm 包，只维护一份 `main` 代码。正式版使用非预发布版本号并切 `latest`，预览版使用预发布版本号并切 `alpha`；当前 `latest` 指向 `1.8.18` 正式版，`alpha` 指向 `1.8.18-alpha.1`，详见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+本包为独立 npm 包，只维护一份 `main` 代码。正式版使用非预发布版本号并切 `latest`，预览版使用预发布版本号并切 `alpha`；当前 `latest` 指向 `1.8.18` 正式版，`alpha` 指向 `1.8.18-alpha.2`，详见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
 ```sh
 pnpm test && pnpm run build   # 发版前全量测试 + 构建
@@ -320,7 +323,7 @@ npm dist-tag add @kenz1117/dsh-ui-usage-billing@<版本> latest  # 正式版
 
 - **权限等级：high**：读取持久会话日志（文件）、访问多厂商官方 / 订阅 / 余额 / 定价 API（网络）、经凭据 seam 读取 `apiKeyEnv`（凭据）、写入 harness home 下的账本、快照与任务队列（持久状态）。插件自身**不含**命令执行 / Shell；仅用户显式入队时才经宿主创建会话并提交 Prompt，Agent 的工具调用仍由宿主原有权限与审批控制。
 - **更新通道：`user-reviewed`**：本插件具备文件 / 网络 / 凭据能力，DSH STORE 采用每次安装需本机人工确认的通道；安装前请复核仓库、固定 Commit、生命周期脚本与影响范围。
-- **兼容范围**：当前 `main` 的正式版与预览版共享同一兼容矩阵，适配 DSH `0.1.2-alpha.1` ~ `0.4.0-rc.1`，共 52 项逐版本声明。当前正式版为 `1.8.18`（npm `latest`，= `1.8.17` + 已验收的 `1.8.17-alpha.1` / `1.8.17-alpha.2` / `1.8.17-alpha.3` + issue #170 的队列工作区分层提示），预览通道为 `1.8.18-alpha.1`（npm `alpha`）。发行通道与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。Node.js `^22.19.0 || >=24.0.0`。
+- **兼容范围**：当前 `main` 的正式版与预览版共享同一兼容矩阵，适配 DSH `0.1.2-alpha.1` ~ `0.4.0-rc.1`，共 52 项逐版本声明。当前正式版为 `1.8.18`（npm `latest`，= `1.8.17` + 已验收的 `1.8.17-alpha.1` / `1.8.17-alpha.2` / `1.8.17-alpha.3` + issue #170 的队列工作区分层提示），预览通道为 `1.8.18-alpha.2`（npm `alpha`）。发行通道与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。Node.js `^22.19.0 || >=24.0.0`。
 - **生命周期**：无 `preinstall` / `install` / `postinstall` / `prepare`（安装即用）。
 - **不冒用官方**：仅新增自有 entry id `ui-usage-billing`；对 `@deepseek-ai/dsh-*` 仅为 `peerDependencies` 依赖（不重复安装 / 不替换 / 不遮蔽官方组件），包名使用第三方命名空间 `@kenz1117/*`。
 - **打包产物**：运行文件 `lib/*` 与 `cordis.patch.yml` 已随固定 Commit 提交并声明在 `files`。

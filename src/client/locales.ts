@@ -362,6 +362,19 @@ export type UsageBillingKey =
   | 'balanceAlertOnDesc'
   | 'balanceAlertOffDesc'
   | 'balanceAlertThreshold'
+  | 'sessionCleanupSetting'
+  | 'sessionCleanupSettingHint'
+  | 'sessionCleanupDeductToggle'
+  | 'sessionCleanupDeductOn'
+  | 'sessionCleanupDeductOff'
+  | 'sessionCleanupRestore'
+  | 'sessionCleanupCount'
+  | 'sessionRemove'
+  | 'sessionRemoveHint'
+  | 'sessionClearList'
+  | 'sessionClearListHint'
+  | 'sessionCleanupFailed'
+  | 'sessionCleanupLoadFailed'
   | 'planTypeCode'
   | 'planTypeToken'
   | 'subscriptionFeePerMonth'
@@ -958,6 +971,19 @@ export const zh: Record<UsageBillingKey, string> = {
   'balanceAlertOnDesc': '已开启：余额低于阈值时每天提醒一次。',
   'balanceAlertOffDesc': '已关闭系统通知。余额与可用天数照常显示在「账单」里；重新打开后，若当天还没提醒过且余额仍不足，会立即提醒一次。',
   'balanceAlertThreshold': '当前阈值 {amount}（由插件配置 lowBalanceThreshold 设定）',
+  'sessionCleanupSetting': '会话清理',
+  'sessionCleanupSettingHint': '在「账单 → 会话明细」里移除的会话会记入清理名单。默认只隐藏明细行，总览、日趋势与模型用量照常计入；打开开关后，被清理会话的费用和 token 会从这些总额里扣除，数字可能与官方账单不一致（官方计费不受影响）。',
+  'sessionCleanupDeductToggle': '清理的会话从总额扣除',
+  'sessionCleanupDeductOn': '已开启：被清理会话的费用和 token 不再计入总览、日趋势与模型用量，数字可能与官方账单不一致。',
+  'sessionCleanupDeductOff': '已关闭：清理只隐藏「会话明细」里的行，总览与日趋势照常计入（与官方账单一致）。',
+  'sessionCleanupRestore': '恢复已清理',
+  'sessionCleanupCount': '已清理 {count} 个会话',
+  'sessionRemove': '移除',
+  'sessionRemoveHint': '从会话明细中移除（可在 设置 → 高级 → 会话清理 恢复）',
+  'sessionClearList': '清空列表',
+  'sessionClearListHint': '移除当前全部会话明细行（可在 设置 → 高级 → 会话清理 恢复）',
+  'sessionCleanupFailed': '会话清理失败，请重试',
+  'sessionCleanupLoadFailed': '读取清理状态失败：会话清理接口不可用，移除按钮可能无法使用。',
   'planTypeCode': '订阅制',
   'planTypeToken': '按量',
   'subscriptionFeePerMonth': '{amount}/月',
@@ -1559,6 +1585,19 @@ export const en: Record<UsageBillingKey, string> = {
   'balanceAlertOnDesc': 'On: notifies once a day while a balance is below the threshold.',
   'balanceAlertOffDesc': 'System notification off. Balances and days left still show under Bills; turning this back on notifies right away if none was sent today and a balance is still low.',
   'balanceAlertThreshold': 'Current threshold {amount} (set by the plugin config lowBalanceThreshold)',
+  'sessionCleanupSetting': 'Session cleanup',
+  'sessionCleanupSettingHint': 'Sessions removed from Bills → Sessions are kept in a cleanup list. By default only the session rows are hidden and totals stay untouched; turning this on deducts their cost and tokens from Overview, Trends and model usage, which may no longer match official billing (official billing itself is unaffected).',
+  'sessionCleanupDeductToggle': 'Deduct cleaned sessions from totals',
+  'sessionCleanupDeductOn': 'On: cleaned sessions no longer count toward Overview, Trends or model usage; numbers may differ from official billing.',
+  'sessionCleanupDeductOff': 'Off: cleanup only hides rows in the session list; Overview and Trends stay unchanged (matching official billing).',
+  'sessionCleanupRestore': 'Restore cleaned',
+  'sessionCleanupCount': '{count} sessions cleaned',
+  'sessionRemove': 'Remove',
+  'sessionRemoveHint': 'Remove from the session list (restore under Settings → Advanced → Session cleanup)',
+  'sessionClearList': 'Clear list',
+  'sessionClearListHint': 'Remove every session row in the list (restore under Settings → Advanced → Session cleanup)',
+  'sessionCleanupFailed': 'Session cleanup failed; try again',
+  'sessionCleanupLoadFailed': 'Could not read cleanup status: the session cleanup endpoint is unavailable; removing sessions may not work.',
   'planTypeCode': 'Subscription',
   'planTypeToken': 'Usage',
   'subscriptionFeePerMonth': '{amount}/mo',

@@ -176,6 +176,16 @@ export interface AggregateOptions {
      * （issue #103）。读得动的会话一律以日志为准，本回调不参与。
      */
     resolveSessionTitle?: (header: SessionHeader) => string | undefined;
+    /**
+     * 会话清理名单（issue #172）：用户移除的会话不进「会话明细」；`excludeFromTotals`
+     * 为真时整条折叠不进任何总额桶（总览 / 日趋势 / 模型 / 站点 / 峰谷 / 性能 /
+     * 每轮 / 工作区）。`revision` 变化让聚合 TTL 缓存失效，改完马上重算。
+     */
+    resolveHiddenSessions?: () => {
+        ids: ReadonlySet<string>;
+        excludeFromTotals: boolean;
+        revision: number;
+    };
     /** 独立的持久用量账本。启用后，已经成功折叠过的会话即使随后从
      *  sessionPersistence 中永久删除，也会继续计入累计用量。 */
     ledger?: UsageLedgerStore;
@@ -926,6 +936,11 @@ export interface UsageAggregator {
      * @returns 最近一次完成的聚合文档；尚无完成聚合时 undefined。
      */
     lastDocOf(): UsageStatsDocument | undefined;
+    /**
+     * 账本 / 最近一次折叠里已知的全部会话 id（「清空会话明细」用：连被
+     * bySession 封顶挤掉的长尾一起清理，不触发新折叠）。
+     */
+    knownSessionIds(): string[];
     /** 立刻落盘未保存的账本改动（无视节流），供插件卸载时调用；
      *  进行中的聚合先等完再存，折叠失败仍保存已成功部分。 */
     flush(): Promise<void>;
