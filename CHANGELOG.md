@@ -2,11 +2,21 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。条目按版本倒序，只记录用户可感知的变更；完整提交历史见 [GitHub commits](https://github.com/kenz1117/dsh-ui-usage-billing/commits/main)。
 
-当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.4.0-rc.1。当前 `latest` 指向 `1.8.18` 正式版（= `1.8.17` + 已验收的 `1.8.17-alpha.1` / `1.8.17-alpha.2` / `1.8.17-alpha.3` + issue #170 的队列工作区分层提示：宿主 `0.4.0` 适配至 `0.4.0-rc.1`、湖蓝主色、PR #149、PR #159 订阅套餐按量折算、issue #152 排除项只读清单、issue #165 火山方舟 Agent Plan 额度；兼容矩阵 52 项，至宿主 `0.4.0-rc.1`）；`alpha` 指向 `1.8.18-alpha.3`（预览版版本号 = 当前正式版号 + `-alpha.N`）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.4.1-alpha.1。当前 `latest` 指向 `1.8.18` 正式版（= `1.8.17` + 已验收的 `1.8.17-alpha.1` / `1.8.17-alpha.2` / `1.8.17-alpha.3` + issue #170 的队列工作区分层提示：宿主 `0.4.0` 适配至 `0.4.0-rc.1`、湖蓝主色、PR #149、PR #159 订阅套餐按量折算、issue #152 排除项只读清单、issue #165 火山方舟 Agent Plan 额度；兼容矩阵 52 项，至宿主 `0.4.0-rc.1`）；`alpha` 指向 `1.8.18-alpha.4`（预览版版本号 = 当前正式版号 + `-alpha.N`）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
-## 当前版本（1.8.x，适配 DSH 0.1.2-alpha.1 ~ 0.4.0-rc.1）
+## 当前版本（1.8.x，适配 DSH 0.1.2-alpha.1 ~ 0.4.1-alpha.1）
 
 > 安装建议钉具体版本号，避免包管理器的发布冷静期解析到其他版本。
+
+### v1.8.18-alpha.4（2026-12-31）
+
+**预览版**：正式版 `1.8.18` 之后的第四个预览版，适配并声明宿主 `0.4.0-rc.2` / `0.4.1-alpha.1` 兼容性（issue #175）。正式通道不动，`latest` 仍是 `1.8.18`。
+
+- **兼容：适配并声明宿主 `0.4.0-rc.2` / `0.4.1-alpha.1`（矩阵 52 → 54 项），零代码适配**。`0.4.0-rc.2` 只有两处宿主自身修复（工具新建文件权限 0644、分叉按钮显示）；`0.4.1-alpha.1` 的宿主内部调整（Cordis 上游同步、`ctx.use()` 取代 `ctx.plugin()`、生命周期改为 `id` / `isLive` / `isReady` / `isDisposed`、`deepseekAccount` 模块拆分、`ctx.agentPresets.select()`、shell-local 命令生命周期、`writeText` / `writeBytes` 需显式 `FsWriteOptions`、SSH 4、pi-ai 与 OAR 1.12.0、`tool.call.annotation` 附属位）均不在本插件依赖面——逐条核对未调用相关 API，余额服务仍经 `ctx.get('deepseekAccount')` 读取并按既有路径降级。
+- **平台种子镜像宿主新增的裸 `cordis` 说明符（11 → 12 条）**：`0.4.1-alpha.1` 把 `cordis` 与 `@deepseek-ai/cordis` 重定向到同一模块实例，宿主 `packages/client/web/src/platform.ts` 的平台种子多出一项；本仓 `scripts/clientBundle.ts` 的 `PLATFORM_MODULES` 已同步，`DSH_FETCH_HOST_TAG=1 node scripts/check-clientbundle-sync.mjs` 以 `dsh-v0.4.1-alpha.1` tag 校验一致。插件客户端不 import `cordis`，`lib/client.js` 逐字节不变。
+- **开发依赖对齐宿主**：60 个 `dsh-*` pin 由 `0.4.0-rc.1` 升到 `0.4.1-alpha.1`（`dsh-invariants` 未发 0.4.1 版，仍 `0.2.0-rc.2`），cordis 系对齐宿主实际解析版本（`cordis` 4.3.1-alpha.1 / `cordis-plugin-*` 1.3.1-alpha.1 / `schemastery` 3.21.1-alpha.1），`pnpm-lock.yaml` 重锁。
+- **体积**：客户端 bundle **523,406 字节（511.1 KiB，自设强线 540 KiB，余量 28.9 KiB）**、`lib/index.js` 531,046 字节，与 `1.8.18-alpha.3` 逐字节相同。
+- **验收**：`tsc -b` 零错误、1507 用例（132 文件）全绿 / lint 纪律守卫 + 平台种子校验（参照 tag `dsh-v0.4.1-alpha.1`，12 模块一致）全绿 / 平台种子权威校验 `DSH_FETCH_HOST_TAG=1 node scripts/check-clientbundle-sync.mjs` 通过 / `check-compat` 54 项全绿。真机（隔离宿主 `0.4.0-rc.2` 3092 / `0.4.1-alpha.1` 3093，同一 61 会话验收副本，不改本机 `~/.dsh`）：14 组端点状态码一致，`usage-stats` 除时间戳外逐字段相等（9245 次 / ¥226.976 / 61 会话），`session-cleanup`、余额、订阅、中转站、价目、峰谷、队列、任务摘要与按 id 会话切片均 200；无头 Chrome 下 8 个 Tab 的文本量与元素数一致（611/414/1609/2066/623/1749/11814/17964 字），Console 无报错。**未覆盖**：真实 Windows 大账本、宿主 `0.4.1-alpha.1` 之后的版本；`1.8.18` 正式版仍只声明到 `0.4.0-rc.1`（52 项），这两项随晋升版进正式通道。
 
 ### v1.8.18-alpha.3（2026-12-31）
 
