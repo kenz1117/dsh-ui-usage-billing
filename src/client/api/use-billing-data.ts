@@ -34,7 +34,12 @@ export function useReading<T>(load: (signal: AbortSignal) => Promise<Result<T>>,
         if (typeof last === 'number' && typeof next === 'number' && next < last) {
           return { ...prev, stale: true, ...(error && { error }) }
         }
-        if (data === undefined || (result.stale && prev.data !== undefined)) {
+        // A stale snapshot still replaces older data when its timestamp is newer
+        // (issue #174): a slow host aggregation can serve only stale snapshots,
+        // and dropping every stale response froze the sidebar at startup values.
+        // Only non-newer stale snapshots (or endpoints without timestamps) are rejected.
+        const incomingIsNewer = typeof last === 'number' && typeof next === 'number' && next > last
+        if (data === undefined || (result.stale && prev.data !== undefined && !incomingIsNewer)) {
           return { ...prev, stale: true, ...(error && { error }) }
         }
         return { data, stale: !!result.stale, ...(result.stale ? {} : { receivedAt }), ...(error && { error }) }

@@ -3687,7 +3687,9 @@ export function createUsageAggregator(persistence: UsagePersistence, options: Ag
       if (mode === 'full') {
         lastDoc = document
         lastHistory = history
-        lastAt = now
+        // TTL 从折叠完成时刻起算（issue #174）：慢折叠的耗时可能超过 TTL，
+        // 按开始时刻记会让刚完成的文档在下一请求就被判过期、立刻再起一轮全量折叠。
+        lastAt = Date.now()
         lastDocHiddenRevision = hiddenState?.revision ?? 0
       }
       return document

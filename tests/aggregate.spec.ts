@@ -1251,6 +1251,39 @@ describe('createUsageAggregator (incremental cache)', () => {
     expect(reads).toMatchObject({ a: 1, b: 2 })
   })
 
+  it('counts the aggregate TTL from fold completion, not fold start (issue #174)', async () => {
+    vi.useFakeTimers()
+    let release!: () => void
+    let listCalls = 0
+    const rows: SessionEvent[] = [header(1, 'deepseek-v4-flash'), message(2, Date.UTC(2026, 7, 15, 4, 0, 0), USAGE)]
+    const base = fakePersistence({ a: rows })
+    const persistence = {
+      ...base,
+      list: async () => {
+        listCalls += 1
+        if (listCalls === 1) await new Promise<void>(resolve => { release = resolve })
+        return [{ id: 'a' as SessionId }]
+      },
+    } as unknown as UsagePersistence
+    const aggregator = createUsageAggregator(persistence)
+    const first = aggregator.aggregate()
+    // 让第一轮折叠走到持久层 list；随后模拟慢聚合：折叠耗时远超 TTL。
+    await vi.advanceTimersByTimeAsync(0)
+    expect(release).toBeTypeOf('function')
+    await vi.advanceTimersByTimeAsync(AGGREGATE_TTL_MS * 3)
+    release()
+    const doc = await first
+    expect(doc.total.calls).toBe(1)
+    // 刚完成即再请求：TTL 从完成时刻起算 → 命中缓存，不立刻重起一轮全量折叠。
+    const again = await aggregator.aggregate()
+    expect(again).toBe(doc)
+    expect(listCalls).toBe(1)
+    // 完成之后过了 TTL：照常重算。
+    await vi.advanceTimersByTimeAsync(AGGREGATE_TTL_MS + 1000)
+    await aggregator.aggregate()
+    expect(listCalls).toBe(2)
+  })
+
   it('drops cache entries for sessions no longer listed', async () => {
     vi.useFakeTimers()
     const logs: Record<string, SessionEvent[]> = {

@@ -2,11 +2,22 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。条目按版本倒序，只记录用户可感知的变更；完整提交历史见 [GitHub commits](https://github.com/kenz1117/dsh-ui-usage-billing/commits/main)。
 
-当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.4.0-rc.1。当前 `latest` 指向 `1.8.18` 正式版（= `1.8.17` + 已验收的 `1.8.17-alpha.1` / `1.8.17-alpha.2` / `1.8.17-alpha.3` + issue #170 的队列工作区分层提示：宿主 `0.4.0` 适配至 `0.4.0-rc.1`、湖蓝主色、PR #149、PR #159 订阅套餐按量折算、issue #152 排除项只读清单、issue #165 火山方舟 Agent Plan 额度；兼容矩阵 52 项，至宿主 `0.4.0-rc.1`）；`alpha` 指向 `1.8.18-alpha.2`（预览版版本号 = 当前正式版号 + `-alpha.N`）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.4.0-rc.1。当前 `latest` 指向 `1.8.18` 正式版（= `1.8.17` + 已验收的 `1.8.17-alpha.1` / `1.8.17-alpha.2` / `1.8.17-alpha.3` + issue #170 的队列工作区分层提示：宿主 `0.4.0` 适配至 `0.4.0-rc.1`、湖蓝主色、PR #149、PR #159 订阅套餐按量折算、issue #152 排除项只读清单、issue #165 火山方舟 Agent Plan 额度；兼容矩阵 52 项，至宿主 `0.4.0-rc.1`）；`alpha` 指向 `1.8.18-alpha.3`（预览版版本号 = 当前正式版号 + `-alpha.N`）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
 ## 当前版本（1.8.x，适配 DSH 0.1.2-alpha.1 ~ 0.4.0-rc.1）
 
 > 安装建议钉具体版本号，避免包管理器的发布冷静期解析到其他版本。
+
+### v1.8.18-alpha.3（2026-12-31）
+
+**预览版**：正式版 `1.8.18` 之后的第三个预览版，修一个慢聚合下的数据冻结问题（issue #174）。正式通道不动，`latest` 仍是 `1.8.18`。
+
+- **修正：全量聚合慢于响应预算时，较新的 stale 快照不再被客户端丢弃（issue #174）**。报告者（1.8.18 × 宿主 0.4.0-rc.2，Windows，约 3500 个会话、13.5 MB 账本）侧栏「今日消耗 Token」一整天停在启动时的 0，而 `GET /api/billing/usage-stats` 已下发今日 1171 次调用 / 约 5.37 亿 token——只是响应带 `staleSnapshot: true`（一轮全量聚合约 35 分钟，远超响应预算）。
+  - 客户端 `useReading.commit`（`src/client/api/use-billing-data.ts`）此前只要已有数据，就把所有 stale 响应整份丢弃，连 `updatedAt` 更新的那份也不接受。现在只在传入的 stale 快照不比现有数据新时拒绝（`next > last` 才替换）；时间戳相同 / 倒退，以及没有时间戳的余额、订阅、中转站响应照旧保留旧值。
+  - 服务端聚合的 TTL 游标 `lastAt` 原记录折叠**开始**时刻，慢折叠耗时超过 5 秒 TTL 时刚完成就被判过期、下一请求立即再起一轮全量折叠；改为折叠**完成**时 `Date.now()` 起算。`updatedAt` 语义不变。
+  - 新增 `tests/issue-174-stale-snapshot.client.spec.tsx`（较新 stale 被接受、旧 / 相同时间戳被拒）与 `tests/aggregate.spec.ts` 的慢折叠 TTL 用例；变异验证（两处修复各自回退 → 两条用例同时变红）。
+- **体积**：客户端 bundle **523,406 字节（511.1 KiB，自设强线 540 KiB，余量 28.9 KiB）**，较 `1.8.18-alpha.2` +94；`lib/index.js` 531,046 字节（+7）。
+- **验收**：1507 用例（132 文件）全绿 / lint 纪律守卫 + 平台种子校验全绿。真机（隔离宿主 `0.3.0-rc.3` + 无头 Chrome，不改本机 `~/.dsh`）：以受控 `usage-stats` 序列模拟慢聚合——旧 stale 快照（`updatedAt: 1000`）期间侧栏「今日消耗 Token」稳定为 `0`；更新的 stale 快照（`updatedAt: 2000`，今日 1171 次 / 536,817,691 token）到达后不刷新页面，侧栏立即更新为 `536.8M` 且滞后标识保留，Console 报错为空。**未覆盖**：报告者的 Windows 真实大账本环境（本轮用受控响应序列复现同一分支）；`check-compat` 对宿主 `0.4.0-rc.2` / `0.4.1-alpha.1` 仍报漂移（独立适配项 #175）。
 
 ### v1.8.18-alpha.2（2026-12-30）
 
