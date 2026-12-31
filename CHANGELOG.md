@@ -2,11 +2,21 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。条目按版本倒序，只记录用户可感知的变更；完整提交历史见 [GitHub commits](https://github.com/kenz1117/dsh-ui-usage-billing/commits/main)。
 
-当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.4.1-alpha.1。当前 `latest` 指向 `1.8.18` 正式版（= `1.8.17` + 已验收的 `1.8.17-alpha.1` / `1.8.17-alpha.2` / `1.8.17-alpha.3` + issue #170 的队列工作区分层提示：宿主 `0.4.0` 适配至 `0.4.0-rc.1`、湖蓝主色、PR #149、PR #159 订阅套餐按量折算、issue #152 排除项只读清单、issue #165 火山方舟 Agent Plan 额度；兼容矩阵 52 项，至宿主 `0.4.0-rc.1`）；`alpha` 指向 `1.8.18-alpha.4`（预览版版本号 = 当前正式版号 + `-alpha.N`）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.4.1-alpha.1。当前 `latest` 指向 `1.8.19` 正式版（= `1.8.18` + 已验收的 `1.8.18-alpha.2` / `1.8.18-alpha.3` / `1.8.18-alpha.4`：issue #172 会话明细可清理、issue #174 慢聚合下 stale 快照修复、issue #175 宿主 `0.4.0-rc.2` / `0.4.1-alpha.1` 兼容声明，兼容矩阵 54 项，至宿主 `0.4.1-alpha.1`）；`alpha` 仍指向 `1.8.18-alpha.4`（内容已由 `1.8.19` 覆盖；下一个预览版从 `1.8.19-alpha.1` 起）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
 ## 当前版本（1.8.x，适配 DSH 0.1.2-alpha.1 ~ 0.4.1-alpha.1）
 
 > 安装建议钉具体版本号，避免包管理器的发布冷静期解析到其他版本。
+
+### v1.8.19（2026-12-31）
+
+**正式版**：`1.8.18` + 已验收的 `1.8.18-alpha.2` / `1.8.18-alpha.3` / `1.8.18-alpha.4` 三个预览版。只切 npm `latest`；`alpha` 仍停在 `1.8.18-alpha.4`（内容已由本版覆盖；下一个预览版从 `1.8.19-alpha.1` 起）。
+
+- **会话明细可清理（issue #172，开关默认关）**：会话明细每行「移除」+「清空列表」；隐藏名单落在 `<home>/.dsh-usage-hidden-sessions.json`（不改账本，可随时在「设置 → 高级」恢复）；「清理的会话从总额扣除」开关默认关闭，开启后隐藏会话才从总览 / 日趋势 / 模型用量扣除并提示可能与官方账单不一致。新端点 `GET/POST /api/billing/session-cleanup`（`/api/billing/*` 路由 13 → 14）。
+- **慢聚合下较新的 stale 快照不再被客户端丢弃（issue #174）**：客户端 `useReading.commit` 只拒绝不比现有数据新的 stale 响应（`updatedAt` 更新才替换）；服务端聚合 TTL 从折叠完成时刻起算。新增 `tests/issue-174-stale-snapshot.client.spec.tsx` 与 `tests/aggregate.spec.ts` 慢折叠用例。
+- **兼容：适配并声明宿主 `0.4.0-rc.2` / `0.4.1-alpha.1`（矩阵 52 → 54 项，声明范围 `0.1.2-alpha.1 ~ 0.4.1-alpha.1`），零代码适配**：平台种子镜像宿主新增的裸 `cordis` 说明符（11 → 12 条）；开发依赖 60 个 `dsh-*` pin 对齐 `0.4.1-alpha.1`。
+- **体积**：客户端 bundle **523,406 字节（511.1 KiB，自设强线 540 KiB，余量 28.9 KiB）**，较 `1.8.18`（513,672 字节）+9,734 B（issue #172 的清理界面与 issue #174 的 stale 快照判断）；`lib/index.js` 531,046 字节（较 `1.8.18` +9,486，服务端半边，不设门禁）。
+- **验收**：1507 用例（132 文件）全绿 / lint 纪律守卫 + 平台种子校验（参照 tag `dsh-v0.4.1-alpha.1`，12 模块一致）全绿 / `check-compat` 54 项全绿 / `tsc -b` 零错误。真机：issue #172（隔离宿主 + 无头 Chrome，清理往返与开关行为）、issue #174（隔离宿主 `0.3.0-rc.3` + 无头 Chrome，受控 `usage-stats` 序列下旧 stale 快照期间今日 Token 为 0、较新 stale 快照到达即刷新为 536.8M）、宿主 `0.4.0-rc.2`（3092）/ `0.4.1-alpha.1`（3093）同数据 A/B（14 组端点状态码一致、`usage-stats` 除时间戳外逐字段相等、8 Tab 文本量与元素数一致、Console 无报错）。**未覆盖**：真实 Windows 大账本（issue #172 / #174 报告者环境）；宿主 `0.4.1-alpha.1` 之后的版本。
 
 ### v1.8.18-alpha.4（2026-12-31）
 

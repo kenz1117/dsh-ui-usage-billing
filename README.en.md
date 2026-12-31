@@ -133,12 +133,12 @@ Settings are stored in `DSH_HOME/.dsh-usage-peak-schedule.json`, configurable vi
 
 ## 🚀 Quick start
 
-The `main` branch supports DSH `0.1.2-alpha.1` through `0.4.1-alpha.1`. Stable and preview releases share the same compatibility matrix: stable releases use npm `latest`, while previews use `alpha`. npm `latest` currently points to stable `1.8.18` (everything in `1.8.17`, the verified `1.8.17-alpha.1`, `1.8.17-alpha.2` and `1.8.17-alpha.3` previews — host `0.4.0` adaptation through `0.4.0-rc.1`, the lake-blue palette, PR #149, PR #159 subscription API benchmark, the issue #152 read-only exclusion list and issue #165 Volcengine Ark Agent Plan quotas — plus the issue #170 queue workspace hint; 54 per-version declarations); `alpha` points at `1.8.18-alpha.4` (issue #175: host `0.4.0-rc.2` / `0.4.1-alpha.1` compatibility declarations — zero code adaptation, the platform seed mirrors the host's bare `cordis` specifier; 54 per-version declarations).
+The `main` branch supports DSH `0.1.2-alpha.1` through `0.4.1-alpha.1`. Stable and preview releases share the same compatibility matrix: stable releases use npm `latest`, while previews use `alpha`. npm `latest` currently points to stable `1.8.19` (everything in `1.8.18`, plus the verified `1.8.18-alpha.2`, `1.8.18-alpha.3` and `1.8.18-alpha.4` previews — issue #172 session-list cleanup, issue #174 newer stale snapshots accepted under slow aggregation, issue #175 host `0.4.0-rc.2` / `0.4.1-alpha.1` compatibility declarations; 54 per-version declarations); `alpha` still points at `1.8.18-alpha.4` (its content is covered by `1.8.19`; the next preview starts at `1.8.19-alpha.1`).
 
 `dsh plugin add` requires an explicit `--profile`. Pinning an exact version is recommended so a package manager's release cooldown cannot resolve a different version. Install the current stable release with:
 
 ```sh
-dsh plugin --profile web add npm:@kenz1117/dsh-ui-usage-billing@1.8.18
+dsh plugin --profile web add npm:@kenz1117/dsh-ui-usage-billing@1.8.19
 ```
 
 Default installations can also use `@latest`. Check the host with `dsh --version` or `npm ls -g @deepseek-ai/dsh`.
@@ -289,7 +289,7 @@ For on-machine debugging: `dsh plugin --profile web add "link:<absolute path to 
 
 ## 📦 Release
 
-This standalone npm package maintains one `main` codebase. Stable releases use non-prerelease versions and npm `latest`; previews use prerelease versions and npm `alpha`. npm `latest` currently points to stable `1.8.18`, while `alpha` points at `1.8.18-alpha.4`; see [COMPATIBILITY.md](COMPATIBILITY.md).
+This standalone npm package maintains one `main` codebase. Stable releases use non-prerelease versions and npm `latest`; previews use prerelease versions and npm `alpha`. npm `latest` currently points to stable `1.8.19`, while `alpha` still points at `1.8.18-alpha.4` (its content is covered by `1.8.19`); see [COMPATIBILITY.md](COMPATIBILITY.md).
 
 ```sh
 pnpm test && pnpm run build   # full tests + build before release
@@ -304,7 +304,7 @@ The host discovers the browser side automatically via the `dsh.client` declarati
 
 - **Permission level: high**: reads durable Session logs, calls vendor / subscription / balance / pricing APIs, reads `apiKeyEnv` through the credentials seam, and writes the ledger, snapshots and task queue under the harness home. The plugin itself has **no** command-execution / shell capability; only explicit enqueueing creates a host Session and submits a Prompt, while Agent tools remain governed by the host's existing permissions and approvals.
 - **Update channel: `user-reviewed`**: with file / network / credential capabilities, DSH STORE requires local manual confirmation on every install; review the repo, pinned commit, lifecycle scripts, and impact scope before installing.
-- **Compatibility**: stable and preview releases from the current `main` share one matrix covering DSH `0.1.2-alpha.1` through `0.4.1-alpha.1`, with 54 per-version declarations. The current stable release is `1.8.18` (npm `latest`; `1.8.17`, the verified `1.8.17-alpha.1`, `1.8.17-alpha.2` and `1.8.17-alpha.3` previews, plus the issue #170 queue workspace hint); the preview channel is `1.8.18-alpha.4` (npm `alpha`). Release channels and monitoring are documented in [COMPATIBILITY.md](COMPATIBILITY.md). Node.js `^22.19.0 || >=24.0.0`.
+- **Compatibility**: stable and preview releases from the current `main` share one matrix covering DSH `0.1.2-alpha.1` through `0.4.1-alpha.1`, with 54 per-version declarations. The current stable release is `1.8.19` (npm `latest`; `1.8.18` plus the verified `1.8.18-alpha.2`, `1.8.18-alpha.3` and `1.8.18-alpha.4` previews — issue #172 session-list cleanup, issue #174 newer stale snapshots accepted under slow aggregation, issue #175 host `0.4.0-rc.2` / `0.4.1-alpha.1` compatibility declarations); the preview channel is still `1.8.18-alpha.4` (npm `alpha`, its content covered by `1.8.19`). Release channels and monitoring are documented in [COMPATIBILITY.md](COMPATIBILITY.md). Node.js `^22.19.0 || >=24.0.0`.
 - **Lifecycle**: no `preinstall` / `install` / `postinstall` / `prepare` (ready on install).
 - **No impersonation**: adds only its own entry id `ui-usage-billing`; `@deepseek-ai/dsh-*` packages are `peerDependencies` only (no reinstall / replace / shadowing of official components); the package uses the third-party namespace `@kenz1117/*`.
 - **Build artifacts**: runtime files `lib/*` and `cordis.patch.yml` are committed at the pinned commit and declared in `files`.
