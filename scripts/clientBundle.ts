@@ -27,13 +27,13 @@ import type { UserConfig } from 'tsdown'
 import { transform } from 'lightningcss'
 
 /**
- * The host's eleven-entry platform seed, copied verbatim from packages/client/web/src/platform.ts.
+ * The host's twelve-entry platform seed, copied verbatim from packages/client/web/src/platform.ts.
  * These are the specifiers the loader module table answers at runtime, so the browser
  * bundle keeps them external (require) instead of inlining. If the monorepo seed grows,
- * mirror it here.
+ * mirror it here. Host 0.4.1-alpha.1 added the bare `cordis` specifier.
  */
 const PLATFORM_MODULES = [
-  'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/cordis',
+  'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/cordis', 'cordis',
   'zod', '@tanstack/react-virtual',
   '@deepseek-ai/dsh-client-store',
   '@deepseek-ai/dsh-client-ui-slots',
