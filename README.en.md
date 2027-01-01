@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="screenshots/demo.png" alt="dsh-ui-usage-billing — See every cent of your model spend" width="100%">
+  <img src="screenshots/en/demo.png" alt="dsh-ui-usage-billing — See every cent of your model spend" width="100%">
 
   <p><strong>Real usage · Historical ledger · Peak/off-peak pricing · Subscription quotas</strong></p>
 
@@ -22,7 +22,7 @@
 
 The eight dashboard tabs in turn (Overview / Queue / Billing / Usage / Trends / Agents / Rates / Settings):
 
-![Demo](screenshots/demo.gif)
+![Demo](screenshots/en/demo.gif)
 
 ## ✨ Why this plugin
 
@@ -67,13 +67,13 @@ Most billing plugins stop at "token count × unit price". dsh-ui-usage-billing t
 - **Cost bar and alerts**: live turn / Session cost, model-aware peak and quota warnings, plus optional system notifications for tier switches and Session completion.
 - **Shortcut**: bind "Open usage billing dashboard" in the host's Settings → Shortcuts — `⌘⇧D` by default (`Ctrl+Shift+D` on Windows / Linux), rebindable or clearable — so the dashboard stays one keystroke away even with the sidebar entry hidden.
 
-![Sidebar trigger card: today's spend, delta badge and mini-trend](screenshots/sidebar.png)
+![Sidebar trigger card: today's spend, delta badge and mini-trend](screenshots/en/sidebar.png)
 
 ### Eight sections, one consistent ledger
 
 Overview / Queue / Billing / Usage / Trends / Agents / Rates / Settings. The hero and KPIs cover today, 7 days, week, month, all time and custom dates; trends, heatmaps, budgets, rates and searchable settings all read the same real ledger. The 7-day cost preview in the overview does not follow the selected range and opens the 7-day cost trend; day-based ranges are cut in the aggregation host’s time zone (shown in the panel title), so the figures still line up when the host is reached remotely from a browser in another time zone.
 
-![Overview: range-based hero, year/today/month projection, KPIs and usage heatmap](screenshots/overview.png)
+![Overview: range-based hero, year/today/month projection, KPIs and usage heatmap](screenshots/en/overview.png)
 
 <details>
 <summary><strong>Queue, agent and settings details</strong></summary>
@@ -101,7 +101,7 @@ Settings are stored in `DSH_HOME/.dsh-usage-peak-schedule.json`, configurable vi
 - **Real-cost overrides**: set relay-specific prices for the same model and fill gaps for uncatalogued models. For each day and model, an existing site grid (even an empty one) leaves unattributed usage and mixed paid/subscription buckets at the host cost. A missing grid uses the model default or, if absent, the sole source price. The dashboard labels these source estimates because the source is unknown. The picker includes configured, used and catalog models. Save applies complete, unique rows and keeps the last saved price for rows with invalid drafts. Enter `0` explicitly for a free rate.
 - **Budget controls**: global and per-model budgets, 50 / 80 / 100% alerts, balance warnings and last-40-turn spike attribution.
 
-![Rates: model rate table (peak/off-peak split and live rate)](screenshots/pricing.png)
+![Rates: model rate table (peak/off-peak split and live rate)](screenshots/en/pricing.png)
 
 ## 🔌 Subscriptions & balance
 
@@ -112,7 +112,7 @@ Settings are stored in `DSH_HOME/.dsh-usage-peak-schedule.json`, configurable vi
 - **DeepSeek reconciliation** compares the CNY Platform wallet’s balance change with spending attributable to that wallet since the same baseline. When both wallets are active, the plugin can still reconcile traffic to the official API site if the API-key route owns that site exclusively and there are no ambiguous direct calls. A source change, an unavailable wallet or ambiguous spending resets the baseline. The host’s built-in DeepSeek channel (`deepseek-official`) is reconciled against the Platform API-key wallet, and distinct API-key wallets keep separate baselines.
 - **Relays and reconciliation**: merge keys by site, read New API / Sub2API rolling quotas, and cross-check custom endpoints or official balance deltas against the ledger.
 
-![Billing: provider billing & subscriptions (balance, plan quota, model usage) and session detail](screenshots/billing.png)
+![Billing: provider billing & subscriptions (balance, plan quota, model usage) and session detail](screenshots/en/billing.png)
 
 > Detection, endpoints, credentials and troubleshooting for every channel live in the [adapter matrix](docs/adapters.md).
 
@@ -123,7 +123,7 @@ Settings are stored in `DSH_HOME/.dsh-usage-peak-schedule.json`, configurable vi
 - **Trend**: 7 / 30-day cost and calls, the last 40 turns, peak/off-peak share and off-peak savings.
 - **Export**: daily / Session / site CSV, daily-token CSV and full JSON; no chart library or external CDN.
 
-![Trends: daily cost trend, per-turn costs and peak/off-peak share](screenshots/trends.png)
+![Trends: daily cost trend, per-turn costs and peak/off-peak share](screenshots/en/trends.png)
 
 ## 🛡️ Robustness & privacy
 
