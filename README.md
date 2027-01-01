@@ -7,7 +7,7 @@
     <a href="https://github.com/kenz1117/dsh-ui-usage-billing/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/kenz1117/dsh-ui-usage-billing/actions/workflows/ci.yml/badge.svg"></a>
     <a href="https://www.npmjs.com/package/@kenz1117/dsh-ui-usage-billing"><img alt="npm version" src="https://img.shields.io/npm/v/@kenz1117/dsh-ui-usage-billing?logo=npm"></a>
     <a href="https://www.npmjs.com/package/@kenz1117/dsh-ui-usage-billing"><img alt="npm downloads" src="https://img.shields.io/npm/dm/@kenz1117/dsh-ui-usage-billing?logo=npm"></a>
-    <a href="https://github.com/kenz1117/dsh-ui-usage-billing/blob/main/COMPATIBILITY.md"><img alt="DSH 兼容" src="https://img.shields.io/badge/DSH-0.1.2_%7E_0.2.2--rc.5-blue"></a>
+    <a href="https://github.com/kenz1117/dsh-ui-usage-billing/blob/main/COMPATIBILITY.md"><img alt="DSH 兼容" src="https://img.shields.io/badge/DSH-0.1.2--alpha.1_%7E_0.4.1--alpha.1-blue"></a>
     <a href="https://github.com/kenz1117/dsh-ui-usage-billing/blob/main/LICENSE"><img alt="License MIT" src="https://img.shields.io/github/license/kenz1117/dsh-ui-usage-billing"></a>
   </p>
 
@@ -15,6 +15,8 @@
 </div>
 
 ---
+
+> **[预览版 1.8.19-alpha.1](https://github.com/kenz1117/dsh-ui-usage-billing/releases/tag/v1.8.19-alpha.1)** 修复了 DeepSeek 官方按量计费的 2027 年节假日峰谷判定，新增 55 款模型。插件商店默认安装正式版 `1.8.19`。需要这次修复，请按[快速开始](#-快速开始)安装预览版。
 
 ### 演示动图
 
@@ -33,8 +35,8 @@
       <p>用量从持久化会话日志实时聚合，绝不伪造样本（数据到达前显示空快照）；官方余额当日变动与本地账本交叉对账，偏差超阈值主动提示核对——账单经得起质疑。</p>
     </td>
     <td width="50%" valign="top">
-      <h3>价格是活的，历史不重算</h3>
-      <p>models.dev 实时目录 + 内置 28 家厂商的 316 款模型 + 设置面板自定义单价（可按中转站绑定同模型不同价），新模型无需等发版；DeepSeek 分时价按官方变更节点<strong>分段计价</strong>（8-17 前基础价、8-17~8-23 周末计峰、8-23 起周末全谷），价格调整永不回写旧账。</p>
+      <h3>按调用时的规则计费</h3>
+      <p>预览版内置 28 家厂商的 316 款模型。你也可以从 models.dev 刷新价格，或在设置中按中转站为同一模型指定不同单价。DeepSeek 官方分时计费按每次调用发生时生效的规则选择档位。</p>
     </td>
   </tr>
   <tr>
@@ -132,15 +134,23 @@
 
 ## 🚀 快速开始
 
-当前 `main` 支持 DSH `0.1.2-alpha.1` ~ `0.4.1-alpha.1`。正式版与预览版共享同一兼容矩阵：正式版使用 npm `latest`，预览版使用 `alpha`。当前 `latest` 指向 `1.8.19` 正式版（= `1.8.18` + 已验收的 `1.8.18-alpha.2` / `1.8.18-alpha.3` / `1.8.18-alpha.4`：issue #172 会话明细可清理、issue #174 慢聚合下 stale 快照修复、issue #175 宿主 `0.4.0-rc.2` / `0.4.1-alpha.1` 兼容声明；兼容矩阵 54 项）；`alpha` 指向 `1.8.19-alpha.1`（修复 2027 年节假日峰谷计费，补录 55 款模型）。
+用 `dsh --version` 查看宿主版本。两个通道共用一份[兼容矩阵](COMPATIBILITY.md)，列出从 `0.1.2-alpha.1` 到 `0.4.1-alpha.1` 的 54 个 DSH 版本。
 
-`dsh plugin add` 需要显式 `--profile`，且建议钉具体版本号，避免包管理器的发布冷静期解析到其他版本。当前正式版安装命令：
+以下命令**任选一条**。请将 `web` 换成你实际使用的配置名称，并保留完整版本号。
+
+**正式版 · npm `latest`**（插件商店默认安装）
 
 ```sh
 dsh plugin --profile web add npm:@kenz1117/dsh-ui-usage-billing@1.8.19
 ```
 
-默认安装也可使用 `@latest`。可用 `dsh --version` 或 `npm ls -g @deepseek-ai/dsh` 确认宿主版本。
+**预览版 · npm `alpha`**（2027 年节假日修复及 55 款新增模型）
+
+```sh
+dsh plugin --profile web add npm:@kenz1117/dsh-ui-usage-billing@1.8.19-alpha.1
+```
+
+**升级后首次打开**，插件会根据保留的会话日志逐笔重算费用，可能比平时慢。原始日志已删除的会话无法逐笔校正峰谷档位。
 
 也可以在宿主 `cordis.patch.yml` 中手动加入：
 
@@ -200,7 +210,18 @@ cost（CNY）= (missInput × p_input + cacheWrite × p_cacheWrite + cacheHit × 
            —— 价格为原生币种；美元模型按实时 USD → CNY 汇率折算
 ```
 
-统计中的 `input` 为总输入（cacheHit + cacheMiss），估算按命中 / 未命中分拆计价，避免重复计费。支持双档计费的模型按 `DEFAULT_PEAK_SHARE`（默认 0.5）混合高峰与低谷档；周末（北京时间周六 / 周日）全天按低谷价计费。
+总输入 `input = cacheHit + cacheMiss`。缓存写入属于未命中输入，公式中的普通输入为 `missInput = cacheMiss − cacheWrite`。
+
+**DeepSeek 官方按量计费**按调用发生时的北京时间和当时生效的规则判档。仅在调用时间缺失或无效时，才按默认高峰占比 50% 估算分时费用。订阅和中转通道不会自动套用中国节假日表。
+
+**计费规则时间线**沿用北京时间。2026 年 8 月 17 日前按当时的基础价计费。8 月 17 日至 22 日，周末也有高峰时段。8 月 23 日起，周末全天低谷，调休上班的周末也一样。
+
+下表列出预览版在 2027 年默认日历下的两个判档示例。
+
+| 北京时间 | 当前档位 | 下次进入高峰 |
+| --- | --- | --- |
+| 1 月 1 日 10:00 | 元旦全天低谷 | 1 月 4 日 09:00 |
+| 2 月 4 日 19:00 | 低谷，连续覆盖春节假期和 2 月 14 日调休上班的周日 | 2 月 15 日 09:00 |
 
 **缓存写入独立计价（issue #123）**：厂商上报的「写入缓存」token（`cacheWriteTokens`）是未命中输入的子集，厂商对它**单独收费**时按其单价计——OpenAI / Anthropic 恒为输入价的 125%（models.dev 原生 `cache_write`），百炼按官方「显式缓存创建」价。插件把这部分从普通输入价里拆出来单列计价，厂商不单列缓存写入费时（DeepSeek、月之暗面等）仍按输入价计——与旧口径一致。目录里的缓存写入单价只从有据来源派生：厂商加价规则 + 条目内官方价，不凭空取值。
 
@@ -224,7 +245,7 @@ cost（CNY）= (missInput × p_input + cacheWrite × p_cacheWrite + cacheHit × 
 
 ### 支持模型（2027 年 1 月）
 
-内置目录覆盖 28 家厂商的 316 款模型。「费率」展示其中 315 款，另有 1 款退役型号保留在 `src/builtin-catalog.ts` 中用于历史回算。下表列出各厂商的代表型号。
+预览版新增 GLM-5.4、Kimi K3.2 Flash、MiniMax M4、Step 5 等 55 款模型，已有型号的内置单价保持不变。目录共收录 28 家厂商的 316 款模型，其中 315 款在「费率」中展示，另 1 款已退役，仅用于历史计费。
 
 | 厂商       | 代表模型                                        |
 | -------- | -------------------------------------------- |
@@ -311,14 +332,17 @@ pnpm run build     # tsc -b && tsdown，产出 lib/index.js 与 lib/client.js
 
 ## 📦 发布
 
-本包为独立 npm 包，只维护一份 `main` 代码。正式版使用非预发布版本号并切 `latest`，预览版使用预发布版本号并切 `alpha`；当前 `latest` 指向 `1.8.19` 正式版，`alpha` 指向预览版 `1.8.19-alpha.1`，详见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+两个发行通道共用 `main`。发布时只更新所选通道的 npm 标签。请先按[版本策略](COMPATIBILITY.md)确认版本号，正式版须由已验收的预览版晋升。
 
 ```sh
 pnpm test && pnpm run build   # 发版前全量测试 + 构建
-npm publish --access public
-npm dist-tag add @kenz1117/dsh-ui-usage-billing@<版本> alpha   # 预览版
-npm dist-tag add @kenz1117/dsh-ui-usage-billing@<版本> latest  # 正式版
+
 ```
+
+| 通道 | 发布命令（按版本选择一条） |
+| --- | --- |
+| 预览版 | `npm publish --access public --tag alpha` |
+| 正式版 | `npm publish --access public --tag latest` |
 
 宿主通过 `package.json` 的 `dsh.client` 声明（`platform: web`）与 `exports["./client"]` bundle 自动发现浏览器端，无需注册中心登记。兼容矩阵以实际验证为准、逐版本精确声明（`dsh.compatibility.dshReleases`），发布前后跑 `node scripts/check-compat.mjs` 复核。
 
@@ -326,7 +350,7 @@ npm dist-tag add @kenz1117/dsh-ui-usage-billing@<版本> latest  # 正式版
 
 - **权限等级：high**：读取持久会话日志（文件）、访问多厂商官方 / 订阅 / 余额 / 定价 API（网络）、经凭据 seam 读取 `apiKeyEnv`（凭据）、写入 harness home 下的账本、快照与任务队列（持久状态）。插件自身**不含**命令执行 / Shell；仅用户显式入队时才经宿主创建会话并提交 Prompt，Agent 的工具调用仍由宿主原有权限与审批控制。
 - **更新通道：`user-reviewed`**：本插件具备文件 / 网络 / 凭据能力，DSH STORE 采用每次安装需本机人工确认的通道；安装前请复核仓库、固定 Commit、生命周期脚本与影响范围。
-- **兼容范围**：当前 `main` 的正式版与预览版共享同一兼容矩阵，适配 DSH `0.1.2-alpha.1` ~ `0.4.1-alpha.1`，共 54 项逐版本声明。当前正式版为 `1.8.19`（npm `latest`，= `1.8.18` + 已验收的 `1.8.18-alpha.2` / `1.8.18-alpha.3` / `1.8.18-alpha.4`：issue #172 会话明细可清理、issue #174 慢聚合下 stale 快照修复、issue #175 宿主 `0.4.0-rc.2` / `0.4.1-alpha.1` 兼容声明），预览版为 `1.8.19-alpha.1`（npm `alpha`）。发行通道与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。Node.js `^22.19.0 || >=24.0.0`。
+- **兼容范围**见[逐版本兼容矩阵](COMPATIBILITY.md)。两个通道都要求 Node.js `^22.19.0 || >=24.0.0`。
 - **生命周期**：无 `preinstall` / `install` / `postinstall` / `prepare`（安装即用）。
 - **不冒用官方**：仅新增自有 entry id `ui-usage-billing`；对 `@deepseek-ai/dsh-*` 仅为 `peerDependencies` 依赖（不重复安装 / 不替换 / 不遮蔽官方组件），包名使用第三方命名空间 `@kenz1117/*`。
 - **打包产物**：运行文件 `lib/*` 与 `cordis.patch.yml` 已随固定 Commit 提交并声明在 `files`。

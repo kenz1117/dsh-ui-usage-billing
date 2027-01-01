@@ -7,7 +7,7 @@
     <a href="https://github.com/kenz1117/dsh-ui-usage-billing/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/kenz1117/dsh-ui-usage-billing/actions/workflows/ci.yml/badge.svg"></a>
     <a href="https://www.npmjs.com/package/@kenz1117/dsh-ui-usage-billing"><img alt="npm version" src="https://img.shields.io/npm/v/@kenz1117/dsh-ui-usage-billing?logo=npm"></a>
     <a href="https://www.npmjs.com/package/@kenz1117/dsh-ui-usage-billing"><img alt="npm downloads" src="https://img.shields.io/npm/dm/@kenz1117/dsh-ui-usage-billing?logo=npm"></a>
-    <a href="https://github.com/kenz1117/dsh-ui-usage-billing/blob/main/COMPATIBILITY.md"><img alt="DSH compat" src="https://img.shields.io/badge/DSH-0.1.2_%7E_0.2.2--rc.5-blue"></a>
+    <a href="https://github.com/kenz1117/dsh-ui-usage-billing/blob/main/COMPATIBILITY.md"><img alt="DSH compat" src="https://img.shields.io/badge/DSH-0.1.2--alpha.1_%7E_0.4.1--alpha.1-blue"></a>
     <a href="https://github.com/kenz1117/dsh-ui-usage-billing/blob/main/LICENSE"><img alt="License MIT" src="https://img.shields.io/github/license/kenz1117/dsh-ui-usage-billing"></a>
   </p>
 
@@ -15,6 +15,8 @@
 </div>
 
 ---
+
+> **[Preview 1.8.19-alpha.1](https://github.com/kenz1117/dsh-ui-usage-billing/releases/tag/v1.8.19-alpha.1)** fixes 2027 holiday pricing for DeepSeek’s official pay-as-you-go service and adds 55 models. The plugin store installs stable `1.8.19` by default. See [Quick start](#-quick-start) to install the preview.
 
 ### Demo GIF
 
@@ -33,8 +35,8 @@ Most billing plugins stop at "token count × unit price". dsh-ui-usage-billing t
       <p>Usage is aggregated live from persisted session logs — never fabricated (an empty snapshot shows until real data arrives); daily official-balance deltas are cross-checked against the local ledger, and deviations beyond the threshold prompt a review — a bill that survives scrutiny.</p>
     </td>
     <td width="50%" valign="top">
-      <h3>Live prices, history never rewritten</h3>
-      <p>A live models.dev catalog + a built-in catalog of 316 models across 28 vendors + user-defined prices in the settings panel (bindable per relay origin) mean new models never wait for a release; DeepSeek time-of-day prices are <strong>segmented by official change boundaries</strong> (base price before 08-17, weekend peak hours 08-17~08-23, weekend all-day off-peak from 08-23) and later price changes never rewrite old bills.</p>
+      <h3>Pricing rules follow the call date</h3>
+      <p>The preview includes 316 models from 28 vendors. You can refresh prices from models.dev or set a different rate for each relay in Settings. For official DeepSeek time-based billing, the plugin applies the rules in effect when each call occurred.</p>
     </td>
   </tr>
   <tr>
@@ -133,15 +135,23 @@ Settings are stored in `DSH_HOME/.dsh-usage-peak-schedule.json`, configurable vi
 
 ## 🚀 Quick start
 
-The `main` branch supports DSH `0.1.2-alpha.1` through `0.4.1-alpha.1`. Stable and preview releases share the same compatibility matrix: stable releases use npm `latest`, while previews use `alpha`. npm `latest` currently points to stable `1.8.19` (everything in `1.8.18`, plus the verified `1.8.18-alpha.2`, `1.8.18-alpha.3` and `1.8.18-alpha.4` previews — issue #172 session-list cleanup, issue #174 newer stale snapshots accepted under slow aggregation, issue #175 host `0.4.0-rc.2` / `0.4.1-alpha.1` compatibility declarations; 54 per-version declarations); `alpha` points to `1.8.19-alpha.1` with the 2027 holiday billing fix and 55 additional models.
+Check your host version with `dsh --version`. Both channels share a [compatibility matrix](COMPATIBILITY.md) listing 54 DSH releases from `0.1.2-alpha.1` to `0.4.1-alpha.1`.
 
-`dsh plugin add` requires an explicit `--profile`. Pinning an exact version is recommended so a package manager's release cooldown cannot resolve a different version. Install the current stable release with:
+**Run one command below.** Replace `web` with your DSH profile name and keep the exact version number.
+
+**Stable · npm `latest`** (default in the plugin store)
 
 ```sh
 dsh plugin --profile web add npm:@kenz1117/dsh-ui-usage-billing@1.8.19
 ```
 
-Default installations can also use `@latest`. Check the host with `dsh --version` or `npm ls -g @deepseek-ai/dsh`.
+**Preview · npm `alpha`** (2027 holiday fix and 55 additional models)
+
+```sh
+dsh plugin --profile web add npm:@kenz1117/dsh-ui-usage-billing@1.8.19-alpha.1
+```
+
+**On first use after upgrading**, the plugin recalculates costs from retained session logs. This can take longer than usual. If the original logs were deleted, the plugin cannot correct individual calls’ pricing tiers.
 
 Alternatively, add it to the host `cordis.patch.yml` by hand:
 
@@ -193,11 +203,22 @@ Browser                                   Server (Node)
 The rate table (`src/client/pricing.ts`) stores each model in its **native currency**: domestic providers enter CNY directly, overseas providers enter USD. Cost is computed and displayed in CNY uniformly — USD models convert via the **live rate**, domestic models never pass through a rate. At startup the server fetches the live rate and model prices (`src/pricing-fetch.ts`): USD→CNY prefers the Tencent Finance quote (keyless, reachable in China), falling back to open.er-api, then the keyless AllRatesToday endpoint (ECB reference rates, [Exchange rates by AllRatesToday](https://allratestoday.com)), then the built-in default; it then refreshes every 6 hours, and the rate-table modal shows a "today's rate" marker plus live / built-in badge. The **display currency follows the user**: switching ¥ / $ converts each per-1M-token unit price via `convertUnitPrice` at the live rate (falling back to the native currency when the rate is unavailable).
 
 ```
-cost (CNY) = (missInput × p_input + cacheHit × p_cacheHit + output × p_output) / 10⁶
+cost (CNY) = (missInput × p_input + cacheWrite × p_cacheWrite + cacheHit × p_cacheHit + output × p_output) / 10⁶
            —— prices in native currency; USD models convert at the live USD → CNY rate
 ```
 
-`input` in the stats is total input (cacheHit + cacheMiss); estimation splits it into hit / miss to avoid double counting. Models with two-band billing are mixed by `DEFAULT_PEAK_SHARE` (default 0.5); weekends (Beijing Sat/Sun) are charged at the off-peak rate all day.
+Total input is `input = cacheHit + cacheMiss`. Cache writes are a subset of misses, so `missInput = cacheMiss − cacheWrite`. If a provider has no separate cache write rate, writes use the regular input rate.
+
+**Official DeepSeek pay-as-you-go billing** uses Beijing time and the rules in effect at the time of each call. Only a missing or invalid timestamp triggers the default 50% peak estimate for time-based charges. Subscriptions and relays do not automatically inherit the Chinese holiday calendar.
+
+**Pricing timeline (Beijing time)**. Calls before August 17, 2026 use the historical base rate. From August 17 through 22, peak hours also applied on weekends. Since August 23, weekends have been off-peak all day, including weekend make-up workdays.
+
+The preview’s default 2027 calendar gives these results in Beijing time (UTC+8).
+
+| Call time | Tier | Next peak starts |
+| --- | --- | --- |
+| Jan 1, 10:00 | Off-peak all day for New Year’s Day | Jan 4, 09:00 |
+| Feb 4, 19:00 | Off-peak through Spring Festival and the make-up workday on Sunday, Feb 14 | Feb 15, 09:00 |
 
 **Month-to-date forecast**: month-to-date spend + last-7-calendar-day pace × the days still left in the month. Only the days that have not happened yet are extrapolated, so a quiet recent week never inflates the number — earlier versions averaged over the month's *recorded* days and multiplied by the whole month length, which inflated sparsely used months several times over.
 
@@ -207,7 +228,7 @@ cost (CNY) = (missInput × p_input + cacheHit × p_cacheHit + output × p_output
 
 ### Supported models (January 2027)
 
-The built-in catalog covers 316 models across 28 vendors. The Rates tab lists 315 models. One retired model remains in `src/builtin-catalog.ts` for historical billing. The table shows examples from each vendor.
+The preview adds 55 models, including GLM-5.4, Kimi K3.2 Flash, MiniMax M4 and Step 5. Existing built-in rates are unchanged. The catalog covers 316 models from 28 vendors. The Rates tab lists 315 models. The plugin retains one retired model for historical billing.
 
 | Provider  | Representatives                                        |
 | -------- | -------------------------------------------- |
@@ -292,14 +313,17 @@ For on-machine debugging: `dsh plugin --profile web add "link:<absolute path to 
 
 ## 📦 Release
 
-This standalone npm package maintains one `main` codebase. Stable releases use non-prerelease versions and npm `latest`; previews use prerelease versions and npm `alpha`. npm `latest` currently points to stable `1.8.19`, while `alpha` points to preview `1.8.19-alpha.1`; see [COMPATIBILITY.md](COMPATIBILITY.md).
+Both channels use `main`. Update only the npm tag for the selected channel. Check the [versioning policy](COMPATIBILITY.md) first. Promote a verified preview to create a stable release.
 
 ```sh
 pnpm test && pnpm run build   # full tests + build before release
-npm publish --access public
-npm dist-tag add @kenz1117/dsh-ui-usage-billing@<version> alpha   # preview
-npm dist-tag add @kenz1117/dsh-ui-usage-billing@<version> latest  # stable
+
 ```
+
+| Channel | Publish command (choose one) |
+| --- | --- |
+| Preview | `npm publish --access public --tag alpha` |
+| Stable | `npm publish --access public --tag latest` |
 
 The host discovers the browser side automatically via the `dsh.client` declaration (`platform: web`) and the `exports["./client"]` bundle in `package.json` — no registry registration needed. The compatibility matrix is declared per version from actual verification (`dsh.compatibility.dshReleases`); run `node scripts/check-compat.mjs` before and after publishing to re-verify.
 
@@ -307,7 +331,7 @@ The host discovers the browser side automatically via the `dsh.client` declarati
 
 - **Permission level: high**: reads durable Session logs, calls vendor / subscription / balance / pricing APIs, reads `apiKeyEnv` through the credentials seam, and writes the ledger, snapshots and task queue under the harness home. The plugin itself has **no** command-execution / shell capability; only explicit enqueueing creates a host Session and submits a Prompt, while Agent tools remain governed by the host's existing permissions and approvals.
 - **Update channel: `user-reviewed`**: with file / network / credential capabilities, DSH STORE requires local manual confirmation on every install; review the repo, pinned commit, lifecycle scripts, and impact scope before installing.
-- **Compatibility**: stable and preview releases from the current `main` share one matrix covering DSH `0.1.2-alpha.1` through `0.4.1-alpha.1`, with 54 per-version declarations. The current stable release is `1.8.19` (npm `latest`; `1.8.18` plus the verified `1.8.18-alpha.2`, `1.8.18-alpha.3` and `1.8.18-alpha.4` previews — issue #172 session-list cleanup, issue #174 newer stale snapshots accepted under slow aggregation, issue #175 host `0.4.0-rc.2` / `0.4.1-alpha.1` compatibility declarations); the preview is `1.8.19-alpha.1` (npm `alpha`). Release channels and monitoring are documented in [COMPATIBILITY.md](COMPATIBILITY.md). Node.js `^22.19.0 || >=24.0.0`.
+- **Compatibility** is listed [per DSH release](COMPATIBILITY.md). Both channels require Node.js `^22.19.0 || >=24.0.0`.
 - **Lifecycle**: no `preinstall` / `install` / `postinstall` / `prepare` (ready on install).
 - **No impersonation**: adds only its own entry id `ui-usage-billing`; `@deepseek-ai/dsh-*` packages are `peerDependencies` only (no reinstall / replace / shadowing of official components); the package uses the third-party namespace `@kenz1117/*`.
 - **Build artifacts**: runtime files `lib/*` and `cordis.patch.yml` are committed at the pinned commit and declared in `files`.
