@@ -34,13 +34,13 @@ Most billing plugins stop at "token count × unit price". dsh-ui-usage-billing t
     </td>
     <td width="50%" valign="top">
       <h3>Live prices, history never rewritten</h3>
-      <p>A live models.dev catalog + a built-in catalog of 247 models across 25 vendors + user-defined prices in the settings panel (bindable per relay origin) mean new models never wait for a release; DeepSeek time-of-day prices are <strong>segmented by official change boundaries</strong> (base price before 08-17, weekend peak hours 08-17~08-23, weekend all-day off-peak from 08-23) and later price changes never rewrite old bills.</p>
+      <p>A live models.dev catalog + a built-in catalog of 316 models across 28 vendors + user-defined prices in the settings panel (bindable per relay origin) mean new models never wait for a release; DeepSeek time-of-day prices are <strong>segmented by official change boundaries</strong> (base price before 08-17, weekend peak hours 08-17~08-23, weekend all-day off-peak from 08-23) and later price changes never rewrite old bills.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <h3>Peak/off-peak aware, alerts follow the model</h3>
-      <p>The billing channel is detected from the current session's model: DeepSeek metered uses time-of-day prices (weekday 9-12 / 14-18 peak ×2, weekend all-day off-peak), Zhipu Coding Plan uses credit windows (weekday 14-18 peak at full rate, off-peak at <strong>50% of base credits</strong>) — the channel layer is extensible for more providers; a popover / system notification fires automatically before each switch, and only sessions whose current model actually involves peak/off-peak get alerted or show the tier section — no watching the clock.</p>
+      <p>The billing channel is detected from the current session's model: DeepSeek metered uses time-of-day prices (weekday 9-12 / 14-18 peak ×2, weekends and Chinese public holidays off-peak), Zhipu Coding Plan uses credit windows (weekday 14-18 peak at full rate, off-peak at <strong>50% of base credits</strong>) — the channel layer is extensible for more providers; a popover / system notification fires automatically before each switch, and only sessions whose current model actually involves peak/off-peak get alerted or show the tier section — no watching the clock.</p>
     </td>
     <td width="50%" valign="top">
       <h3>Subscriptions, balances and quotas on one screen</h3>
@@ -84,7 +84,7 @@ Overview / Queue / Billing / Usage / Trends / Agents / Rates / Settings. The her
 
 ### Independent peak schedules
 
-In Settings, choose a configured source and DeepSeek time-priced model. Set peak windows, a fixed UTC offset, weekend treatment or off-peak dates. The start of a window is inclusive and its end is exclusive. Empty windows mean all-day off-peak. Both relays and official sources inherit the 09:00–12:00 and 14:00–18:00 weekday windows in UTC+8 with weekends off-peak. Only official sources inherit the built-in holiday calendar. DeepSeek Account and its aliases keep native pricing even on an origin shared with an API key. The task queue uses the official calendar.
+In Settings, choose a configured source and DeepSeek time-priced model. Set peak windows, a fixed UTC offset, weekend treatment or off-peak dates. The start of a window is inclusive and its end is exclusive. Empty windows mean all-day off-peak. Both relays and official sources inherit the 09:00–12:00 and 14:00–18:00 weekday windows in UTC+8 with weekends off-peak. Only official sources inherit the Chinese holiday calendar, which covers 2027. Weekend make-up workdays stay off-peak. DeepSeek Account and its aliases keep native pricing even on an origin shared with an API key. The queue applies the schedule for each task’s source and model.
 
 Changes and clears apply from the effective time shown in the editor. Replay looks up the revision active at each call. A batch save reports each rule separately and keeps rejected drafts for retry. New revisions identify the local API as their source. The caller's identity is unknown. Only consecutive identical settings for a key can be compacted. Reversions and clears keep their historical intervals.
 
@@ -95,7 +95,7 @@ Settings are stored in `DSH_HOME/.dsh-usage-peak-schedule.json`, configurable vi
 ## 💰 Billing engine
 
 - **Channel attribution**: official, direct, relay and unknown routes stay separate; route and model aliases repair historical attribution.
-- **Time-based pricing**: live models.dev data, 247 built-in models across 25 vendors, segmented peak pricing and live FX; later changes never rewrite history.
+- **Time-based pricing**: live models.dev data, 316 built-in models across 28 vendors, segmented peak pricing and live FX; later changes never rewrite history.
 - **Real-cost overrides**: set relay-specific prices for the same model and fill gaps for uncatalogued models. For each day and model, an existing site grid (even an empty one) leaves unattributed usage and mixed paid/subscription buckets at the host cost. A missing grid uses the model default or, if absent, the sole source price. The dashboard labels these source estimates because the source is unknown. The picker includes configured, used and catalog models. Save applies complete, unique rows and keeps the last saved price for rows with invalid drafts. Enter `0` explicitly for a free rate.
 - **Budget controls**: global and per-model budgets, 50 / 80 / 100% alerts, balance warnings and last-40-turn spike attribution.
 
@@ -133,7 +133,7 @@ Settings are stored in `DSH_HOME/.dsh-usage-peak-schedule.json`, configurable vi
 
 ## 🚀 Quick start
 
-The `main` branch supports DSH `0.1.2-alpha.1` through `0.4.1-alpha.1`. Stable and preview releases share the same compatibility matrix: stable releases use npm `latest`, while previews use `alpha`. npm `latest` currently points to stable `1.8.19` (everything in `1.8.18`, plus the verified `1.8.18-alpha.2`, `1.8.18-alpha.3` and `1.8.18-alpha.4` previews — issue #172 session-list cleanup, issue #174 newer stale snapshots accepted under slow aggregation, issue #175 host `0.4.0-rc.2` / `0.4.1-alpha.1` compatibility declarations; 54 per-version declarations); `alpha` still points at `1.8.18-alpha.4` (its content is covered by `1.8.19`; the next preview starts at `1.8.19-alpha.1`).
+The `main` branch supports DSH `0.1.2-alpha.1` through `0.4.1-alpha.1`. Stable and preview releases share the same compatibility matrix: stable releases use npm `latest`, while previews use `alpha`. npm `latest` currently points to stable `1.8.19` (everything in `1.8.18`, plus the verified `1.8.18-alpha.2`, `1.8.18-alpha.3` and `1.8.18-alpha.4` previews — issue #172 session-list cleanup, issue #174 newer stale snapshots accepted under slow aggregation, issue #175 host `0.4.0-rc.2` / `0.4.1-alpha.1` compatibility declarations; 54 per-version declarations); `alpha` points to `1.8.19-alpha.1` with the 2027 holiday billing fix and 55 additional models.
 
 `dsh plugin add` requires an explicit `--profile`. Pinning an exact version is recommended so a package manager's release cooldown cannot resolve a different version. Install the current stable release with:
 
@@ -205,37 +205,40 @@ cost (CNY) = (missInput × p_input + cacheHit × p_cacheHit + output × p_output
 
 **Relay groups and recharge cost (Settings).** For each origin, model and effective day, enter the group multiplier, base site-USD token rates before that multiplier, and CNY paid per site dollar. For example, ¥60 for a $100 credit gives `0.6`. Rules are stored in the current browser. The card shows its own covered subtotal and counts calls lacking sufficient information. Exclude a switch day when the day's usage cannot be split between groups.
 
-### Supported models (2026-11 lineup, OpenAI-compatible series, 247 models)
+### Supported models (January 2027)
 
-The full catalog lives in the Rates tab and in `BUILTIN_MODEL_CATALOG` of `src/builtin-catalog.ts` (246 active + 1 retired model kept for historical repricing); representative models per vendor below.
+The built-in catalog covers 316 models across 28 vendors. The Rates tab lists 315 models. One retired model remains in `src/builtin-catalog.ts` for historical billing. The table shows examples from each vendor.
 
 | Provider  | Representatives                                        |
 | -------- | -------------------------------------------- |
 | DeepSeek | V4.1 Flash, V4 Pro (3 models; priced per official change boundary: base tier → peak/off-peak v1 → weekend off-peak) |
-| Zhipu AI  | GLM-5.3, GLM-5.2 (17 models)                     |
-| Aliyun    | Qwen3.8 Max, Qwen3-Coder 480B (27 models)        |
-| Doubao    | Doubao Seed-2.1 Pro, Doubao Seed-2.0 Pro (13 models) |
-| Moonshot  | Kimi K3.1 Pro, Kimi K3.1 Pro Highspeed, Kimi K3, Kimi K2.7 Code (18 models) |
+| Zhipu AI | GLM-5.4 / GLM-5.3 (19 models) |
+| Aliyun | Qwen4 35B A3B / Qwen4 Max (44 models) |
+| Doubao | Doubao Seed 2.2 Turbo / Coze 2.2 Turbo (17 models) |
+| Moonshot | Kimi K3.2 Flash / Kimi K3.1 Pro (19 models) |
 | Xiaomi    | MiMo V2.6 Pro (6 models)                         |
-| MiniMax   | MiniMax-M3, MiniMax-M2.7 (8 models)              |
+| MiniMax | MiniMax-M4 / MiniMax-M4-Highspeed (10 models) |
 | Unisound  | U2 Flash, Unisound U2 (3 models)                 |
 | Baidu     | ERNIE-5.1, ERNIE-4.5 300B (2 models)             |
-| Tencent   | Hunyuan Hy4 (limited 50% promo), Hunyuan Hy4 Preview, Hunyuan Hy3 (9 models) |
-| Anthropic | Claude Opus 5, Claude Sonnet 5 (14 models)    |
-| Mistral AI | Mistral Large 3, Mistral Small 4 (30 models)     |
-| Cohere    | Command A, Command R (7 models)                 |
-| OpenAI    | GPT-6 Astra, GPT-5.6 Sol / Terra / Luna (39 models) |
-| Google    | Gemini 3.1 Pro, Gemini 3.6 Flash (25 models)      |
+| Tencent | Hy4 Flash / Hy4 / Hy3 (10 models) |
+| Anthropic | Claude Opus 5.6 / Sonnet 5.6 (17 models) |
+| Mistral AI | Mistral 5 Flash / Nano (33 models) |
+| Cohere | Command A / Command R (10 models) |
+| OpenAI | GPT-6.3 Astra / GPT-6.2 Sol (49 models) |
+| Google | Gemini Helium / Gemini 4 Neon (33 models) |
 | xAI       | Grok 4.7, Grok 4.20 (8 models)                     |
-| Meta      | Llama 4 Maverick, Muse Spark 1.3 (8 models)                     |
+| Meta | Muse Ember 1.1 / Llama 4 Maverick (10 models) |
 | Meituan   | LongCat 2.0 (estimated)                             |
 | ModelBest | MiniCPM-V 4.5 (estimated)                           |
 | Xiaohongshu | Dots3-Note Preview (estimated)                      |
 | 01.AI     | Yi-Lightning                                  |
-| StepFun   | Step 3.7 Flash, Step 5 Preview (3 models)                                |
+| StepFun | Step 5 / StepAudio 3 Chat (7 models) |
 | iFlytek   | Spark 4.0 Ultra (plan-based)¹                       |
 | SenseTime | SenseNova 6.5 (beta)¹                         |
 | Baichuan  | Baichuan M3-Plus                              |
+| Upstage | Solar Mini 4.5 / Solar Pro 4 |
+| SubQ | SubQ Savant 1.5 / 1.4 |
+| Inception | Mercury 3 / Mercury Edit 2 |
 | Other     | Unified fallback pricing for uncatalogued models (cost 0)                      |
 
 > ¹ iFlytek and SenseTime have not published per-token prices — the table shows estimates; cost is 0 when these models go through a subscription channel (coding / token plan / opencode), and recalibrates automatically when official pricing is published. Subscription channels align with pi-ai built-in providers (kimi-coding, zai-coding-cn, opencode, opencode-go, dsh-opencode-go, qwen/xiaomi token-plan regional variants), overridable via `subscriptionProviders`.
@@ -289,7 +292,7 @@ For on-machine debugging: `dsh plugin --profile web add "link:<absolute path to 
 
 ## 📦 Release
 
-This standalone npm package maintains one `main` codebase. Stable releases use non-prerelease versions and npm `latest`; previews use prerelease versions and npm `alpha`. npm `latest` currently points to stable `1.8.19`, while `alpha` still points at `1.8.18-alpha.4` (its content is covered by `1.8.19`); see [COMPATIBILITY.md](COMPATIBILITY.md).
+This standalone npm package maintains one `main` codebase. Stable releases use non-prerelease versions and npm `latest`; previews use prerelease versions and npm `alpha`. npm `latest` currently points to stable `1.8.19`, while `alpha` points to preview `1.8.19-alpha.1`; see [COMPATIBILITY.md](COMPATIBILITY.md).
 
 ```sh
 pnpm test && pnpm run build   # full tests + build before release
@@ -304,7 +307,7 @@ The host discovers the browser side automatically via the `dsh.client` declarati
 
 - **Permission level: high**: reads durable Session logs, calls vendor / subscription / balance / pricing APIs, reads `apiKeyEnv` through the credentials seam, and writes the ledger, snapshots and task queue under the harness home. The plugin itself has **no** command-execution / shell capability; only explicit enqueueing creates a host Session and submits a Prompt, while Agent tools remain governed by the host's existing permissions and approvals.
 - **Update channel: `user-reviewed`**: with file / network / credential capabilities, DSH STORE requires local manual confirmation on every install; review the repo, pinned commit, lifecycle scripts, and impact scope before installing.
-- **Compatibility**: stable and preview releases from the current `main` share one matrix covering DSH `0.1.2-alpha.1` through `0.4.1-alpha.1`, with 54 per-version declarations. The current stable release is `1.8.19` (npm `latest`; `1.8.18` plus the verified `1.8.18-alpha.2`, `1.8.18-alpha.3` and `1.8.18-alpha.4` previews — issue #172 session-list cleanup, issue #174 newer stale snapshots accepted under slow aggregation, issue #175 host `0.4.0-rc.2` / `0.4.1-alpha.1` compatibility declarations); the preview channel is still `1.8.18-alpha.4` (npm `alpha`, its content covered by `1.8.19`). Release channels and monitoring are documented in [COMPATIBILITY.md](COMPATIBILITY.md). Node.js `^22.19.0 || >=24.0.0`.
+- **Compatibility**: stable and preview releases from the current `main` share one matrix covering DSH `0.1.2-alpha.1` through `0.4.1-alpha.1`, with 54 per-version declarations. The current stable release is `1.8.19` (npm `latest`; `1.8.18` plus the verified `1.8.18-alpha.2`, `1.8.18-alpha.3` and `1.8.18-alpha.4` previews — issue #172 session-list cleanup, issue #174 newer stale snapshots accepted under slow aggregation, issue #175 host `0.4.0-rc.2` / `0.4.1-alpha.1` compatibility declarations); the preview is `1.8.19-alpha.1` (npm `alpha`). Release channels and monitoring are documented in [COMPATIBILITY.md](COMPATIBILITY.md). Node.js `^22.19.0 || >=24.0.0`.
 - **Lifecycle**: no `preinstall` / `install` / `postinstall` / `prepare` (ready on install).
 - **No impersonation**: adds only its own entry id `ui-usage-billing`; `@deepseek-ai/dsh-*` packages are `peerDependencies` only (no reinstall / replace / shadowing of official components); the package uses the third-party namespace `@kenz1117/*`.
 - **Build artifacts**: runtime files `lib/*` and `cordis.patch.yml` are committed at the pinned commit and declared in `files`.
@@ -351,7 +354,7 @@ Boundaries: the tool reads only this plugin's own aggregates — never Session b
 - [@ciphoo](https://github.com/ciphoo) — MiniMax CN Token Plan quota support (PR #5), `minimax-cn` subscription key wiring (PR #12), a concurrent-ledger-write `MoveFileExW EPERM` fix on Windows (PR #11)
 - [@fabulousyuann-tech](https://github.com/fabulousyuann-tech) — durable ledger that retains usage after session deletion (PR #8)
 - [@hi-fangj](https://github.com/hi-fangj) — hover tooltip with the exact per-day token breakdown on the token daily chart (PR #21), the live-cost capsule toggle (PR #22), the per-model view and legend focus for the token daily chart (PR #23), and the per-model comparison curve in the perf panel (PR #24)
-- [@aizhimoran](https://github.com/aizhimoran) — peak/off-peak tiering for Chinese statutory holidays and shifted workdays: DeepSeek usage-based pricing bills holidays entirely at the off-peak rate (official 2026-09-19), with a 10-day countdown scan window (issue #73, PR #74)
+- [@aizhimoran](https://github.com/aizhimoran) — peak/off-peak tiering for Chinese statutory holidays and shifted workdays: DeepSeek usage-based pricing bills holidays entirely at the off-peak rate (official 2026-09-19) (issue #73, PR #74)
 - [@kidbird](https://github.com/kidbird) — wired up the international Z.ai Coding Plan (`zai-coding`) subscription quota, pinning each route to its own region with split key fields (PR #79)
 - [@yuxu4468-hash](https://github.com/yuxu4468-hash) — cataloging for bare relay-exposed model ids: Grok 4.5/4.6, GPT-5.5, GPT-6.1 Sol, Claude Opus 4.7/4.8 and Fable 5 (PR #87), plus the GPT image models `gpt-image-2` / `gpt-image-2.5-sunburst` (PR #88)
 - [@JinruiWang](https://github.com/JinruiWang) — workbuddy adapter channel pricing and the fold-before-live-catalog dual-caliber fix: the known-channel list, three lazy-reprice gates (ledger, cache hit, incremental cursor) and the stable-stamp reproduction test (issue #90)

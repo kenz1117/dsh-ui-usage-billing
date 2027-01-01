@@ -131,10 +131,23 @@ export function readScheduleHistory(value: unknown): { history: ScheduleHistory;
   return { history, notices }
 }
 export const TIER_BOUNDARY_MINUTES = [540, 720, 840, 1080] as const
-export const officialHolidays = '20260925 20260926 20260927 20261001 20261002 20261003 20261004 20261005 20261006 20261007'
+// NateScarlet/holiday-cn 各年 isOffDay=true，自 2026-08-23 分时规则生效后收录。
+// 调休上班的周末仍由周末规则判谷。按国务院公告逐年追加，计费、设置和队列共用。
+export const officialHolidays: readonly string[] = [
+  // https://www.gov.cn/zhengce/zhengceku/202511/content_7047091.htm
+  '20260925 20260926 20260927 20261001 20261002 20261003 20261004 20261005 20261006 20261007',
+  // https://www.gov.cn/zhengce/zhengceku/202611/content_7085102.htm
+  '20270101 20270102 20270103',
+  '20270205 20270206 20270207 20270208 20270209 20270210 20270211 20270212 20270213',
+  '20270403 20270404 20270405',
+  '20270501 20270502 20270503 20270504 20270505',
+  '20270609',
+  '20270915',
+  '20271001 20271002 20271003 20271004 20271005 20271006 20271007',
+].flatMap(group => group.split(' '))
 export function effectiveRule(source: string, rule: PeakRule): Required<PeakRule> {
   const official = source === 'site:https://api.deepseek.com' || /^direct:deepseek(?:-|$)/i.test(source)
-  return { windows: [...TIER_BOUNDARY_MINUTES], holidays: official ? officialHolidays.split(' ') : [], weekendOffPeak: true, utcOffsetMinutes: 480, ...rule }
+  return { windows: [...TIER_BOUNDARY_MINUTES], holidays: official ? [...officialHolidays] : [], weekendOffPeak: true, utcOffsetMinutes: 480, ...rule }
 }
 export function customTier(time: number, rule: Required<PeakRule>): 'peak' | 'offPeak' {
   const local = new Date(time + rule.utcOffsetMinutes * 60_000)

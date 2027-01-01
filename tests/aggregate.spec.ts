@@ -2886,8 +2886,7 @@ describe('subscriptionMatcher by reference (MiniMax key-based exemption)', () =>
 })
 
 describe('subscription planTierTokens tracking', () => {
-  it('records peak and offPeak token buckets for subscription calls while keeping FOLD_VERSION=26 and real cost zero', async () => {
-    expect(FOLD_VERSION).toBe(26)
+  it('records peak and offPeak token buckets for subscription calls while keeping real cost zero', async () => {
     // 2026-12-15 为周二，高峰边界是北京时间 12:00（UTC 04:00）。两次调用取边界前后各 30 秒
     // （11:59:30 高峰、12:00:30 低谷）：在任何时区的机器上都落在同一个本地日，日键才一致——
     // 相隔 10 小时的话，在 UTC-5 的机器上会分属 12-14 与 12-15 两个日键。

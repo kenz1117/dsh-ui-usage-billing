@@ -1451,7 +1451,8 @@ export function mergeUsageLedgerDocuments(document: UsageLedgerDocument, existin
 // 26: configured routes remain billable even when a public label or endpoint is unavailable.
 // 注：订阅格 `planTierTokens` 随后续自然折叠写入，不 bump FOLD_VERSION（避免升级首启对所有用户全量重折）；
 // 存量未重折行由客户端与 reconcileLedgerFold 分三级标注回填/近似。
-export const FOLD_VERSION = 26
+// 27：补齐 2027 假期与模型目录。按事件时刻重折仍有日志的会话，纠正已缓存的元旦峰价。
+export const FOLD_VERSION = 27
 
 /** 账本里拒读记录的条数上限：防异常环境（大量损坏日志）把账本撑爆；
  *  超限按 Map 插入序保留前 N 条（最早发现的先留，stamp 失效的自然被清理让位）。 */

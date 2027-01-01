@@ -203,10 +203,25 @@ describe('中国法定节假日', () => {
     expect(tierCountdown(beijingDate('2026-10-07', 23)).nextSwitchInMs).toBe(10 * 60 * 60 * 1000)
   })
 
-  it('表中未收录的年份退化为「仅周末低谷」，不引入伪边界', () => {
-    // 2027-01-01 是周五；表只收录到 2026，故仍按工作日峰段判——需每年更新表。
-    expect(tierAt(beijingDate('2027-01-01', 10))).toBe('peak')
-    expect(tierCountdown(beijingDate('2027-01-01', 10)).nextSwitchInMs).toBe(2 * 60 * 60 * 1000)
+  it('跨年倒计时跳过元旦与周末，周一 09:00 准时转峰', () => {
+    const next = beijingDate('2027-01-04', 9)
+    for (const at of [beijingDate('2026-12-31', 18), beijingDate('2027-01-01', 10), next - 1]) {
+      expect(tierCountdown(at)).toEqual({ tier: 'offPeak', nextSwitchInMs: next - at })
+    }
+    expect(tierAt(next)).toBe('peak')
+    expect(upcomingTierSwitch(beijingDate('2027-01-01', 8, 59), 60_000)).toBeNull()
+  })
+
+  it('春节九天加调休周日连续低谷，节前能找到第 11 天后的真实切换点', () => {
+    const now = beijingDate('2027-02-04', 19)
+    const next = beijingDate('2027-02-15', 9)
+    expect(tierCountdown(now)).toEqual({ tier: 'offPeak', nextSwitchInMs: next - now })
+    expect(tierAt(beijingDate('2027-02-14', 10))).toBe('offPeak')
+    expect(tierAt(next)).toBe('peak')
+  })
+
+  it.each(['02-12', '04-05', '05-05', '06-09', '09-15', '10-07'])('2027-%s 工作日放假全天低谷', date => {
+    expect(tierAt(beijingDate(`2027-${date}`, 15))).toBe('offPeak')
   })
 
   it('智谱 Coding Plan 不套用 DeepSeek 的节假日口径', () => {

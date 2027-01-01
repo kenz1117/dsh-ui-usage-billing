@@ -61,7 +61,7 @@ export declare function readScheduleHistory(value: unknown): {
     notices: ScheduleNotice[];
 };
 export declare const TIER_BOUNDARY_MINUTES: readonly [540, 720, 840, 1080];
-export declare const officialHolidays = "20260925 20260926 20260927 20261001 20261002 20261003 20261004 20261005 20261006 20261007";
+export declare const officialHolidays: readonly string[];
 export declare function effectiveRule(source: string, rule: PeakRule): Required<PeakRule>;
 export declare function customTier(time: number, rule: Required<PeakRule>): 'peak' | 'offPeak';
 //# sourceMappingURL=peak-schedule.d.ts.map

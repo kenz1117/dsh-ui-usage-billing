@@ -2,11 +2,20 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。条目按版本倒序，只记录用户可感知的变更；完整提交历史见 [GitHub commits](https://github.com/kenz1117/dsh-ui-usage-billing/commits/main)。
 
-当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.4.1-alpha.1。当前 `latest` 指向 `1.8.19` 正式版（= `1.8.18` + 已验收的 `1.8.18-alpha.2` / `1.8.18-alpha.3` / `1.8.18-alpha.4`：issue #172 会话明细可清理、issue #174 慢聚合下 stale 快照修复、issue #175 宿主 `0.4.0-rc.2` / `0.4.1-alpha.1` 兼容声明，兼容矩阵 54 项，至宿主 `0.4.1-alpha.1`）；`alpha` 仍指向 `1.8.18-alpha.4`（内容已由 `1.8.19` 覆盖；下一个预览版从 `1.8.19-alpha.1` 起）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+当前只维护一份 `main` 代码，分为**正式版**（非预发布版本号、npm `latest`、正式 GitHub Release）与**预览版**（预发布版本号、npm `alpha`、Pre-release）两个发行通道，共同适配 DSH 0.1.2-alpha.1 ~ 0.4.1-alpha.1。当前 `latest` 指向 `1.8.19` 正式版（= `1.8.18` + 已验收的 `1.8.18-alpha.2` / `1.8.18-alpha.3` / `1.8.18-alpha.4`：issue #172 会话明细可清理、issue #174 慢聚合下 stale 快照修复、issue #175 宿主 `0.4.0-rc.2` / `0.4.1-alpha.1` 兼容声明，兼容矩阵 54 项，至宿主 `0.4.1-alpha.1`）；`alpha` 指向 `1.8.19-alpha.1`（修复 2027 年节假日峰谷计费，补录 55 款模型）。后续正式版只切 `latest`，预览版只切 `alpha`。标签策略与监控机制见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
 ## 当前版本（1.8.x，适配 DSH 0.1.2-alpha.1 ~ 0.4.1-alpha.1）
 
 > 安装建议钉具体版本号，避免包管理器的发布冷静期解析到其他版本。
+
+### v1.8.19-alpha.1（2027-01-01）
+
+本次预览版修复了 DeepSeek 官方按量通道跨年后的峰谷计费，并补录 55 款模型。npm `alpha` 为 `1.8.19-alpha.1`，正式版 `latest` 仍为 `1.8.19`。
+
+- 2027 年元旦全天按低谷计费。北京时间 1 月 1 日上午 10 点，下一次转峰为 1 月 4 日上午 9 点。春节倒计时会跳过九天假期和调休上班的周日，直到 2 月 15 日上午 9 点。低谷队列按任务来源与模型判档。
+- 升级后首次聚合会根据保留的会话日志重算费用，可能比平时慢。原始日志已删除的会话无法逐笔重算峰谷。
+- 新增 GLM-5.4、Kimi K3.2 Flash、MiniMax M4、Step 5、Qwen4 35B A3B、Doubao Seed 2.2 Turbo、Claude 5.6、GPT-6.3 Astra 等。内置目录覆盖 28 家厂商、316 款模型，已有型号单价保持不变。
+- 继续支持既有的 54 个 DSH 版本，范围从 `0.1.2-alpha.1` 到 `0.4.1-alpha.1`。
 
 ### v1.8.19（2026-12-31）
 

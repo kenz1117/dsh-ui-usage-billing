@@ -55,6 +55,19 @@ describe('按来源判档（issue #143）', () => {
     expect(tierOf({ channel: SUBSCRIPTION, schedule: undefined, catalogKey: 'flash' }, holiday)).toBe('peak')
   })
 
+  it('元旦仅官方来源继承假日，显式清空假期仍按窗口判档', () => {
+    const at = Date.parse('2027-01-01T10:00:00+08:00')
+    const key = scheduleKey(OFFICIAL.source, 'flash')
+    const facts = { channel: OFFICIAL, catalogKey: 'flash', schedule: undefined }
+    const inherited = { ...facts, schedule: { version: 2 as const, models: { [key]: { utcOffsetMinutes: 480 } } } }
+    for (const task of [facts, inherited]) {
+      expect(tierOf(task, at)).toBe('offPeak')
+      expect(nextSwitchMsOf(task, at)).toBe(71 * 3_600_000)
+    }
+    expect(tierOf({ ...facts, channel: SUBSCRIPTION }, at)).toBe('peak')
+    expect(tierOf({ ...facts, schedule: { version: 2, models: { [key]: { holidays: [] } } } }, at)).toBe('peak')
+  })
+
   it('用户为该来源 × 模型配的时段优先于来源默认窗口', () => {
     const schedule: PeakSchedule = {
       version: 2,

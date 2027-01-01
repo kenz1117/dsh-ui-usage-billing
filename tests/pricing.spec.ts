@@ -1166,6 +1166,35 @@ describe('catalog expansion 2026-10-23 (first-party vendors)', () => {
   })
 })
 
+describe('catalog expansion 2027-01-01', () => {
+  it.each([
+    ['ZHIPU/GLM-5.4', 'glm-5.4', 8, 2, 28],
+    ['k3.2-flash', 'kimi-k3.2-flash', 2, 0.04, 8],
+    ['kimi-k3-2-flash-261221', 'kimi-k3.2-flash', 2, 0.04, 8],
+    ['MiniMax/MiniMax-M4', 'minimax-m4', 5, 0.3, 20],
+    ['MiniMax-M4-Highspeed', 'minimax-m4-highspeed', 10, 0.6, 40],
+    ['stepfun/step-5', 'step-5', 7, 0.7, 20],
+    ['doubao-seed-2-2-turbo-261215', 'doubao-seed-2.2-turbo', 3, 0.15, 15],
+    ['qwen4-35b-a3b', 'qwen4-35b-a3b', 0.4, 0.02, 2.4],
+  ] as const)('prices %s in CNY without a live catalog', (id, key, input, cacheHit, output) => {
+    const entry = modelOf(id)
+    expect(entry.key).toBe(key)
+    expect(entry.price).toMatchObject({ currency: 'CNY', input, cacheHit, output })
+    expect(computeCostAt(entry, { input: 2e6, cacheMiss: 1e6, cacheHit: 1e6, output: 1e6 },
+      Date.parse('2027-01-01T02:00Z'))).toBeCloseTo(input + cacheHit + output)
+  })
+
+  it('displays standard USD prices and charges cache writes separately', () => {
+    const rows = new Map(catalogEntries().map(row => [row.key, row.price]))
+    expect(rows.get('gpt-6.3-astra')).toMatchObject({ currency: 'USD', input: 8, cacheHit: 0.4, cacheWrite: 10, output: 40 })
+    expect(rows.get('claude-opus-5-6')).toMatchObject({ currency: 'USD', input: 4, cacheHit: 0.2, cacheWrite: 5, output: 20 })
+    expect(rows.get('claude-sonnet-5-6')?.cacheWrite).toBe(2.5)
+    expect(rows.get('qwen4-35b-a3b')?.cacheWrite).toBe(0.5)
+    expect(rows.get('gemini-helium')).toMatchObject({ currency: 'USD', input: 1.5, cacheHit: 0.075, output: 7.5 })
+    expect(resolveCatalogKey('deepseek-v4.1-flash-1214')).toBe('flash')
+  })
+})
+
 describe('catalog expansion 2026-11-25 (近两周一手厂商新模型)', () => {
   it('resolves the newly covered official ids', () => {
     // 一批此前落「未收录」的官方 id：补录后应各自命中对应目录键。

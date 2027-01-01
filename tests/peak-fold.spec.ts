@@ -144,6 +144,32 @@ it('waits for an in-flight fold before evaluating a save against future-dated ca
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
+it('charges Flash by event time across New Year and groups the holiday separately', () => {
+  const usage = fold(['2026-12-31', '2027-01-01', '2027-01-04'].map((date, i) =>
+    message('deepseek-account', 'deepseek-flash', Date.parse(`${date}T10:00:00+08:00`), i + 1)), false)
+  expect(usage.byTier.get('offPeak')?.cost).toBe(5)
+  expect(usage.byTier.get('peak')?.cost).toBe(20)
+  expect(usage.total.cost).toBe(25)
+})
+
+it('replays cached New Year calls once even when the session stamp is unchanged', async () => {
+  const readFrom = vi.fn(async () => ({ meta: { id: 's' }, events: [
+    message('deepseek-account', 'flash', Date.parse('2027-01-01T02:00Z')),
+  ] }))
+  const persistence = { list: async () => [{ id: 's' }], stampOf: async () => 'same', readFrom } as unknown as UsagePersistence
+  let saved: UsageLedgerDocument | undefined
+  const ledger = { load: async () => saved, save: async (doc: UsageLedgerDocument) => { saved = structuredClone(doc) } }
+  const restart = () => createUsageAggregator(persistence, { ledger }).aggregate()
+  await restart()
+  const old = saved!.sessions[0]!
+  old.foldVersion = 26
+  old.fold.total.cost = 10
+  readFrom.mockClear()
+  expect((await restart()).total.cost).toBe(5)
+  expect((await restart()).total.cost).toBe(5)
+  expect(readFrom).toHaveBeenCalledTimes(1)
+})
+
 it('keeps official holidays when an effective rule omits holidays', () => {
   const day = Date.parse('2026-10-01T02:00:00Z')
   const events = [message('deepseek', 'flash', day)]

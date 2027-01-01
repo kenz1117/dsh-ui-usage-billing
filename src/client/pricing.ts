@@ -359,21 +359,8 @@ function isBeijingWeekend(timeMs: number): boolean {
   return day === 0 || day === 6
 }
 
-/**
- * 中国法定节假日 —— **生成块，勿手改**。数据源
- * [NateScarlet/holiday-cn](https://github.com/NateScarlet/holiday-cn)（逐年抓取国务院公告；
- * 2026 年依据 https://www.gov.cn/zhengce/zhengceku/202511/content_7047091.htm）。
- *
- * 只收录峰谷计费起点（{@link WEEKEND_OFFPEAK_START_MS}，北京时间 2026-08-23 00:00）之后的日期：
- * 更早的调用由 v1 规则定价，不涉及节假日。表中没有的年份退化为「仅周末低谷」，
- * 国务院公布下一年安排后在此追加一条即可。
- *
- * 编码为空格分隔的 `YYYYMMDD` 列表（按年分组、同年日期连续排列，便于逐年追加）：
- * 每个键长度固定为 8，故 `includes` 不会跨键误匹配；相比「区间 + 运行时展开」
- * 省掉一段解析代码——client / index 两个 face 都要过本仓自设的体积成本线
- * （sync.sh 的 256/500 KiB；DSH Store 对插件 JS bundle 本身无审查上限）。
- */
-import { officialHolidays as CHINA_HOLIDAYS, TIER_BOUNDARY_MINUTES } from '../peak-schedule.ts'
+import { officialHolidays, TIER_BOUNDARY_MINUTES } from '../peak-schedule.ts'
+const CHINA_HOLIDAYS = new Set(officialHolidays)
 
 /** 北京日期键 YYYYMMDD（与宿主时区无关）。 */
 function beijingDateKey(timeMs: number): string {
@@ -382,7 +369,7 @@ function beijingDateKey(timeMs: number): string {
 
 /** 时刻是否落在北京时间法定节假日（仅覆盖 {@link CHINA_HOLIDAYS} 内已收录的年份）。 */
 function isBeijingHoliday(timeMs: number): boolean {
-  return CHINA_HOLIDAYS.includes(beijingDateKey(timeMs))
+  return CHINA_HOLIDAYS.has(beijingDateKey(timeMs))
 }
 
 /**
@@ -403,10 +390,7 @@ function beijingMillisOfDay(timeMs: number): number {
  * 09:00 / 12:00 / 14:00 / 18:00，候选时刻的档位由 {@link tierAt} 判定——
  * 周末（周六/周日）与法定节假日北京全天低谷、没有边界，扫描自然跳过；工作日
  * 深夜跨周末时落到周一 09:00 而非周末伪边界（issue #33）。
- * 最坏情形是「长假 + 相邻周末」：最长连休 8 天（2025-10-01 ~ 10-08 型）时，
- * 假期前最后一个工作日深夜的下一切换可落在约 9.4 天之后——故扫描窗口取
- * 10 天。原实现取 7 天（注释记「最坏 63h」），在连休下会扫不到真边界而落进
- * 兜底伪边界。
+ * 2027 年春节连休九天后接周日，从节前夜到下一次转峰跨 11 个自然日。
  * @param nowMs - 当前时刻（epoch 毫秒）。
  * @returns 当前档位与到下一切换边界的毫秒数。
  */
@@ -421,7 +405,9 @@ export function tierCountdown(nowMs: number): { tier: PriceTierId; nextSwitchInM
 function tierCountdownWithBounds(nowMs: number, bounds: readonly number[], holidays = false): { tier: PriceTierId; nextSwitchInMs: number } {
   const tier = tierAtWithBounds(nowMs, bounds, holidays)
   const dayMs = beijingMillisOfDay(nowMs)
-  for (let dayOffset = 0; dayOffset < 10; dayOffset++) {
+  // 每完整一周有 5 个工作日。即使所有假日都连续落在工作日，仍能扫到假后首个峰窗。
+  const weeks = 1 + (holidays ? Math.floor(CHINA_HOLIDAYS.size / 5) : 0)
+  for (let dayOffset = 0; dayOffset <= 7 * weeks; dayOffset++) {
     const dayStart = dayOffset * 86_400_000 - dayMs
     for (const boundary of bounds) {
       const inMs = dayStart + boundary * 60_000
@@ -432,9 +418,7 @@ function tierCountdownWithBounds(nowMs: number, bounds: readonly number[], holid
       }
     }
   }
-  // 不可达兜底：10 天窗口覆盖最长连休（8 天）加相邻周末，窗口内必有档位切换。
-  const firstBoundary = bounds[0] ?? 0
-  return { tier, nextSwitchInMs: 86_400_000 - dayMs + firstBoundary * 60_000 }
+  return { tier, nextSwitchInMs: Infinity }
 }
 
 /**
